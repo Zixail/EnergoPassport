@@ -49,6 +49,30 @@ class RolesResponse(BaseModel):
     available_roles: list[RoleInfo]
 
 
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=256)
+
+
+class UserProfile(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    username: str
+    full_name: str
+    role: RoleCode
+    region_id: int | None = None
+    office_id: int | None = None
+    auth_mode: str = "jwt"
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int
+    user: UserProfile
+
+
 class RegionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

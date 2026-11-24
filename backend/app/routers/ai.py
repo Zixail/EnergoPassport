@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.rbac import ActorContext, get_current_actor
+from app.rate_limit import rate_limit_ai_chat
+from app.rbac import ActorContext
 from app.schemas import AiChatRequest, AiChatResponse
 from app.services.llm_assistant import ask_energy_assistant
 
@@ -15,7 +16,7 @@ router = APIRouter(prefix="/ai", tags=["AI Assistant"])
 def chat_with_assistant(
     payload: AiChatRequest,
     db: Session = Depends(get_db),
-    _actor: ActorContext = Depends(get_current_actor),
+    _actor: ActorContext = Depends(rate_limit_ai_chat),
 ) -> AiChatResponse:
     return ask_energy_assistant(
         db=db,
