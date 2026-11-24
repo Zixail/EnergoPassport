@@ -139,7 +139,23 @@ export interface Meter {
   last_reading_value?: number;
 }
 
+export interface FloorPlanZone {
+  code: string;
+  title: string;
+  area_sqm: number;
+  /** Необязательная раскладка зоны на плане (в процентах от площади плана). */
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+}
+
+export interface FloorPlan {
+  zones: FloorPlanZone[];
+}
+
 export interface PostOfficeDetail extends PostOfficeSummary {
+  floor_plan_json?: FloorPlan | null;
   ceiling_height_m?: number;
   floors_total?: number;
   floor_num?: number;
@@ -167,6 +183,8 @@ export interface MeterReadingCreate {
   outdoor_temp_c?: number;
   indoor_temp_c?: number;
   source?: ReadingSource;
+  /** Замена счётчика: разрешает показание меньше предыдущего. */
+  is_meter_replacement?: boolean;
 }
 
 export interface MeterReading {
