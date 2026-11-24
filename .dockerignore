@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+*.mp4
+*.mkv
+*.mov
+*.avi
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.db
+*.sqlite3
+frontend/node_modules/
+frontend/dist/

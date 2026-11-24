@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import os
+import secrets
 from functools import lru_cache
 from pathlib import Path
 from pydantic import BaseModel, field_validator
+
+_EPHEMERAL_JWT_SECRET: str = secrets.token_urlsafe(32)
 
 try:
     from pydantic_settings import BaseSettings, SettingsConfigDict  # type: ignore
@@ -78,6 +81,26 @@ class Settings(BaseSettings):
     # Ограничения безопасности загружаемых файлов и промптов
     MAX_UPLOAD_SIZE_MB: int = 10
     LLM_TIMEOUT_SECONDS: float = 20.0
+
+    # Контур JWT и демо-учёток (секреты и пароли задаются только через .env / ENV)
+    JWT_SECRET_KEY: str = ""
+    JWT_ALGORITHM: str = "HS256"
+    JWT_EXPIRE_MINUTES: int = 480
+    DEMO_DEFAULT_PASSWORD: str = ""
+
+    # Пороги антифрода (AF-1 и AF-2)
+    ANTIFRAUD_CONSUMPTION_DROP_PCT: float = 30.0
+    ANTIFRAUD_MEDIAN_UNDERSTATEMENT_RATIO: float = 0.35
+    ANTIFRAUD_MIN_REPAIR_MINUTES: int = 15
+
+    # Rate limiting (запросов в скользящем окне)
+    RATE_LIMIT_AI_CHAT_REQUESTS: int = 20
+    RATE_LIMIT_OCR_REQUESTS: int = 10
+    RATE_LIMIT_WINDOW_SECONDS: int = 60
+
+    @property
+    def effective_jwt_secret(self) -> str:
+        return self.JWT_SECRET_KEY.strip() or _EPHEMERAL_JWT_SECRET
 
     @field_validator("DATABASE_URL", mode="before")
     @classmethod

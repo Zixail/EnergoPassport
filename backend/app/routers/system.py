@@ -1,14 +1,30 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
-from app.models import AuditLog
-from app.rbac import ROLE_DEFINITIONS, ActorContext, get_current_actor, require_roles
-from app.schemas import AuditLogEntry, HealthResponse, RolesResponse
+from app.models import AuditLog, User
+from app.rbac import (
+    ROLE_DEFINITIONS,
+    ActorContext,
+    create_access_token,
+    get_current_actor,
+    mask_ip,
+    require_roles,
+    verify_password,
+)
+from app.schemas import (
+    AuditLogEntry,
+    HealthResponse,
+    LoginRequest,
+    RoleCode,
+    RolesResponse,
+    TokenResponse,
+    UserProfile,
+)
 
 router = APIRouter()
 
@@ -27,6 +43,120 @@ def get_health(db: Session = Depends(get_db)) -> HealthResponse:
         db=db_status,
         llm_provider=settings.LLM_PROVIDER,
         demo_mode=settings.DEMO_MODE,
+    )
+
+
+@router.post("/auth/login", response_model=TokenResponse, tags=["Auth & RBAC"])
+def login_for_access_token(
+    payload: LoginRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    username = payload.username.strip()
+    masked_ip = mask_ip(request.client.host if request.client else "127.0.0.1")
+    user = db.scalar(select(User).where(User.username == username))
+
+    if (
+        user is None
+        or user.role not in ROLE_DEFINITIONS
+        or not verify_password(payload.password, user.password_hash)
+    ):
+        db.add(
+            AuditLog(
+                user_role=user.role if user else "anonymous",
+                username=(username[:64] or "anonymous"),
+                action="auth_login_failed",
+                entity_type="user",
+                entity_id=user.id if user else None,
+                diff_json={"reason": "invalid_credentials"},
+                ip_masked=masked_ip,
+            )
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Неверный логин или пароль.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    access_token, expires_in = create_access_token(user)
+    db.add(
+        AuditLog(
+            user_role=user.role,
+            username=user.username,
+            action="auth_login_success",
+            entity_type="user",
+            entity_id=user.id,
+            diff_json={"auth_mode": "jwt"},
+            ip_masked=masked_ip,
+        )
+    )
+    db.commit()
+
+    role_code: RoleCode = user.role  # type: ignore[assignment]
+    return TokenResponse(
+        access_token=access_token,
+        token_type="bearer",
+        expires_in=expires_in,
+        user=UserProfile(
+            id=user.id,
+            username=user.username,
+            full_name=user.full_name,
+            role=role_code,
+            region_id=user.region_id,
+            office_id=user.office_id,
+            auth_mode="jwt",
+        ),
+    )
+
+
+@router.get("/auth/me", response_model=UserProfile, tags=["Auth & RBAC"])
+def get_current_user_profile(
+    actor: ActorContext = Depends(get_current_actor),
+    db: Session = Depends(get_db),
+) -> UserProfile:
+    if actor.auth_mode == "jwt":
+        user = db.scalar(select(User).where(User.username == actor.username))
+        if user and user.role in ROLE_DEFINITIONS:
+            role_code: RoleCode = user.role  # type: ignore[assignment]
+            return UserProfile(
+                id=user.id,
+                username=user.username,
+                full_name=user.full_name,
+                role=role_code,
+                region_id=user.region_id,
+                office_id=user.office_id,
+                auth_mode="jwt",
+            )
+        return UserProfile(
+            id=actor.user_id,
+            username=actor.username,
+            full_name=actor.full_name or actor.username,
+            role=actor.role,
+            region_id=actor.region_id,
+            office_id=actor.office_id,
+            auth_mode="jwt",
+        )
+
+    user = db.scalar(select(User).where(User.role == actor.role).order_by(User.id.asc()))
+    if user:
+        return UserProfile(
+            id=user.id,
+            username=user.username,
+            full_name=user.full_name,
+            role=actor.role,
+            region_id=user.region_id,
+            office_id=user.office_id,
+            auth_mode=actor.auth_mode,
+        )
+    return UserProfile(
+        id=actor.user_id,
+        username=actor.username,
+        full_name=actor.full_name or actor.username,
+        role=actor.role,
+        region_id=actor.region_id,
+        office_id=actor.office_id,
+        auth_mode=actor.auth_mode,
     )
 
 
