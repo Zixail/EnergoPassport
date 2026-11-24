@@ -7,7 +7,6 @@ import {
   EQUIPMENT_CATEGORY_LABELS,
   EQUIPMENT_CONDITION_LABELS,
   HEATING_SOURCE_LABELS,
-  RESOURCE_LABELS,
   WALL_MATERIAL_LABELS,
   WINDOW_TYPE_LABELS,
   labelOf,
@@ -16,6 +15,7 @@ import { EfficiencyBadge } from '../ui/Badges';
 import { Card } from '../ui/Card';
 import { ErrorState, Skeleton } from '../ui/States';
 import { Pencil, Plus } from 'lucide-react';
+import { TwinAnalytics } from './TwinAnalytics';
 import { useRole } from '../../lib/role';
 import { EquipmentFormModal } from '../forms/EquipmentFormModal';
 import { OfficeFormModal } from '../forms/OfficeFormModal';
@@ -200,26 +200,11 @@ export function OfficePassport({ officeId }: { officeId: number }) {
       )}
 
       {tab === 'twins' && (
-        <div className="rounded-xl border border-slate-200 p-3.5 text-xs">
+        <div className="rounded-xl border border-slate-200 p-3.5">
           {benchmark ? (
-            <div className="space-y-2.5">
-              <div className="font-semibold text-post-navy">Когорта: {benchmark.cohort_description}</div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {benchmark.metrics_comparison.map((mc, idx) => (
-                  <div key={idx} className="rounded-lg bg-post-surface p-2.5">
-                    <div className="font-semibold uppercase text-slate-600">
-                      {labelOf(RESOURCE_LABELS, mc.resource_code)}
-                    </div>
-                    <div className="mt-1">
-                      Факт: <b>{mc.actual_per_sqm}</b> vs медиана: <b>{mc.cohort_median_per_sqm}</b> (
-                      {mc.diff_pct}%)
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <TwinAnalytics office={office} benchmark={benchmark} />
           ) : (
-            <div className="py-4 text-center text-slate-400">
+            <div className="py-4 text-center text-xs text-slate-400">
               {benchmarkQuery.isLoading
                 ? 'Загрузка когортного сравнения…'
                 : 'Данные когортного сравнения недоступны'}
