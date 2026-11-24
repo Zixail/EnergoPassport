@@ -27,12 +27,12 @@ def equipment_energy(quantity, power_kw, hours, load=1.0):
     return quantity * power_kw * hours * load
 
 
-def heat_balance(area, coefficient, temperature, days, gains):
-    gross = area * coefficient * max(0.0, BASE_TEMP_C - temperature) * days * 24
+def heat_balance(area, coefficient, temperature, days, gains, base_temperature=BASE_TEMP_C):
+    gross = area * coefficient * max(0.0, base_temperature - temperature) * days * 24
     return gross, max(0.0, gross - gains)
 
 
-def calculate_month(seed, office, equipment, period, regional_temp, resources):
+def calculate_month(seed, office, equipment, period, regional_temp, resources, event=None):
     """Return private diagnostics and monthly resource totals, without modifying inputs."""
     year, month = map(int, period.split('-'))
     days = calendar.monthrange(year, month)[1]
@@ -76,24 +76,73 @@ def calculate_month(seed, office, equipment, period, regional_temp, resources):
     wall = {'monolith': 0.90, 'brick': 1.0, 'panel': 1.05, 'wood': 1.16}.get(office['wall_material'], 1.0)
     window = {'pvc_energy': 0.91, 'pvc_single': 1.0, 'wood_old': 1.23}.get(office['window_type'], 1.0)
     coefficient = HEAT_LOSS_KW_M2_K * insulation * wall * window * (1.11 if office['has_cold_extension'] else 1.0)
-    gross, net = heat_balance(office['area_sqm'], coefficient, temperature, days, gains)
+    # The event is private simulation input, never added to public records.
+    event = event or {}
+    kind = event.get('anomaly_type')
+    strength = event.get('strength', 0.0)
     variation = noise.uniform(0.97, 1.03)
+    extra_electricity = 0.0
+    extra_night_electricity = 0.0
+    balance_temperature = BASE_TEMP_C
+    if kind == 'unauthorized_electrical_load':
+        extra_electricity = event['extra_power_kw'] * event['hours_per_day'] * days * strength
+        extra_night_electricity = extra_electricity * event.get('night_fraction', 0.5)
+        gains += extra_electricity * 0.6
+    elif kind == 'equipment_no_sleep':
+        cash_power = sum(e['quantity'] * e['power_kw'] for e in equipment if e['category'] == 'cash_desk')
+        extra_hours = min(max(0.0, 24.0 - daily_hours), event['extra_hours_per_day'] * strength)
+        extra_electricity = cash_power * workdays * extra_hours * 0.7 * efficiency
+        extra_night_electricity = extra_electricity
+        gains += extra_electricity * 0.92 * 0.6
+    elif kind == 'inefficient_lighting':
+        extra_electricity = components['lighting'] * event['power_increase_fraction'] * strength * variation
+        lighting = [e for e in equipment if e['category'] == 'lighting']
+        lighting_power = sum(e['quantity'] * e['power_kw'] for e in lighting)
+        heat_ratio = (sum(e['quantity'] * e['power_kw'] * e['heat_emission_ratio'] for e in lighting) / lighting_power) if lighting_power else 0.0
+        gains += extra_electricity * heat_ratio * 0.6
+    elif kind == 'envelope_heat_loss':
+        coefficient *= 1.0 + event['loss_increase_fraction'] * strength
+    elif kind == 'overheating':
+        # Do not introduce heating when the baseline balance has no heat demand.
+        if heat_balance(office['area_sqm'], coefficient, temperature, days, gains)[1] > 0:
+            balance_temperature += event['temperature_increase_c'] * strength
+    elif kind == 'inefficient_cooling':
+        extra_electricity = components['cooling'] * event['cooling_increase_fraction'] * strength * variation
+    gross, net = heat_balance(office['area_sqm'], coefficient, temperature, days, gains, balance_temperature)
     net *= variation
     staff_water = office['staff_count'] * workdays * 20 * habits
     visitor_water = visitors * 2 * habits
     cleaning_water = office['area_sqm'] * workdays * 0.3 * habits
     total_water = (staff_water + visitor_water + cleaning_water) / 1000 * noise.uniform(0.97, 1.03)
     hot_fraction = 0.25 if 'hot_water' in resources else 0.0
-    electricity = sum(components.values()) * variation
+    electricity = sum(components.values()) * variation + extra_electricity
     source = office['heating_source']
     if source == 'electric_heating':
         electricity += net
     totals = {'electricity': electricity, 'heat': net / KWH_PER_GCAL if source == 'central_tso' else 0.0,
-              'gas': net / (GAS_KWH_PER_M3 * BOILER_EFFICIENCY) if source == 'own_gas_boiler' else 0.0,
+              'gas': net / (GAS_KWH_PER_M3 * (BOILER_EFFICIENCY * (1 - event.get('efficiency_reduction_fraction', 0) * strength) if kind == 'boiler_efficiency_degradation' else BOILER_EFFICIENCY)) if source == 'own_gas_boiler' else 0.0,
               'cold_water': total_water * (1 - hot_fraction), 'hot_water': total_water * hot_fraction}
+    if kind == 'water_leak' and event['target_resource_code'] in resources:
+        totals[event['target_resource_code']] += event['leak_liters_per_hour'] * event['hours_per_day'] * days * strength / 1000.0
+    if kind == 'consumption_spike' and event['target_resource_code'] in resources:
+        totals[event['target_resource_code']] *= 1.0 + event['increase_fraction'] * strength
+    # Diagnostics reflect the modified component; these values never enter the dataset.
+    displayed_components = dict(components)
+    if kind == 'unauthorized_electrical_load':
+        displayed_components['unauthorized'] = extra_electricity / variation
+    elif kind == 'equipment_no_sleep':
+        displayed_components['other'] += extra_electricity / variation
+    elif kind == 'inefficient_lighting':
+        displayed_components['lighting'] += extra_electricity / variation
+    elif kind == 'inefficient_cooling':
+        displayed_components['cooling'] += extra_electricity / variation
+    # Preserve the existing rounded percentage tariff representation.
+    night_pct = 30.0
+    if extra_night_electricity and totals['electricity'] > 0:
+        night_pct = round((0.3 * (totals['electricity'] - extra_electricity) + extra_night_electricity) / totals['electricity'] * 100, 1)
     return {'resources': {k: v for k, v in totals.items() if k in resources},
-            'night_share': {'electricity': 30.0, 'heat': 33.0, 'gas': 33.0, 'cold_water': 10.0, 'hot_water': 7.0},
+            'night_share': {'electricity': night_pct, 'heat': 33.0, 'gas': 33.0, 'cold_water': 10.0, 'hot_water': 7.0},
             'outdoor_temp_c': temperature, 'visitors': visitors, 'workdays': workdays,
-            'work_hours': work_hours, 'electricity_components': components,
+            'work_hours': work_hours, 'electricity_components': displayed_components,
             'gross_heat_kwh': gross, 'useful_gains_kwh': gains, 'net_heat_kwh': net,
             'water_liters': {'staff': staff_water, 'visitors': visitor_water, 'cleaning': cleaning_water}}
