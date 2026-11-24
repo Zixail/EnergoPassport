@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.config import get_settings
 from app.database import get_db
-from app.models import MaintenanceTask, PostOffice
+from app.models import Anomaly, MaintenanceTask, PostOffice, ResourceType
 from app.rbac import ActorContext, get_current_actor, require_roles, write_audit_log
 from app.schemas import (
     MaintenanceTaskCreate,
@@ -132,6 +133,7 @@ def update_maintenance_task(
     if not task:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Задача ТО не найдена.")
 
+    prev_status = task.status
     changes: dict[str, str | None] = {}
     if payload.status is not None:
         task.status = payload.status
@@ -154,6 +156,89 @@ def update_maintenance_task(
         entity_id=task.id,
         diff_json=changes,
     )
+
+    # Правило антифрода AF-2: сверхбыстрое закрытие аварийных / ремонтных работ
+    if (
+        payload.status == "done"
+        and prev_status != "done"
+        and (task.task_type == "repair" or task.linked_anomaly_id is not None)
+    ):
+        created_at = task.created_at
+        if created_at is not None:
+            if created_at.tzinfo is None:
+                created_utc = created_at.replace(tzinfo=timezone.utc)
+            else:
+                created_utc = created_at.astimezone(timezone.utc)
+            elapsed_seconds = (datetime.now(timezone.utc) - created_utc).total_seconds()
+            settings = get_settings()
+            min_seconds = settings.ANTIFRAUD_MIN_REPAIR_MINUTES * 60
+            if elapsed_seconds < min_seconds:
+                safe_elapsed = round(max(0.0, elapsed_seconds), 2)
+                write_audit_log(
+                    db=db,
+                    actor=actor,
+                    action="antifraud_fast_closure",
+                    entity_type="maintenance_task",
+                    entity_id=task.id,
+                    diff_json={
+                        "office_id": task.office_id,
+                        "task_type": task.task_type,
+                        "linked_anomaly_id": task.linked_anomaly_id,
+                        "elapsed_seconds": safe_elapsed,
+                        "min_repair_minutes": settings.ANTIFRAUD_MIN_REPAIR_MINUTES,
+                        "status": "done",
+                    },
+                )
+                rt_id: int | None = None
+                if task.linked_anomaly_id is not None:
+                    linked_anom = db.scalar(
+                        select(Anomaly).where(Anomaly.id == task.linked_anomaly_id)
+                    )
+                    if linked_anom is not None:
+                        rt_id = linked_anom.resource_type_id
+                if rt_id is None:
+                    elec_rt = db.scalar(select(ResourceType).where(ResourceType.code == "electricity"))
+                    if elec_rt is not None:
+                        rt_id = elec_rt.id
+                    else:
+                        first_rt = db.scalar(select(ResourceType).order_by(ResourceType.id.asc()))
+                        rt_id = first_rt.id if first_rt is not None else None
+
+                if rt_id is not None:
+                    elapsed_min = round(safe_elapsed / 60.0, 2)
+                    pct_fast = round(
+                        max(0.0, (1.0 - safe_elapsed / max(1.0, float(min_seconds))) * 100.0),
+                        1,
+                    )
+                    cost_val = round(float(task.cost_rub or 0.0), 2)
+                    db.add(
+                        Anomaly(
+                            office_id=task.office_id,
+                            resource_type_id=rt_id,
+                            period=(task.completed_date or date.today().isoformat())[:7],
+                            severity="high",
+                            target_department="security",
+                            anomaly_code="antifraud_fast_closure",
+                            actual_value=elapsed_min,
+                            expected_twin_value=float(settings.ANTIFRAUD_MIN_REPAIR_MINUTES),
+                            overconsumption_pct=pct_fast,
+                            potential_saving_rub_month=cost_val,
+                            potential_saving_rub_year=cost_val,
+                            explanation_ru=(
+                                f"Антифрод AF-2: задача ТО/ремонта #{task.id} («{task.title}») "
+                                f"закрыта за {elapsed_min} мин при нормативе минимум "
+                                f"{settings.ANTIFRAUD_MIN_REPAIR_MINUTES} мин."
+                            ),
+                            recommended_action_ru=(
+                                "Службе безопасности (СБ) провести выборочную выездную/фото-проверку "
+                                "фактического выполнения работ и акта подрядчика."
+                            ),
+                            est_capex_rub=0.0,
+                            payback_months=0.0,
+                            status="open",
+                        )
+                    )
+
     db.commit()
     db.refresh(task)
     return _task_to_out(task)

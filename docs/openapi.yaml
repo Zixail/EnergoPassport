@@ -5,30 +5,70 @@ info:
   description: >
     Спецификация REST API для клиентского приложения, аналитического ядра
     и внешней интеграции (1С / системы учёта).
-    При `DEMO_MODE=true` активная роль может передаваться в заголовке `X-Demo-Role`
-    (`office_staff`, `office_manager`, `maintenance_service`, `regional_manager`, `admin`).
+    Авторизация выполняется по JWT (`Authorization: Bearer <token>`, получение через `POST /auth/login`).
+    При `DEMO_MODE=true` дополнительно поддерживается заголовок `X-Demo-Role`
+    (`office_staff`, `office_manager`, `maintenance_service`, `regional_manager`, `admin`)
+    для совместимости с демо-панелью; при `DEMO_MODE=false` принимается только валидный Bearer JWT.
 servers:
   - url: http://localhost:8000/api/v1
     description: Локальный Docker-стенд
+
+security:
+  - BearerAuth: []
+  - DemoRoleHeader: []
 
 paths:
   /health:
     get:
       summary: Проверка работоспособности сервиса и подключённых модулей
       tags: [System]
+      security: []
       responses:
         "200":
           description: Статус сервиса
           content:
             application/json:
-              schema:
-                type: object
-                required: [status, db, llm_provider, demo_mode]
-                properties:
-                  status: { type: string, example: ok }
-                  db: { type: string, example: connected }
-                  llm_provider: { type: string, example: local_fallback }
-                  demo_mode: { type: boolean, example: true }
+              schema: { $ref: "#/components/schemas/HealthResponse" }
+
+  /auth/login:
+    post:
+      summary: Аутентификация пользователя по логину и паролю с выдачей HS256 JWT
+      tags: [Auth & RBAC]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Успешная авторизация, возвращается Bearer JWT и профиль пользователя
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenResponse" }
+        "401":
+          description: Неверный логин или пароль
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "422":
+          description: Ошибка валидации запроса
+
+  /auth/me:
+    get:
+      summary: Профиль текущего авторизованного пользователя
+      tags: [Auth & RBAC]
+      responses:
+        "200":
+          description: Профиль активного пользователя
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserProfile" }
+        "401":
+          description: Отсутствует или недействителен токен авторизации
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /auth/roles:
     get:
@@ -39,22 +79,12 @@ paths:
           description: Роли и активный пользователь
           content:
             application/json:
-              schema:
-                type: object
-                required: [current_role, available_roles]
-                properties:
-                  current_role: { $ref: "#/components/schemas/RoleCode" }
-                  available_roles:
-                    type: array
-                    items:
-                      type: object
-                      required: [code, label, permissions]
-                      properties:
-                        code: { $ref: "#/components/schemas/RoleCode" }
-                        label: { type: string }
-                        permissions:
-                          type: array
-                          items: { type: string }
+              schema: { $ref: "#/components/schemas/RolesResponse" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /regions:
     get:
@@ -68,6 +98,11 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/Region" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /offices:
     get:
@@ -97,6 +132,11 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/PostOfficeSummary" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
     post:
       summary: Завести новое отделение и его цифровой паспорт
       tags: [Registry & Passport]
@@ -111,6 +151,21 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PostOfficeDetail" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: Отделение с таким почтовым индексом уже существует
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /offices/{office_id}:
     get:
@@ -127,6 +182,16 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PostOfficeDetail" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: Отделение не найдено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
     patch:
       summary: Обновить параметры паспорта отделения (включая пользовательские custom_fields)
       tags: [Registry & Passport]
@@ -146,6 +211,21 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PostOfficeDetail" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: Отделение не найдено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /offices/{office_id}/equipment:
     post:
@@ -167,6 +247,21 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Equipment" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: Отделение не найдено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /readings:
     get:
@@ -193,8 +288,13 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/MeterReading" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
     post:
-      summary: Внести показание счётчика вручную (с авторасчётом расхода, стоимости и проверкой аномалий)
+      summary: Внести показание счётчика вручную (с авторасчётом расхода, стоимости, антифрод-проверкой AF-1 и проверкой аномалий)
       tags: [Meters & Readings]
       requestBody:
         required: true
@@ -207,6 +307,26 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MeterReading" }
+        "400":
+          description: Некорректное показание (отрицательный расход без замены счётчика)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: Прибор учёта не найден
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /readings/import:
     post:
@@ -226,17 +346,31 @@ paths:
           description: Результат импорта
           content:
             application/json:
-              schema:
-                type: object
-                required: [imported_rows, skipped_rows, errors]
-                properties:
-                  imported_rows: { type: integer }
-                  skipped_rows: { type: integer }
-                  errors: { type: array, items: { type: string } }
+              schema: { $ref: "#/components/schemas/ImportResult" }
+        "400":
+          description: Неподдерживаемый формат файла или ошибка структуры
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "413":
+          description: Превышен допустимый размер загружаемого файла
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /readings/ocr:
     post:
-      summary: Распознать фото счётчика или скан квитанции ЖКХ (предпросмотр перед сохранением)
+      summary: Распознать фото счётчика или скан квитанции ЖКХ (предпросмотр перед сохранением, rate-limit 10 req/60s)
       tags: [Meters & Readings]
       requestBody:
         required: true
@@ -253,6 +387,35 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OcrResult" }
+        "400":
+          description: Недопустимое расширение файла или некорректный multipart-запрос
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "413":
+          description: Превышен допустимый размер загружаемого файла
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "429":
+          description: Превышен лимит запросов к OCR
+          headers:
+            Retry-After:
+              description: Через сколько секунд можно повторить запрос
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /export/readings:
     get:
@@ -268,6 +431,16 @@ paths:
       responses:
         "200":
           description: Файл выгрузки
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /analytics/overview:
     get:
@@ -286,6 +459,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/NetworkOverview" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /analytics/benchmark/{office_id}:
     get:
@@ -302,6 +480,16 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TwinBenchmarkResponse" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: Отделение не найдено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /analytics/anomalies:
     get:
@@ -328,6 +516,11 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/AnomalyRecommendation" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /analytics/what-if:
     post:
@@ -344,6 +537,16 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WhatIfResponse" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /maintenance:
     get:
@@ -367,6 +570,11 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/MaintenanceTask" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
     post:
       summary: Запланировать работу / уборку / поверку / ремонт
       tags: [Maintenance & Logs]
@@ -381,10 +589,25 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MaintenanceTask" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: Отделение не найдено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /maintenance/{task_id}:
     patch:
-      summary: Отметить выполнение работы / обновить статус подрядчика
+      summary: Отметить выполнение работы / обновить статус подрядчика (с проверкой антифрода AF-2)
       tags: [Maintenance & Logs]
       parameters:
         - name: task_id
@@ -395,18 +618,23 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              properties:
-                status: { type: string, enum: [planned, overdue, done] }
-                completed_date: { type: string }
-                notes: { type: string }
+            schema: { $ref: "#/components/schemas/MaintenanceTaskUpdate" }
       responses:
         "200":
           description: Обновлённая задача
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MaintenanceTask" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: Задача ТО не найдена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /dictionaries:
     get:
@@ -418,6 +646,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DictionariesBundle" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
     post:
       summary: Добавить элемент в справочник или новый вид ресурса без программиста
       tags: [No-Code Dictionaries]
@@ -428,7 +661,28 @@ paths:
             schema: { $ref: "#/components/schemas/DictionaryItemCreate" }
       responses:
         "201":
-          description: Созданный элемент справочника
+          description: Созданный элемент справочника или вид ресурса
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ResourceTypeOut"
+                  - $ref: "#/components/schemas/DictionaryItemOut"
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: Элемент справочника уже существует
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /custom-fields:
     post:
@@ -445,39 +699,60 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CustomFieldDef" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: Пользовательское поле с таким ключом уже определено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /ai/chat:
     post:
-      summary: ИИ-ассистент энергоменеджера (локальная Ollama / GigaChat / DeepSeek с безопасным fallback)
+      summary: ИИ-ассистент энергоменеджера (локальная Ollama / GigaChat / DeepSeek с безопасным fallback, rate-limit 20 req/60s)
       tags: [AI Assistant]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [message]
-              properties:
-                message: { type: string, example: "Почему в ОПС 190013 скачок электричества и что делать?" }
-                office_id: { type: integer }
-                region_id: { type: integer }
+            schema: { $ref: "#/components/schemas/AiChatRequest" }
       responses:
         "200":
           description: Ответ ассистента с опорой на реальные показатели БД
           content:
             application/json:
-              schema:
-                type: object
-                required: [reply, provider, suggested_questions]
-                properties:
-                  reply: { type: string }
-                  provider: { type: string, example: "gigachat | ollama | local_analytics_fallback" }
-                  suggested_questions: { type: array, items: { type: string } }
+              schema: { $ref: "#/components/schemas/AiChatResponse" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "429":
+          description: Превышен лимит запросов к ИИ-ассистенту
+          headers:
+            Retry-After:
+              description: Через сколько секунд можно повторить запрос
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   /audit-logs:
     get:
       summary: Журнал информационной безопасности и аудита правок данных (для Администратора / СБ)
       tags: [Security & Audit]
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 100, minimum: 1, maximum: 500 }
       responses:
         "200":
           description: Записи аудит-лога
@@ -486,12 +761,96 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/AuditLogEntry" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
 
 components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT-токен доступа, полученный в POST /api/v1/auth/login
+    DemoRoleHeader:
+      type: apiKey
+      in: header
+      name: X-Demo-Role
+      description: Демо-переключатель роли (работает только при DEMO_MODE=true)
+
   schemas:
     RoleCode:
       type: string
       enum: [office_staff, office_manager, maintenance_service, regional_manager, admin]
+
+    ErrorResponse:
+      type: object
+      required: [detail]
+      properties:
+        detail: { type: string }
+
+    HealthResponse:
+      type: object
+      required: [llm_provider, demo_mode]
+      properties:
+        status: { type: string, default: ok, example: ok }
+        db: { type: string, default: connected, example: connected }
+        llm_provider: { type: string, example: local_fallback }
+        demo_mode: { type: boolean, example: true }
+
+    RoleInfo:
+      type: object
+      required: [code, label, permissions]
+      properties:
+        code: { $ref: "#/components/schemas/RoleCode" }
+        label: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+
+    RolesResponse:
+      type: object
+      required: [current_role, available_roles]
+      properties:
+        current_role: { $ref: "#/components/schemas/RoleCode" }
+        available_roles:
+          type: array
+          items: { $ref: "#/components/schemas/RoleInfo" }
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, minLength: 1, maxLength: 64 }
+        password: { type: string, minLength: 1, maxLength: 256 }
+
+    UserProfile:
+      type: object
+      required: [id, username, full_name, role]
+      properties:
+        id: { type: integer }
+        username: { type: string }
+        full_name: { type: string }
+        role: { $ref: "#/components/schemas/RoleCode" }
+        region_id: { type: [integer, "null"] }
+        office_id: { type: [integer, "null"] }
+        auth_mode: { type: string, default: jwt }
+
+    TokenResponse:
+      type: object
+      required: [access_token, expires_in, user]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, enum: [bearer], default: bearer }
+        expires_in: { type: integer }
+        user: { $ref: "#/components/schemas/UserProfile" }
 
     Region:
       type: object
@@ -501,7 +860,7 @@ components:
         code: { type: string }
         name: { type: string }
         climate_zone: { type: string }
-        base_indoor_temp_c: { type: number }
+        base_indoor_temp_c: { type: number, default: 20.0 }
         heating_season_days: { type: integer }
 
     PostOfficeSummary:
@@ -530,8 +889,8 @@ components:
         region_name: { type: string }
         office_type: { type: string }
         address: { type: string }
-        lat: { type: number }
-        lon: { type: number }
+        lat: { type: [number, "null"] }
+        lon: { type: [number, "null"] }
         area_sqm: { type: number }
         monthly_visitors: { type: integer }
         efficiency_class: { type: string, enum: [A, B, C, D, E] }
@@ -550,8 +909,8 @@ components:
         region_id: { type: integer }
         office_type: { type: string }
         address: { type: string }
-        lat: { type: number }
-        lon: { type: number }
+        lat: { type: [number, "null"] }
+        lon: { type: [number, "null"] }
         area_sqm: { type: number }
         ceiling_height_m: { type: number, default: 3.0 }
         floors_total: { type: integer, default: 1 }
@@ -564,14 +923,27 @@ components:
         work_hours_per_week: { type: number, default: 60 }
         staff_count: { type: integer, default: 5 }
         monthly_visitors: { type: integer, default: 3500 }
-        responsible_name: { type: string }
-        responsible_phone: { type: string }
+        responsible_name: { type: [string, "null"] }
+        responsible_phone: { type: [string, "null"] }
+        photo_url: { type: [string, "null"] }
+        floor_plan_json: { type: [object, "null"], additionalProperties: true }
         custom_fields: { type: object, additionalProperties: true }
 
     PostOfficeDetail:
       allOf:
         - $ref: "#/components/schemas/PostOfficeSummary"
         - type: object
+          required:
+            - ceiling_height_m
+            - floors_total
+            - floor_num
+            - wall_material
+            - window_type
+            - has_cold_extension
+            - heating_source
+            - has_weather_automation
+            - work_hours_per_week
+            - staff_count
           properties:
             ceiling_height_m: { type: number }
             floors_total: { type: integer }
@@ -583,10 +955,11 @@ components:
             has_weather_automation: { type: boolean }
             work_hours_per_week: { type: number }
             staff_count: { type: integer }
-            responsible_name: { type: string }
-            responsible_phone: { type: string }
-            photo_url: { type: string }
-            internal_heat_gain_kw: { type: number, description: "Суммарная теплоотдача техники и людей, кВт" }
+            responsible_name: { type: [string, "null"] }
+            responsible_phone: { type: [string, "null"] }
+            photo_url: { type: [string, "null"] }
+            floor_plan_json: { type: [object, "null"], additionalProperties: true }
+            internal_heat_gain_kw: { type: number, default: 0.0, description: "Суммарная теплоотдача техники и людей, кВт" }
             custom_fields: { type: object, additionalProperties: true }
             equipment:
               type: array
@@ -627,21 +1000,22 @@ components:
         resource_name: { type: string }
         unit: { type: string }
         serial_number: { type: string }
-        install_location: { type: string }
+        install_location: { type: [string, "null"] }
         next_verification_date: { type: string, format: date }
-        last_reading_value: { type: number }
+        last_reading_value: { type: [number, "null"] }
 
     MeterReadingCreate:
       type: object
       required: [meter_id, period, reading_value]
       properties:
         meter_id: { type: integer }
-        period: { type: string, example: "2026-11" }
-        reading_value: { type: number }
-        night_share_pct: { type: number, default: 20 }
-        outdoor_temp_c: { type: number }
-        indoor_temp_c: { type: number }
+        period: { type: string, pattern: '^\\d{4}-(0[1-9]|1[0-2])$', example: "2026-11" }
+        reading_value: { type: number, minimum: 0 }
+        night_share_pct: { type: number, default: 20, minimum: 0, maximum: 100 }
+        outdoor_temp_c: { type: [number, "null"] }
+        indoor_temp_c: { type: [number, "null"] }
         source: { type: string, enum: [manual, excel_import, ocr], default: manual }
+        is_meter_replacement: { type: boolean, default: false }
 
     MeterReading:
       type: object
@@ -651,16 +1025,26 @@ components:
         meter_id: { type: integer }
         office_id: { type: integer }
         resource_code: { type: string }
-        unit: { type: string }
+        unit: { type: [string, "null"] }
         period: { type: string }
         reading_value: { type: number }
         consumption: { type: number }
-        night_share_pct: { type: number }
-        outdoor_temp_c: { type: number }
-        indoor_temp_c: { type: number }
+        night_share_pct: { type: [number, "null"] }
+        outdoor_temp_c: { type: [number, "null"] }
+        indoor_temp_c: { type: [number, "null"] }
         cost_rub: { type: number }
         source: { type: string }
-        anomaly_detected: { type: boolean }
+        anomaly_detected: { type: boolean, default: false }
+
+    ImportResult:
+      type: object
+      required: [imported_rows, skipped_rows, errors]
+      properties:
+        imported_rows: { type: integer }
+        skipped_rows: { type: integer }
+        errors:
+          type: array
+          items: { type: string }
 
     OcrResult:
       type: object
@@ -669,11 +1053,11 @@ components:
         recognized: { type: boolean }
         confidence: { type: number }
         resource_code: { type: string }
-        serial_number: { type: string }
-        period: { type: string }
+        serial_number: { type: [string, "null"] }
+        period: { type: [string, "null"] }
         reading_value: { type: number }
-        total_cost_rub: { type: number }
-        raw_text: { type: string }
+        total_cost_rub: { type: [number, "null"] }
+        raw_text: { type: [string, "null"] }
 
     NetworkOverview:
       type: object
@@ -689,13 +1073,14 @@ components:
         offices_count: { type: integer }
         total_cost_month_rub: { type: number }
         potential_saving_year_rub: { type: number }
-        scaled_30k_saving_year_rub: { type: number, description: "Экстраполяция эффекта на сеть 30 000 ОПС" }
+        scaled_30k_saving_year_rub: { type: number, default: 0.0, description: "Экстраполяция эффекта на сеть 30 000 ОПС" }
         active_anomalies_count: { type: integer }
         overdue_tasks_count: { type: integer }
         cost_by_resource:
           type: array
           items:
             type: object
+            required: [resource_code, resource_name, cost_rub]
             properties:
               resource_code: { type: string }
               resource_name: { type: string }
@@ -703,10 +1088,10 @@ components:
         alerts_by_department:
           type: object
           properties:
-            maintenance: { type: integer }
-            security: { type: integer }
-            it: { type: integer }
-            hr: { type: integer }
+            maintenance: { type: integer, default: 0 }
+            security: { type: integer, default: 0 }
+            it: { type: integer, default: 0 }
+            hr: { type: integer, default: 0 }
 
     TwinBenchmarkResponse:
       type: object
@@ -718,6 +1103,7 @@ components:
           type: array
           items:
             type: object
+            required: [resource_code, actual_per_sqm, cohort_median_per_sqm, diff_pct]
             properties:
               resource_code: { type: string }
               actual_per_sqm: { type: number }
@@ -730,6 +1116,7 @@ components:
           type: array
           items:
             type: object
+            required: [period, outdoor_temp_c, raw_consumption, weather_normalized_consumption, cohort_expected]
             properties:
               period: { type: string }
               outdoor_temp_c: { type: number }
@@ -774,22 +1161,23 @@ components:
         potential_saving_rub_year: { type: number }
         explanation_ru: { type: string }
         recommended_action_ru: { type: string }
-        est_capex_rub: { type: number }
-        payback_months: { type: number }
+        est_capex_rub: { type: number, default: 0.0 }
+        payback_months: { type: number, default: 0.0 }
         status: { type: string }
 
     WhatIfRequest:
       type: object
       required: [measure_codes]
       properties:
-        office_ids: { type: array, items: { type: integer } }
-        region_id: { type: integer }
+        office_ids: { type: [array, "null"], items: { type: integer } }
+        region_id: { type: [integer, "null"] }
         measure_codes:
           type: array
+          minItems: 1
           items:
             type: string
             enum: [led_upgrade, weather_automation, window_replacement, thermal_curtain, night_power_policy]
-        scale_to_network_size: { type: integer, example: 30000 }
+        scale_to_network_size: { type: [integer, "null"], default: 30000, example: 30000 }
 
     WhatIfResponse:
       type: object
@@ -799,12 +1187,13 @@ components:
         total_capex_rub: { type: number }
         annual_saving_rub: { type: number }
         payback_months: { type: number }
-        scaled_network_size: { type: integer }
-        scaled_annual_saving_rub: { type: number }
+        scaled_network_size: { type: integer, default: 30000 }
+        scaled_annual_saving_rub: { type: number, default: 0.0 }
         breakdown:
           type: array
           items:
             type: object
+            required: [measure_code, measure_title, capex_rub, annual_saving_rub, payback_months]
             properties:
               measure_code: { type: string }
               measure_title: { type: string }
@@ -819,12 +1208,19 @@ components:
         office_id: { type: integer }
         task_type: { type: string, enum: [cleaning, maintenance, verification, repair] }
         title: { type: string }
-        contractor_name: { type: string }
+        contractor_name: { type: [string, "null"] }
         scheduled_date: { type: string, format: date }
         cost_rub: { type: number, default: 0 }
-        linked_anomaly_id: { type: integer }
-        notes: { type: string }
+        linked_anomaly_id: { type: [integer, "null"] }
+        notes: { type: [string, "null"] }
         custom_fields: { type: object, additionalProperties: true }
+
+    MaintenanceTaskUpdate:
+      type: object
+      properties:
+        status: { type: [string, "null"], enum: [planned, overdue, done, null] }
+        completed_date: { type: [string, "null"] }
+        notes: { type: [string, "null"] }
 
     MaintenanceTask:
       allOf:
@@ -834,8 +1230,27 @@ components:
           properties:
             id: { type: integer }
             postal_code: { type: string }
-            completed_date: { type: string }
+            completed_date: { type: [string, "null"] }
             status: { type: string, enum: [planned, overdue, done] }
+
+    ResourceTypeOut:
+      type: object
+      required: [id, code, name, unit, is_custom]
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        name: { type: string }
+        unit: { type: string }
+        is_custom: { type: boolean }
+
+    DictionaryItemOut:
+      type: object
+      required: [id, dict_group, code, label]
+      properties:
+        id: { type: integer }
+        dict_group: { type: string }
+        code: { type: string }
+        label: { type: string }
 
     DictionariesBundle:
       type: object
@@ -843,23 +1258,10 @@ components:
       properties:
         resource_types:
           type: array
-          items:
-            type: object
-            properties:
-              id: { type: integer }
-              code: { type: string }
-              name: { type: string }
-              unit: { type: string }
-              is_custom: { type: boolean }
+          items: { $ref: "#/components/schemas/ResourceTypeOut" }
         items:
           type: array
-          items:
-            type: object
-            properties:
-              id: { type: integer }
-              dict_group: { type: string }
-              code: { type: string }
-              label: { type: string }
+          items: { $ref: "#/components/schemas/DictionaryItemOut" }
         custom_fields:
           type: array
           items: { $ref: "#/components/schemas/CustomFieldDef" }
@@ -871,7 +1273,7 @@ components:
         dict_group: { type: string, description: "resource_type | office_type | wall_material | equipment_category | work_type" }
         code: { type: string }
         label: { type: string }
-        unit: { type: string, description: "Для resource_type: ед. измерения" }
+        unit: { type: [string, "null"], description: "Для resource_type: ед. измерения" }
 
     CustomFieldDefCreate:
       type: object
@@ -891,6 +1293,24 @@ components:
           properties:
             id: { type: integer }
 
+    AiChatRequest:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string, minLength: 1, maxLength: 2000, example: "Почему в ОПС 190013 скачок электричества и что делать?" }
+        office_id: { type: [integer, "null"] }
+        region_id: { type: [integer, "null"] }
+
+    AiChatResponse:
+      type: object
+      required: [reply, provider, suggested_questions]
+      properties:
+        reply: { type: string }
+        provider: { type: string, example: "gigachat | ollama | local_analytics_fallback" }
+        suggested_questions:
+          type: array
+          items: { type: string }
+
     AuditLogEntry:
       type: object
       required: [id, timestamp, user_role, username, action, entity_type]
@@ -901,5 +1321,5 @@ components:
         username: { type: string }
         action: { type: string }
         entity_type: { type: string }
-        entity_id: { type: integer }
-        diff_json: { type: object }
+        entity_id: { type: [integer, "null"] }
+        diff_json: { type: [object, "null"], additionalProperties: true }
