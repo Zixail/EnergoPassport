@@ -1,6 +1,9 @@
 import { useState } from 'react';
-import { Search } from 'lucide-react';
+import { Plus, Search } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { OfficeFormModal } from '../components/forms/OfficeFormModal';
+import { Button } from '../components/ui/Button';
+import { useRole } from '../lib/role';
 import { OfficePassport } from '../components/office/OfficePassport';
 import { PageHeader } from '../components/layout/PageHeader';
 import { EfficiencyBadge } from '../components/ui/Badges';
@@ -15,6 +18,8 @@ import { formatRub } from '../lib/format';
 export function RegistryPage() {
   const navigate = useNavigate();
   const { officeId } = useParams();
+  const { can } = useRole();
+  const [createOpen, setCreateOpen] = useState(false);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounced(search.trim(), 300);
   const offices = useOffices({ search: debouncedSearch || undefined });
@@ -26,7 +31,24 @@ export function RegistryPage() {
 
   return (
     <div>
-      <PageHeader onRefresh={() => void offices.refetch()} refreshing={offices.isFetching} />
+      <PageHeader
+        onRefresh={() => void offices.refetch()}
+        refreshing={offices.isFetching}
+        actions={
+          can('office:create') && (
+            <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setCreateOpen(true)}>
+              Новое отделение
+            </Button>
+          )
+        }
+      />
+
+      {createOpen && (
+        <OfficeFormModal
+          onClose={() => setCreateOpen(false)}
+          onSaved={(created) => navigate(`/offices/${created.id}`)}
+        />
+      )}
 
       {offices.isError && (
         <div className="mb-5">
