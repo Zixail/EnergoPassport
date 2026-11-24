@@ -4,6 +4,12 @@
  */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  addOfficeEquipment,
+  createCustomField,
+  createDictionaryItem,
+  createMaintenanceTask,
+  createOffice,
+  createReading,
   getAnomalies,
   getAuditLogs,
   getDictionaries,
@@ -19,13 +25,21 @@ import {
   recognizeMeterOcr,
   runWhatIfSimulation,
   updateMaintenanceTask,
+  updateOffice,
 } from '../api/client';
 import type {
   AnomaliesFilterParams,
+  CustomFieldDefCreate,
+  DictionaryItemCreate,
+  EquipmentCreate,
   MaintenanceFilterParams,
+  MaintenanceTaskCreate,
   MaintenanceTaskUpdate,
+  MeterReadingCreate,
   OfficesFilterParams,
   OverviewFilterParams,
+  PostOfficeCreate,
+  PostOfficeUpdate,
   ReadingsFilterParams,
   WhatIfRequest,
 } from '../api/types';
@@ -91,10 +105,11 @@ export function useBenchmark(officeId?: number) {
   });
 }
 
-export function useReadings(filters?: ReadingsFilterParams) {
+export function useReadings(filters?: ReadingsFilterParams, enabled = true) {
   return useQuery({
     queryKey: [...queryKeys.readings, filters ?? {}],
     queryFn: () => getReadings(filters),
+    enabled,
   });
 }
 
@@ -156,6 +171,83 @@ export function useImportReadings() {
 
 export function useOcr() {
   return useMutation({ mutationFn: (file: File) => recognizeMeterOcr(file) });
+}
+
+/** После записи данных обновляем всё, что от них зависит: сводку, реестр, паспорт, аномалии. */
+function useInvalidateAfterWrite() {
+  const queryClient = useQueryClient();
+  return (...keys: ReadonlyArray<readonly string[]>) => {
+    for (const queryKey of keys) {
+      void queryClient.invalidateQueries({ queryKey });
+    }
+  };
+}
+
+export function useCreateReading() {
+  const invalidate = useInvalidateAfterWrite();
+  return useMutation({
+    mutationFn: (payload: MeterReadingCreate) => createReading(payload),
+    onSuccess: () =>
+      invalidate(
+        queryKeys.readings,
+        queryKeys.offices,
+        queryKeys.office,
+        queryKeys.benchmark,
+        queryKeys.anomalies,
+        queryKeys.overview,
+      ),
+  });
+}
+
+export function useCreateOffice() {
+  const invalidate = useInvalidateAfterWrite();
+  return useMutation({
+    mutationFn: (payload: PostOfficeCreate) => createOffice(payload),
+    onSuccess: () => invalidate(queryKeys.offices, queryKeys.overview),
+  });
+}
+
+export function useUpdateOffice() {
+  const invalidate = useInvalidateAfterWrite();
+  return useMutation({
+    mutationFn: ({ officeId, payload }: { officeId: number; payload: PostOfficeUpdate }) =>
+      updateOffice(officeId, payload),
+    onSuccess: () =>
+      invalidate(queryKeys.offices, queryKeys.office, queryKeys.benchmark, queryKeys.overview),
+  });
+}
+
+export function useAddEquipment() {
+  const invalidate = useInvalidateAfterWrite();
+  return useMutation({
+    mutationFn: ({ officeId, payload }: { officeId: number; payload: EquipmentCreate }) =>
+      addOfficeEquipment(officeId, payload),
+    onSuccess: () => invalidate(queryKeys.office, queryKeys.benchmark),
+  });
+}
+
+export function useCreateTask() {
+  const invalidate = useInvalidateAfterWrite();
+  return useMutation({
+    mutationFn: (payload: MaintenanceTaskCreate) => createMaintenanceTask(payload),
+    onSuccess: () => invalidate(queryKeys.tasks, queryKeys.overview),
+  });
+}
+
+export function useCreateDictionaryItem() {
+  const invalidate = useInvalidateAfterWrite();
+  return useMutation({
+    mutationFn: (payload: DictionaryItemCreate) => createDictionaryItem(payload),
+    onSuccess: () => invalidate(queryKeys.dictionaries, queryKeys.auditLogs),
+  });
+}
+
+export function useCreateCustomField() {
+  const invalidate = useInvalidateAfterWrite();
+  return useMutation({
+    mutationFn: (payload: CustomFieldDefCreate) => createCustomField(payload),
+    onSuccess: () => invalidate(queryKeys.dictionaries, queryKeys.auditLogs),
+  });
 }
 
 export function useWhatIf() {
