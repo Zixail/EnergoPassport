@@ -16,7 +16,10 @@
 
 from __future__ import annotations
 
+import argparse
+import json
 import math
+import re
 import random
 import sys
 from typing import Any
@@ -1085,9 +1088,22 @@ def _equipment_heat_kw(equipment: list[dict[str, Any]]) -> float:
     )
 
 
-def generate_dataset(seed: int = 42) -> dict[str, Any]:
-    """Генерирует полный детерминированный синтетический датасет сети ОПС."""
-    random.seed(seed)
+def generate_dataset(seed: int = 42, *, office_count: int = 30, months: int = 12, end_period: str | None = None) -> dict[str, Any]:
+    """Generate a reproducible synthetic dataset with an inclusive end month."""
+    for name, value in (("seed", seed), ("office_count", office_count), ("months", months)):
+        if type(value) is not int:
+            raise TypeError(f"{name} must be an integer")
+    if office_count < 1 or months < 1:
+        raise ValueError("office_count and months must be positive")
+    if office_count * months > 250_000:
+        raise ValueError("office_count * months must not exceed 250000 (memory limit)")
+    end = "2026-11" if end_period is None else end_period
+    if not isinstance(end, str) or not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", end) or int(end[:4]) < 1:
+        raise ValueError("end_period must be a valid YYYY-MM month")
+    last = int(end[:4]) * 12 + int(end[5:]) - 1
+    if last - months + 1 < 12:
+        raise ValueError("history starts before year 0001")
+    periods = [f"{n // 12:04d}-{n % 12 + 1:02d}" for n in range(last - months + 1, last + 1)]
     rng = random.Random(seed)
 
     regions: list[dict[str, Any]] = [
@@ -1102,6 +1118,10 @@ def generate_dataset(seed: int = 42) -> dict[str, Any]:
         }
         for r in REGIONS_SPEC
     ]
+    if periods != PERIODS:
+        for region in regions:
+            seasonal = {key[5:]: value for key, value in region["monthly_temps_c"].items()}
+            region["monthly_temps_c"] = {period: seasonal[period[5:]] for period in periods}
     region_by_id = {r["id"]: r for r in regions}
     resource_by_code = {rt["code"]: rt for rt in RESOURCE_TYPES}
 
@@ -1143,7 +1163,24 @@ def generate_dataset(seed: int = 42) -> dict[str, Any]:
 
     blueprints = _build_office_blueprints()
 
-    for idx, bp in enumerate(blueprints, start=1):
+    templates = blueprints[:]
+    for extra in range(max(0, office_count - len(templates))):
+        # Cycle across regions instead of repeating the original region blocks.
+        region_id = extra % 4 + 1
+        candidates = [bp for bp in templates if bp["region_id"] == region_id]
+        bp = dict(candidates[(extra // 4) % len(candidates)])
+        bp.pop("anomaly_case", None)
+        code = f"{900000 + extra:06d}"
+        factor = rng.uniform(0.80, 1.20)
+        bp.update(postal_code=code, name=f"Synthetic office {code}",
+                  address=f"Synthetic region {region_id}, Fictional street {extra + 1}",
+                  area_sqm=round(bp["area_sqm"] * factor, 1),
+                  staff_count=max(1, round(bp["staff_count"] * factor * rng.uniform(0.9, 1.1))),
+                  monthly_visitors=max(1, round(bp["monthly_visitors"] * factor * rng.uniform(0.85, 1.15))),
+                  work_hours_per_week=round(bp["work_hours_per_week"] * rng.uniform(0.95, 1.05), 1))
+        blueprints.append(bp)
+
+    for idx, bp in enumerate(blueprints[:office_count], start=1):
         reg = region_by_id[bp["region_id"]]
         anomaly_case: str | None = bp.get("anomaly_case")
         office = {
@@ -1234,7 +1271,7 @@ def generate_dataset(seed: int = 42) -> dict[str, Any]:
             if office["postal_code"] == "190001" and r_code == "electricity":
                 running_reading = 11200.0
 
-            for period in PERIODS:
+            for period in periods:
                 t_out = float(reg["monthly_temps_c"][period])
                 month_num = int(period.split("-")[1])
                 noise = rng.uniform(0.982, 1.018)
@@ -1530,8 +1567,11 @@ def generate_dataset(seed: int = 42) -> dict[str, Any]:
         },
     ]
 
+    if office_count < 8:
+        demo_users = [user for user in demo_users if user["office_id"] is None]
+
     return {
-        "periods": list(PERIODS),
+        "periods": list(periods),
         "regions": regions,
         "resource_types": [dict(rt) for rt in RESOURCE_TYPES],
         "tariffs": tariffs,
@@ -1581,7 +1621,27 @@ def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    ds = generate_dataset(seed=42)
+    parser = argparse.ArgumentParser(description="Synthetic dataset generator")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--offices", type=int)
+    parser.add_argument("--months", type=int)
+    parser.add_argument("--end-period")
+    parser.add_argument("--profile", choices=("demo", "research", "stress"), default="demo")
+    parser.add_argument("--output", help="Save full JSON to this file")
+    parser.add_argument("--summary-only", action="store_true", help="Summary only; the dataset is still generated in memory")
+    args = parser.parse_args()
+    if args.output and args.summary_only:
+        parser.error("--output and --summary-only cannot be combined")
+    profiles = {"demo": (30, 12), "research": (500, 36), "stress": (5000, 36)}
+    offices, months = profiles[args.profile]
+    try:
+        ds = generate_dataset(seed=args.seed, office_count=args.offices if args.offices is not None else offices,
+                              months=args.months if args.months is not None else months, end_period=args.end_period)
+    except (TypeError, ValueError) as exc:
+        parser.error(str(exc))
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as output:
+            json.dump(ds, output, ensure_ascii=False)
     total_cost = sum(r["cost_rub"] for r in ds["meter_readings"])
     overdue_cnt = sum(1 for t in ds["maintenance_tasks"] if t["status"] == "overdue")
 
