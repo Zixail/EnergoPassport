@@ -11,17 +11,32 @@ import type { TargetDepartment } from '../api/types';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Card, CardTitle, StatCard } from '../components/ui/Card';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
-import { useOverview, useRegions } from '../hooks/queries';
+import { Link, useNavigate } from 'react-router-dom';
+import { Cell } from 'recharts';
+import { CLASS_COLORS, NetworkMap } from '../components/analytics/NetworkMap';
+import { useAnomalies, useOffices, useOverview, useRegions } from '../hooks/queries';
+import { EFFICIENCY_CLASSES } from '../lib/labels';
 import { errorMessage } from '../lib/errors';
 import { formatRub } from '../lib/format';
-import { CLIMATE_ZONE_LABELS, DEPARTMENT_LABELS, labelOf } from '../lib/labels';
+import { ANOMALY_CODE_LABELS, CLIMATE_ZONE_LABELS, DEPARTMENT_LABELS, labelOf } from '../lib/labels';
 
 const DEPARTMENTS: TargetDepartment[] = ['maintenance', 'security', 'it', 'hr'];
 
 export function OverviewPage() {
   const overview = useOverview();
   const regions = useRegions();
+  const offices = useOffices();
+  const anomalies = useAnomalies();
+  const navigate = useNavigate();
   const data = overview.data;
+
+  const classCounts = EFFICIENCY_CLASSES.map((cls) => ({
+    cls,
+    count: (offices.data ?? []).filter((o) => o.efficiency_class === cls).length,
+  }));
+  const topAnomalies = (anomalies.data ?? [])
+    .filter((a) => a.status === 'open' || a.status === 'in_progress')
+    .slice(0, 5);
 
   const refresh = () => {
     void overview.refetch();
@@ -68,6 +83,17 @@ export function OverviewPage() {
         )}
       </div>
 
+      <Card>
+        <CardTitle hint="Цвет точки — класс энергоэффективности, красная обводка — активные аномалии">
+          Карта сети отделений
+        </CardTitle>
+        {offices.isLoading ? (
+          <Skeleton className="h-[380px]" />
+        ) : (
+          <NetworkMap offices={offices.data ?? []} onSelect={(id) => navigate(`/offices/${id}`)} />
+        )}
+      </Card>
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardTitle>Структура затрат сети по видам ресурсов (₽/мес)</CardTitle>
@@ -105,6 +131,58 @@ export function OverviewPage() {
               </div>
             ))}
           </div>
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <Card>
+          <CardTitle hint="Сколько отделений в каждом классе A–E">Классы энергоэффективности сети</CardTitle>
+          <div className="mt-2 h-52">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={classCounts} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                <XAxis dataKey="cls" tick={{ fontSize: 13, fontWeight: 600 }} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
+                <Tooltip formatter={(val: number) => [`${val} ОПС`, 'Отделений']} />
+                <Bar dataKey="count" radius={[6, 6, 0, 0]}>
+                  {classCounts.map((entry) => (
+                    <Cell key={entry.cls} fill={CLASS_COLORS[entry.cls]} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+
+        <Card>
+          <CardTitle
+            hint="Открытые аномалии с наибольшим эффектом в год"
+            actions={
+              <Link to="/anomalies" className="text-xs font-semibold text-post-blue hover:underline">
+                Все аномалии
+              </Link>
+            }
+          >
+            Где теряем больше всего
+          </CardTitle>
+          <ul className="divide-y divide-slate-100">
+            {topAnomalies.map((a) => (
+              <li key={a.id} className="flex items-center justify-between gap-3 py-2 text-xs">
+                <Link to={`/offices/${a.office_id}`} className="min-w-0 hover:underline">
+                  <span className="font-semibold text-post-navy">ОПС {a.postal_code}</span>
+                  <span className="ml-1.5 text-slate-500">
+                    {labelOf(ANOMALY_CODE_LABELS, a.anomaly_code)}
+                  </span>
+                </Link>
+                <span className="shrink-0 font-bold text-emerald-700">
+                  {formatRub(a.potential_saving_rub_year)}/год
+                </span>
+              </li>
+            ))}
+          </ul>
+          {!anomalies.isLoading && topAnomalies.length === 0 && (
+            <EmptyState title="Открытых аномалий нет" />
+          )}
         </Card>
       </div>
 
