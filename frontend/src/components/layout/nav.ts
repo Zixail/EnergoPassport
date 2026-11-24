@@ -4,6 +4,7 @@ import {
   CalendarClock,
   Database,
   Gauge,
+  GitCompareArrows,
   LayoutDashboard,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -43,14 +44,20 @@ export const NAV_ITEMS: NavItem[] = [
     icon: SlidersHorizontal,
   },
   {
+    path: '/compare',
+    title: '5. Сравнение и динамика',
+    subtitle: 'Отделения между собой и по месяцам',
+    icon: GitCompareArrows,
+  },
+  {
     path: '/maintenance',
-    title: '5. Календарь ТО, уборок и поверок',
+    title: '6. Календарь ТО, уборок и поверок',
     subtitle: 'Контроль подрядчиков и сроков',
     icon: CalendarClock,
   },
   {
     path: '/admin',
-    title: '6. Гибкие справочники и Аудит ИБ',
+    title: '7. Гибкие справочники и Аудит ИБ',
     subtitle: 'No-Code поля и журнал действий',
     icon: Database,
   },
