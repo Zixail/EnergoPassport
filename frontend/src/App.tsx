@@ -2,6 +2,7 @@ import { Route, Routes } from 'react-router-dom';
 import { AppLayout } from './components/layout/AppLayout';
 import { AdminPage } from './pages/AdminPage';
 import { AnomaliesPage } from './pages/AnomaliesPage';
+import { ComparePage } from './pages/ComparePage';
 import { MaintenancePage } from './pages/MaintenancePage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { OverviewPage } from './pages/OverviewPage';
@@ -17,6 +18,7 @@ export function App() {
         <Route path="offices/:officeId" element={<RegistryPage />} />
         <Route path="readings" element={<ReadingsPage />} />
         <Route path="anomalies" element={<AnomaliesPage />} />
+        <Route path="compare" element={<ComparePage />} />
         <Route path="maintenance" element={<MaintenancePage />} />
         <Route path="admin" element={<AdminPage />} />
         <Route path="*" element={<NotFoundPage />} />
