@@ -1,0 +1,380 @@
+import type {
+  AiChatRequest,
+  AiChatResponse,
+  AnomaliesFilterParams,
+  AnomalyRecommendation,
+  AuditLogEntry,
+  AuthRolesResponse,
+  CustomFieldDef,
+  CustomFieldDefCreate,
+  DictionariesBundle,
+  DictionaryItemCreate,
+  Equipment,
+  EquipmentCreate,
+  ExportReadingsParams,
+  HealthResponse,
+  MaintenanceFilterParams,
+  MaintenanceTask,
+  MaintenanceTaskCreate,
+  MaintenanceTaskUpdate,
+  MeterReading,
+  MeterReadingCreate,
+  NetworkOverview,
+  OcrResult,
+  OfficesFilterParams,
+  OverviewFilterParams,
+  PostOfficeCreate,
+  PostOfficeDetail,
+  PostOfficeSummary,
+  PostOfficeUpdate,
+  ReadingsFilterParams,
+  ReadingsImportResult,
+  Region,
+  RoleCode,
+  TwinBenchmarkResponse,
+  WhatIfRequest,
+  WhatIfResponse,
+} from './types';
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api/v1';
+const ROLE_STORAGE_KEY = 'energopassport_demo_role';
+
+const VALID_ROLES: RoleCode[] = [
+  'office_staff',
+  'office_manager',
+  'maintenance_service',
+  'regional_manager',
+  'admin',
+];
+
+function readInitialRole(): RoleCode {
+  if (typeof window === 'undefined') {
+    return 'regional_manager';
+  }
+  const saved = window.localStorage.getItem(ROLE_STORAGE_KEY) as RoleCode | null;
+  if (saved && VALID_ROLES.includes(saved)) {
+    return saved;
+  }
+  return 'regional_manager';
+}
+
+let activeDemoRole: RoleCode = readInitialRole();
+
+export function getDemoRole(): RoleCode {
+  return activeDemoRole;
+}
+
+export function setDemoRole(role: RoleCode): void {
+  activeDemoRole = role;
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem(ROLE_STORAGE_KEY, role);
+  }
+}
+
+export class ApiError extends Error {
+  public readonly status: number;
+  public readonly details?: unknown;
+
+  constructor(status: number, message: string, details?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.details = details;
+  }
+}
+
+function buildQueryString(params?: object): string {
+  if (!params) {
+    return '';
+  }
+  const searchParams = new URLSearchParams();
+  for (const [key, value] of Object.entries(params as Record<string, unknown>)) {
+    if (value !== undefined && value !== null && value !== '') {
+      searchParams.set(key, String(value));
+    }
+  }
+  const serialized = searchParams.toString();
+  return serialized ? `?${serialized}` : '';
+}
+
+interface RequestConfig extends Omit<RequestInit, 'body'> {
+  body?: unknown;
+  query?: object;
+  roleOverride?: RoleCode;
+}
+
+async function request<T>(path: string, config: RequestConfig = {}): Promise<T> {
+  const { body, query, roleOverride, headers: customHeaders, ...rest } = config;
+  const url = `${API_BASE_URL}${path}${buildQueryString(query)}`;
+
+  const headers = new Headers(customHeaders);
+  headers.set('X-Demo-Role', roleOverride ?? activeDemoRole);
+
+  let serializedBody: BodyInit | undefined;
+  if (body instanceof FormData) {
+    serializedBody = body;
+  } else if (body !== undefined) {
+    headers.set('Content-Type', 'application/json');
+    serializedBody = JSON.stringify(body);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...rest,
+      headers,
+      body: serializedBody,
+    });
+  } catch (networkErr) {
+    throw new ApiError(
+      0,
+      'Сервер API недоступен. Убедитесь, что бэкенд запущен на порту 8000 (или через docker compose).',
+      networkErr,
+    );
+  }
+
+  if (!response.ok) {
+    let errorMessage = `Ошибка API (${response.status})`;
+    let errorPayload: unknown;
+    try {
+      errorPayload = await response.json();
+      if (
+        errorPayload &&
+        typeof errorPayload === 'object' &&
+        'detail' in errorPayload &&
+        typeof (errorPayload as { detail: unknown }).detail === 'string'
+      ) {
+        errorMessage = (errorPayload as { detail: string }).detail;
+      }
+    } catch {
+      // тело ошибки не в формате JSON
+    }
+    throw new ApiError(response.status, errorMessage, errorPayload);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  return (await response.json()) as T;
+}
+
+/* ================= System & Auth ================= */
+
+export function getHealth(): Promise<HealthResponse> {
+  return request<HealthResponse>('/health');
+}
+
+export function getAuthRoles(): Promise<AuthRolesResponse> {
+  return request<AuthRolesResponse>('/auth/roles');
+}
+
+/* ================= Registry & Digital Passport ================= */
+
+export function getRegions(): Promise<Region[]> {
+  return request<Region[]>('/regions');
+}
+
+export function getOffices(filters?: OfficesFilterParams): Promise<PostOfficeSummary[]> {
+  return request<PostOfficeSummary[]>('/offices', { query: filters });
+}
+
+export function createOffice(payload: PostOfficeCreate): Promise<PostOfficeDetail> {
+  return request<PostOfficeDetail>('/offices', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function getOfficeDetail(officeId: number): Promise<PostOfficeDetail> {
+  return request<PostOfficeDetail>(`/offices/${officeId}`);
+}
+
+export function updateOffice(
+  officeId: number,
+  payload: PostOfficeUpdate,
+): Promise<PostOfficeDetail> {
+  return request<PostOfficeDetail>(`/offices/${officeId}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function addOfficeEquipment(
+  officeId: number,
+  payload: EquipmentCreate,
+): Promise<Equipment> {
+  return request<Equipment>(`/offices/${officeId}/equipment`, {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+/* ================= Meters, Readings, Import & OCR ================= */
+
+export function getReadings(filters?: ReadingsFilterParams): Promise<MeterReading[]> {
+  return request<MeterReading[]>('/readings', { query: filters });
+}
+
+export function createReading(payload: MeterReadingCreate): Promise<MeterReading> {
+  return request<MeterReading>('/readings', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function importReadingsFile(file: File): Promise<ReadingsImportResult> {
+  const formData = new FormData();
+  formData.append('file', file);
+  return request<ReadingsImportResult>('/readings/import', {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export function recognizeMeterOcr(file: File): Promise<OcrResult> {
+  const formData = new FormData();
+  formData.append('file', file);
+  return request<OcrResult>('/readings/ocr', {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export function getReadingsExportUrl(params?: ExportReadingsParams): string {
+  return `${API_BASE_URL}/export/readings${buildQueryString(params)}`;
+}
+
+export async function downloadReadingsExport(params?: ExportReadingsParams): Promise<void> {
+  const format = params?.format ?? 'csv';
+  const url = getReadingsExportUrl({ ...params, format });
+  const response = await fetch(url, {
+    headers: {
+      'X-Demo-Role': activeDemoRole,
+    },
+  });
+
+  if (!response.ok) {
+    throw new ApiError(response.status, `Не удалось выгрузить файл (${response.status})`);
+  }
+
+  const blob = await response.blob();
+  const objectUrl = window.URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = `energopassport_readings.${format}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(objectUrl);
+}
+
+/* ================= Analytics, Twin Benchmark & What-If ================= */
+
+export function getNetworkOverview(params?: OverviewFilterParams): Promise<NetworkOverview> {
+  return request<NetworkOverview>('/analytics/overview', { query: params });
+}
+
+export function getOfficeBenchmark(officeId: number): Promise<TwinBenchmarkResponse> {
+  return request<TwinBenchmarkResponse>(`/analytics/benchmark/${officeId}`);
+}
+
+export function getAnomalies(filters?: AnomaliesFilterParams): Promise<AnomalyRecommendation[]> {
+  return request<AnomalyRecommendation[]>('/analytics/anomalies', { query: filters });
+}
+
+export function runWhatIfSimulation(payload: WhatIfRequest): Promise<WhatIfResponse> {
+  return request<WhatIfResponse>('/analytics/what-if', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+/* ================= Maintenance Calendar & Logs ================= */
+
+export function getMaintenanceTasks(
+  filters?: MaintenanceFilterParams,
+): Promise<MaintenanceTask[]> {
+  return request<MaintenanceTask[]>('/maintenance', { query: filters });
+}
+
+export function createMaintenanceTask(payload: MaintenanceTaskCreate): Promise<MaintenanceTask> {
+  return request<MaintenanceTask>('/maintenance', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function updateMaintenanceTask(
+  taskId: number,
+  payload: MaintenanceTaskUpdate,
+): Promise<MaintenanceTask> {
+  return request<MaintenanceTask>(`/maintenance/${taskId}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+/* ================= No-Code Dictionaries & Custom Fields ================= */
+
+export function getDictionaries(): Promise<DictionariesBundle> {
+  return request<DictionariesBundle>('/dictionaries');
+}
+
+export function createDictionaryItem(payload: DictionaryItemCreate): Promise<unknown> {
+  return request<unknown>('/dictionaries', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function createCustomField(payload: CustomFieldDefCreate): Promise<CustomFieldDef> {
+  return request<CustomFieldDef>('/custom-fields', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+/* ================= AI Assistant & IB Audit Logs ================= */
+
+export function sendAiChatMessage(payload: AiChatRequest): Promise<AiChatResponse> {
+  return request<AiChatResponse>('/ai/chat', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function getAuditLogs(): Promise<AuditLogEntry[]> {
+  return request<AuditLogEntry[]>('/audit-logs');
+}
+
+export const apiClient = {
+  getDemoRole,
+  setDemoRole,
+  getHealth,
+  getAuthRoles,
+  getRegions,
+  getOffices,
+  createOffice,
+  getOfficeDetail,
+  updateOffice,
+  addOfficeEquipment,
+  getReadings,
+  createReading,
+  importReadingsFile,
+  recognizeMeterOcr,
+  getReadingsExportUrl,
+  downloadReadingsExport,
+  getNetworkOverview,
+  getOfficeBenchmark,
+  getAnomalies,
+  runWhatIfSimulation,
+  getMaintenanceTasks,
+  createMaintenanceTask,
+  updateMaintenanceTask,
+  getDictionaries,
+  createDictionaryItem,
+  createCustomField,
+  sendAiChatMessage,
+  getAuditLogs,
+};
