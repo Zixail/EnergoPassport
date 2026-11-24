@@ -1088,8 +1088,10 @@ def _equipment_heat_kw(equipment: list[dict[str, Any]]) -> float:
     )
 
 
-def generate_dataset(seed: int = 42, *, office_count: int = 30, months: int = 12, end_period: str | None = None) -> dict[str, Any]:
+def generate_dataset(seed: int = 42, *, office_count: int = 30, months: int = 12, end_period: str | None = None, consumption_model: str = "legacy") -> dict[str, Any]:
     """Generate a reproducible synthetic dataset with an inclusive end month."""
+    if consumption_model not in ("legacy", "physical"):
+        raise ValueError("consumption_model must be legacy or physical")
     for name, value in (("seed", seed), ("office_count", office_count), ("months", months)):
         if type(value) is not int:
             raise TypeError(f"{name} must be an integer")
@@ -1122,6 +1124,10 @@ def generate_dataset(seed: int = 42, *, office_count: int = 30, months: int = 12
         for region in regions:
             seasonal = {key[5:]: value for key, value in region["monthly_temps_c"].items()}
             region["monthly_temps_c"] = {period: seasonal[period[5:]] for period in periods}
+    if consumption_model == "physical":
+        from data.consumption_model import regional_temperature
+        for region in regions:
+            region["monthly_temps_c"] = {p: regional_temperature(seed, region["id"], p, t) for p, t in region["monthly_temps_c"].items()}
     region_by_id = {r["id"]: r for r in regions}
     resource_by_code = {rt["code"]: rt for rt in RESOURCE_TYPES}
 
@@ -1182,7 +1188,7 @@ def generate_dataset(seed: int = 42, *, office_count: int = 30, months: int = 12
 
     for idx, bp in enumerate(blueprints[:office_count], start=1):
         reg = region_by_id[bp["region_id"]]
-        anomaly_case: str | None = bp.get("anomaly_case")
+        anomaly_case: str | None = bp.get("anomaly_case") if consumption_model == "legacy" else None
         office = {
             "id": idx,
             "postal_code": bp["postal_code"],
@@ -1389,6 +1395,14 @@ def generate_dataset(seed: int = 42, *, office_count: int = 30, months: int = 12
                 if anomaly_case == "staff_microclimate_risk" and t_out < -2.0:
                     t_in = 16.8
 
+                physical_visitors = office["monthly_visitors"]
+                if consumption_model == "physical":
+                    from data.consumption_model import calculate_month
+                    result = calculate_month(seed, office, eq_items, period, t_out, office_resources)
+                    consumption = result["resources"].get(r_code, 0.0)
+                    night_share = result["night_share"].get(r_code, 0.0)
+                    t_out = result["outdoor_temp_c"]
+                    physical_visitors = result["visitors"]
                 consumption = round(max(0.0, consumption), 2)
                 running_reading = round(running_reading + consumption, 2)
                 unit_price = tariff_lookup[(office["region_id"], r_code)]
@@ -1413,7 +1427,7 @@ def generate_dataset(seed: int = 42, *, office_count: int = 30, months: int = 12
                         "outdoor_temp_c": t_out,
                         "indoor_temp_c": t_in,
                         "equipment_heat_kw": eq_heat_kw,
-                        "monthly_visitors": office["monthly_visitors"],
+                        "monthly_visitors": physical_visitors,
                         "cost_rub": cost_rub,
                         "source": "excel_import" if period < "2026-10" else "manual",
                         "created_by": "system_seed",
@@ -1626,6 +1640,7 @@ def main() -> None:
     parser.add_argument("--offices", type=int)
     parser.add_argument("--months", type=int)
     parser.add_argument("--end-period")
+    parser.add_argument("--consumption-model", choices=("legacy", "physical"), default="legacy")
     parser.add_argument("--profile", choices=("demo", "research", "stress"), default="demo")
     parser.add_argument("--output", help="Save full JSON to this file")
     parser.add_argument("--summary-only", action="store_true", help="Summary only; the dataset is still generated in memory")
@@ -1636,7 +1651,8 @@ def main() -> None:
     offices, months = profiles[args.profile]
     try:
         ds = generate_dataset(seed=args.seed, office_count=args.offices if args.offices is not None else offices,
-                              months=args.months if args.months is not None else months, end_period=args.end_period)
+                              months=args.months if args.months is not None else months, end_period=args.end_period,
+                              consumption_model=args.consumption_model)
     except (TypeError, ValueError) as exc:
         parser.error(str(exc))
     if args.output:
