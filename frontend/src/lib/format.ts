@@ -49,6 +49,19 @@ export function formatPeriod(period?: string | null): string {
   return `${MONTHS_SHORT[idx]} ${year}`;
 }
 
+/** `2026-11` → `ноя 26` — компактная подпись для осей графиков. */
+export function formatPeriodShort(period?: string | null): string {
+  if (!period) {
+    return '—';
+  }
+  const [year, month] = period.split('-');
+  const idx = Number(month) - 1;
+  if (!year || Number.isNaN(idx) || idx < 0 || idx > 11) {
+    return period;
+  }
+  return `${MONTHS_SHORT[idx]} ${year.slice(2)}`;
+}
+
 /** `2026-11-24` → `24.11.2026` */
 export function formatDate(iso?: string | null): string {
   if (!iso) {
