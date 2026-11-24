@@ -7,21 +7,18 @@ from ml.what_if_simulator import simulate_measures
 
 class KnownDefects(unittest.TestCase):
     # DEFECT-01: повреждённые байты помечаются распознанными.
-    @unittest.expectedFailure
     def test_corrupt_bytes_not_recognized(self):
         with patch.object(ocr, '_get_ocr_engine', return_value=None):
             self.assertFalse(ocr.parse_meter_image(b'not an image', 'photo.jpg')['recognized'])
 
     # DEFECT-02: число в имени файла превращается в показание без OCR.
-    @unittest.expectedFailure
     def test_filename_is_not_recognition(self):
         with patch.object(ocr, '_get_ocr_engine', return_value=None):
             result = ocr.parse_meter_image(b'\x89PNG\r\n\x1a\ninvalid', 'meter_12345.png')
-            self.assertEqual(result['reading_value'], 12345)
+            self.assertNotEqual(result['reading_value'], 12345)
             self.assertFalse(result['recognized'])
 
     # DEFECT-03: отсутствие движка выдаёт вымышленный успешный результат.
-    @unittest.expectedFailure
     def test_missing_engine_not_recognized(self):
         with patch.object(ocr, 'RapidOCR', None), patch.object(ocr, '_OCR_INSTANCE', None):
             self.assertFalse(ocr.parse_meter_image(b'\x89PNG\r\n\x1a\nimage', 'photo.png')['recognized'])
