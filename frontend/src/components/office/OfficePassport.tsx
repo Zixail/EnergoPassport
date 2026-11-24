@@ -15,6 +15,11 @@ import {
 import { EfficiencyBadge } from '../ui/Badges';
 import { Card } from '../ui/Card';
 import { ErrorState, Skeleton } from '../ui/States';
+import { Pencil, Plus } from 'lucide-react';
+import { useRole } from '../../lib/role';
+import { EquipmentFormModal } from '../forms/EquipmentFormModal';
+import { OfficeFormModal } from '../forms/OfficeFormModal';
+import { Button } from '../ui/Button';
 
 type TabKey = 'building' | 'equipment' | 'meters' | 'twins' | 'maintenance' | 'custom';
 
@@ -41,6 +46,9 @@ export function OfficePassport({ officeId }: { officeId: number }) {
   const [tab, setTab] = useState<TabKey>('building');
   const officeQuery = useOffice(officeId);
   const benchmarkQuery = useBenchmark(officeId);
+  const { can } = useRole();
+  const [editOpen, setEditOpen] = useState(false);
+  const [equipmentOpen, setEquipmentOpen] = useState(false);
   const office = officeQuery.data;
   const benchmark = benchmarkQuery.data;
 
@@ -78,7 +86,19 @@ export function OfficePassport({ officeId }: { officeId: number }) {
             {office.region_name} • {office.address}
           </p>
         </div>
-        <EfficiencyBadge value={office.efficiency_class} prefix="Энергокласс" large />
+        <div className="flex flex-wrap items-center gap-2">
+          {can('office:edit') && (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Pencil className="h-3.5 w-3.5" />}
+              onClick={() => setEditOpen(true)}
+            >
+              Редактировать
+            </Button>
+          )}
+          <EfficiencyBadge value={office.efficiency_class} prefix="Энергокласс" large />
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-3">
@@ -141,6 +161,21 @@ export function OfficePassport({ officeId }: { officeId: number }) {
               </li>
             ))}
           </ul>
+          {(office.equipment ?? []).length === 0 && (
+            <p className="py-3 text-center text-slate-400">Оборудование в паспорте не указано</p>
+          )}
+          {can('equipment:add') && (
+            <div className="mt-3">
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Plus className="h-3.5 w-3.5" />}
+                onClick={() => setEquipmentOpen(true)}
+              >
+                Добавить оборудование
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
@@ -212,6 +247,15 @@ export function OfficePassport({ officeId }: { officeId: number }) {
             {JSON.stringify(office.custom_fields ?? {}, null, 2)}
           </pre>
         </div>
+      )}
+
+      {editOpen && <OfficeFormModal office={office} onClose={() => setEditOpen(false)} />}
+      {equipmentOpen && (
+        <EquipmentFormModal
+          officeId={office.id}
+          postalCode={office.postal_code}
+          onClose={() => setEquipmentOpen(false)}
+        />
       )}
     </Card>
   );
