@@ -1,0 +1,101 @@
+import { useState } from 'react';
+import { Search } from 'lucide-react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { OfficePassport } from '../components/office/OfficePassport';
+import { PageHeader } from '../components/layout/PageHeader';
+import { EfficiencyBadge } from '../components/ui/Badges';
+import { Card } from '../components/ui/Card';
+import { Input } from '../components/ui/Field';
+import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
+import { useDebounced } from '../hooks/useDebounced';
+import { useOffices } from '../hooks/queries';
+import { errorMessage } from '../lib/errors';
+import { formatRub } from '../lib/format';
+
+export function RegistryPage() {
+  const navigate = useNavigate();
+  const { officeId } = useParams();
+  const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounced(search.trim(), 300);
+  const offices = useOffices({ search: debouncedSearch || undefined });
+  const list = offices.data ?? [];
+
+  const routeId = officeId ? Number(officeId) : undefined;
+  const selectedId =
+    routeId !== undefined && !Number.isNaN(routeId) ? routeId : list[0]?.id;
+
+  return (
+    <div>
+      <PageHeader onRefresh={() => void offices.refetch()} refreshing={offices.isFetching} />
+
+      {offices.isError && (
+        <div className="mb-5">
+          <ErrorState message={errorMessage(offices.error)} onRetry={() => void offices.refetch()} />
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+        <Card padding="sm" className="xl:col-span-5">
+          <div className="relative mb-3">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Поиск по индексу ОПС или адресу..."
+              className="pl-9"
+            />
+          </div>
+
+          <div className="max-h-[580px] space-y-2.5 overflow-y-auto pr-1">
+            {offices.isLoading &&
+              Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-24" />)}
+
+            {list.map((office) => (
+              <button
+                key={office.id}
+                type="button"
+                onClick={() => navigate(`/offices/${office.id}`)}
+                className={`w-full rounded-xl border p-3.5 text-left transition ${
+                  selectedId === office.id
+                    ? 'border-post-blue bg-post-light/60'
+                    : 'border-slate-200 bg-white hover:border-blue-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-post-navy">
+                    ОПС {office.postal_code} — {office.name}
+                  </span>
+                  <EfficiencyBadge value={office.efficiency_class} />
+                </div>
+                <p className="mt-1 text-xs text-slate-500">{office.address}</p>
+                <div className="mt-2 flex flex-wrap gap-3 text-xs text-slate-700">
+                  <span>Площадь: {office.area_sqm} м²</span>
+                  <span>{office.specific_kwh_per_sqm.toFixed(1)} кВт·ч/м²</span>
+                  <span>{office.cost_per_visitor_rub.toFixed(1)} ₽/посет.</span>
+                  <span className="font-semibold text-post-blue">
+                    {formatRub(office.total_cost_month_rub)}/мес
+                  </span>
+                </div>
+              </button>
+            ))}
+
+            {!offices.isLoading && list.length === 0 && (
+              <EmptyState title="Карточки отделений не найдены" description="Измените запрос поиска." />
+            )}
+          </div>
+        </Card>
+
+        <div className="xl:col-span-7">
+          {selectedId !== undefined ? (
+            <OfficePassport officeId={selectedId} />
+          ) : (
+            <Card>
+              <EmptyState title="Выберите отделение слева для просмотра Цифрового паспорта" />
+            </Card>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
