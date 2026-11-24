@@ -3,9 +3,10 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select, text
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.database import Base, engine
 from app.models import (
     Anomaly,
@@ -20,7 +21,9 @@ from app.models import (
     Region,
     ResourceType,
     Tariff,
+    User,
 )
+from app.rbac import hash_password
 from app.services.analytics_engine import DEFAULT_TARIFF_PRICES, run_anomaly_detection
 
 logger = logging.getLogger(__name__)
@@ -61,6 +64,46 @@ BASE_CUSTOM_FIELDS = [
     ("equipment", "inventory_number", "Инвентарный номер ОС", "text", False),
     ("maintenance_task", "act_date", "Дата акта выполненных работ", "date", False),
 ]
+
+DEFAULT_DEMO_USERS: list[dict[str, Any]] = [
+    {
+        "username": "operator_190013",
+        "full_name": "Смирнова А.В. (синтетические данные)",
+        "role": "office_staff",
+        "region_code": "RU-SPE",
+        "postal_code": "190013",
+    },
+    {
+        "username": "head_190013",
+        "full_name": "Соколова Е.В. (синтетические данные)",
+        "role": "office_manager",
+        "region_code": "RU-SPE",
+        "postal_code": "190013",
+    },
+    {
+        "username": "eng_service",
+        "full_name": "Крылов М.Д. — Инженер АХД/СБ/ИТ (синтетические данные)",
+        "role": "maintenance_service",
+        "region_code": None,
+        "postal_code": None,
+    },
+    {
+        "username": "reg_director_nw",
+        "full_name": "Власов И.С. — Директор макрорегиона (синтетические данные)",
+        "role": "regional_manager",
+        "region_code": "RU-SPE",
+        "postal_code": None,
+    },
+    {
+        "username": "sys_admin",
+        "full_name": "Администратор ЭнергоПаспорта (синтетические данные)",
+        "role": "admin",
+        "region_code": None,
+        "postal_code": None,
+    },
+]
+
+_DEMO_USER_HINTS = {u["username"]: u for u in DEFAULT_DEMO_USERS}
 
 
 def _ensure_base_catalogs(db: Session) -> dict[str, ResourceType]:
@@ -354,6 +397,7 @@ def _build_fallback_dataset() -> dict[str, Any]:
         "post_offices": offices,
         "meter_readings": readings,
         "maintenance_tasks": tasks,
+        "demo_users": [dict(u) for u in DEFAULT_DEMO_USERS],
     }
 
 
@@ -683,6 +727,16 @@ def _load_dataset_into_db(
             )
         )
 
+    # 8. Демо-пользователи (5 ролей)
+    _ensure_demo_users(
+        db=db,
+        dataset=dataset,
+        region_by_code=region_by_code,
+        region_by_ext_id=region_by_ext_id,
+        office_by_postal=office_by_postal,
+        office_by_ext_id=office_by_ext_id,
+    )
+
     # Стартовая запись неизменяемого аудит-лога
     db.add(
         AuditLog(
@@ -698,9 +752,88 @@ def _load_dataset_into_db(
     db.commit()
 
 
+def _ensure_maintenance_created_at_column(db: Session) -> None:
+    bind = db.get_bind() or engine
+    insp = inspect(bind)
+    if not insp.has_table("maintenance_tasks"):
+        return
+    cols = {c["name"] for c in insp.get_columns("maintenance_tasks")}
+    if "created_at" in cols:
+        return
+    if bind.dialect.name == "postgresql":
+        db.execute(
+            text("ALTER TABLE maintenance_tasks ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()")
+        )
+    else:
+        db.execute(text("ALTER TABLE maintenance_tasks ADD COLUMN created_at DATETIME"))
+        db.execute(
+            text("UPDATE maintenance_tasks SET created_at = CURRENT_TIMESTAMP WHERE created_at IS NULL")
+        )
+    db.commit()
+
+
+def _ensure_demo_users(
+    db: Session,
+    dataset: dict[str, Any] | None = None,
+    region_by_code: dict[str, Region] | None = None,
+    region_by_ext_id: dict[int, Region] | None = None,
+    office_by_postal: dict[str, PostOffice] | None = None,
+    office_by_ext_id: dict[int, PostOffice] | None = None,
+) -> None:
+    settings = get_settings()
+    demo_password = settings.DEMO_DEFAULT_PASSWORD.strip()
+    reg_code_map = region_by_code or {r.code: r for r in db.scalars(select(Region)).all()}
+    reg_ext_map = region_by_ext_id or {}
+    off_postal_map = office_by_postal or {o.postal_code: o for o in db.scalars(select(PostOffice)).all()}
+    off_ext_map = office_by_ext_id or {}
+
+    raw_users = (dataset.get("demo_users") if dataset else None) or DEFAULT_DEMO_USERS
+    for u_raw in raw_users:
+        username = str(u_raw.get("username", "")).strip()
+        if not username:
+            continue
+
+        hint = _DEMO_USER_HINTS.get(username, {})
+        reg_obj: Region | None = None
+        if u_raw.get("region_code"):
+            reg_obj = reg_code_map.get(str(u_raw["region_code"]))
+        if reg_obj is None and u_raw.get("region_id") is not None:
+            reg_obj = reg_ext_map.get(int(u_raw["region_id"]))
+        if reg_obj is None and hint.get("region_code"):
+            reg_obj = reg_code_map.get(str(hint["region_code"]))
+
+        off_obj: PostOffice | None = None
+        if u_raw.get("postal_code"):
+            off_obj = off_postal_map.get(str(u_raw["postal_code"]))
+        if off_obj is None and u_raw.get("office_id") is not None:
+            off_obj = off_ext_map.get(int(u_raw["office_id"]))
+        if off_obj is None and hint.get("postal_code"):
+            off_obj = off_postal_map.get(str(hint["postal_code"]))
+
+        existing = db.scalar(select(User).where(User.username == username))
+        if existing is None:
+            pwd_hash = hash_password(demo_password) if demo_password else "demo-disabled"
+            db.add(
+                User(
+                    username=username,
+                    full_name=str(u_raw.get("full_name", username)),
+                    role=str(u_raw.get("role", "office_staff")),
+                    region_id=reg_obj.id if reg_obj else None,
+                    office_id=off_obj.id if off_obj else None,
+                    password_hash=pwd_hash,
+                )
+            )
+        elif existing.password_hash == "demo-disabled" and demo_password:
+            existing.password_hash = hash_password(demo_password)
+
+    db.commit()
+
+
 def init_and_seed_db(db: Session) -> None:
     """Создаёт таблицы БД и наполняет стартовым демо-миром, если база пуста."""
-    Base.metadata.create_all(bind=engine)
+    bind = db.get_bind() or engine
+    Base.metadata.create_all(bind=bind)
+    _ensure_maintenance_created_at_column(db)
     res_by_code = _ensure_base_catalogs(db)
     db.commit()
 
@@ -724,5 +857,7 @@ def init_and_seed_db(db: Session) -> None:
             dataset = _build_fallback_dataset()
 
         _load_dataset_into_db(db, dataset, res_by_code)
+    else:
+        _ensure_demo_users(db)
 
     run_anomaly_detection(db)

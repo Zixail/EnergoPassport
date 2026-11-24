@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.config import get_settings
 from app.database import get_db
 from app.models import Anomaly, Meter, MeterReading, PostOffice, ResourceType, Tariff
+from app.rate_limit import rate_limit_ocr
 from app.rbac import ActorContext, get_current_actor, require_roles, write_audit_log
 from app.schemas import ImportResult, MeterReadingCreate, MeterReadingOut, OcrResult
 from app.services.analytics_engine import DEFAULT_TARIFF_PRICES
@@ -126,7 +127,7 @@ def _create_or_update_reading_core(
 ) -> MeterReading:
     meter = db.scalar(
         select(Meter)
-        .options(selectinload(Meter.office), selectinload(Meter.readings))
+        .options(selectinload(Meter.office))
         .where(Meter.id == payload.meter_id)
     )
     if not meter or not meter.office:
@@ -135,10 +136,21 @@ def _create_or_update_reading_core(
             detail=f"Прибор учёта id={payload.meter_id} не найден.",
         )
 
+    settings = get_settings()
     rt = res_by_id.get(meter.resource_type_id)
     rcode = rt.code if rt else "electricity"
 
-    prev_readings = [r for r in meter.readings if r.period < payload.period]
+    # Читаем актуальные показания из БД (критично для многострочного импорта и проверок AF-1)
+    meter_readings = list(
+        db.scalars(select(MeterReading).where(MeterReading.meter_id == meter.id)).all()
+    )
+    existing_periods = [r.period for r in meter_readings]
+    max_existing_period = max(existing_periods) if existing_periods else None
+    existing_same_period = next((r for r in meter_readings if r.period == payload.period), None)
+    old_reading_value = existing_same_period.reading_value if existing_same_period else None
+    old_consumption = existing_same_period.consumption if existing_same_period else None
+
+    prev_readings = [r for r in meter_readings if r.period < payload.period]
     prev = max(prev_readings, key=lambda x: (x.period, x.id)) if prev_readings else None
 
     if prev is not None and not payload.is_meter_replacement:
@@ -169,7 +181,7 @@ def _create_or_update_reading_core(
         cost_rub = round(consumption * day_price, 2)
 
     # Проверка на аномальный скачок при вводе показания
-    hist_vals = [r.consumption for r in meter.readings if r.period != payload.period and r.consumption > 0]
+    hist_vals = [r.consumption for r in meter_readings if r.period != payload.period and r.consumption > 0]
     hist_med = float(median(hist_vals)) if hist_vals else 0.0
     is_anomaly = False
     if rcode == "electricity" and payload.night_share_pct >= 50.0 and consumption > 300:
@@ -179,7 +191,35 @@ def _create_or_update_reading_core(
     elif hist_med > 0 and consumption >= hist_med * 1.65:
         is_anomaly = True
 
-    existing_same_period = next((r for r in meter.readings if r.period == payload.period), None)
+    # Правило антифрода AF-1: правка/вставка задним числом, откат счётчика и занижение расхода
+    is_backdated = max_existing_period is not None and payload.period < max_existing_period
+    antifraud_reasons: list[str] = []
+    if existing_same_period is not None and is_backdated:
+        antifraud_reasons.append("backdated_period_edit")
+    elif existing_same_period is None and is_backdated:
+        antifraud_reasons.append("backdated_period_insert")
+
+    if (
+        existing_same_period is not None
+        and not payload.is_meter_replacement
+        and old_reading_value is not None
+        and payload.reading_value < old_reading_value
+    ):
+        antifraud_reasons.append("reading_value_rollback")
+
+    if existing_same_period is not None and old_consumption is not None and old_consumption > 0:
+        drop_pct = ((old_consumption - consumption) / old_consumption) * 100.0
+        if drop_pct >= settings.ANTIFRAUD_CONSUMPTION_DROP_PCT:
+            antifraud_reasons.append("consumption_drop_over_30pct")
+
+    is_edited_or_backdated = (existing_same_period is not None) or is_backdated
+    if (
+        is_edited_or_backdated
+        and hist_med > 0
+        and consumption <= hist_med * settings.ANTIFRAUD_MEDIAN_UNDERSTATEMENT_RATIO
+    ):
+        antifraud_reasons.append("consumption_below_median_threshold")
+
     if existing_same_period:
         old_val = existing_same_period.reading_value
         existing_same_period.reading_value = payload.reading_value
@@ -273,6 +313,76 @@ def _create_or_update_reading_core(
         entity_id=record.id,
         diff_json=diff_log,
     )
+
+    if antifraud_reasons:
+        write_audit_log(
+            db=db,
+            actor=actor,
+            action="antifraud_reading_tampering",
+            entity_type="meter_reading",
+            entity_id=record.id,
+            diff_json={
+                "meter_id": meter.id,
+                "office_id": meter.office_id,
+                "period": payload.period,
+                "reasons": antifraud_reasons,
+                "old_reading_value": old_reading_value,
+                "new_reading_value": payload.reading_value,
+                "old_consumption": old_consumption,
+                "new_consumption": consumption,
+                "hist_median_consumption": round(hist_med, 4),
+                "max_existing_period": max_existing_period,
+            },
+        )
+        existing_af_anom = db.scalar(
+            select(Anomaly).where(
+                Anomaly.office_id == meter.office_id,
+                Anomaly.resource_type_id == meter.resource_type_id,
+                Anomaly.period == payload.period,
+                Anomaly.anomaly_code == "antifraud_reading_tampering",
+                Anomaly.status.in_(["open", "in_progress"]),
+            )
+        )
+        if not existing_af_anom:
+            baseline_expected = (
+                old_consumption
+                if (old_consumption is not None and old_consumption > 0)
+                else (hist_med if hist_med > 0 else consumption)
+            )
+            under_pct = (
+                round(((baseline_expected - consumption) / baseline_expected) * 100.0, 1)
+                if baseline_expected > 0 and consumption < baseline_expected
+                else 0.0
+            )
+            sav_m_af = round(max(0.0, baseline_expected - consumption) * day_price, 2)
+            db.add(
+                Anomaly(
+                    office_id=meter.office_id,
+                    resource_type_id=meter.resource_type_id,
+                    period=payload.period,
+                    severity="critical",
+                    target_department="security",
+                    anomaly_code="antifraud_reading_tampering",
+                    actual_value=round(consumption, 2),
+                    expected_twin_value=round(baseline_expected, 2),
+                    overconsumption_pct=under_pct,
+                    potential_saving_rub_month=sav_m_af,
+                    potential_saving_rub_year=round(sav_m_af * 12.0, 2),
+                    explanation_ru=(
+                        f"Антифрод AF-1: подозрительная корректировка показаний счётчика {meter.serial_number} "
+                        f"за период {payload.period} (причины: {', '.join(antifraud_reasons)}; "
+                        f"было {old_reading_value} -> стало {payload.reading_value})."
+                    ),
+                    recommended_action_ru=(
+                        "Службе безопасности (СБ/ИБ) проверить первичные показания прибора учёта "
+                        "и основания корректировки задним числом."
+                    ),
+                    est_capex_rub=0.0,
+                    payback_months=0.0,
+                    status="open",
+                )
+            )
+
     return record
 
 
@@ -456,9 +566,7 @@ async def import_readings(
 async def ocr_meter_receipt(
     request: Request,
     db: Session = Depends(get_db),
-    _actor: ActorContext = Depends(
-        require_roles("office_staff", "office_manager", "regional_manager", "admin")
-    ),
+    _actor: ActorContext = Depends(rate_limit_ocr),
 ) -> OcrResult:
     settings = get_settings()
     max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
