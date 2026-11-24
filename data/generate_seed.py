@@ -1109,6 +1109,7 @@ def generate_dataset(seed: int = 42) -> dict[str, Any]:
     tariffs: list[dict[str, Any]] = []
     tariff_id = 1
     tariff_lookup: dict[tuple[int, str], float] = {}
+    night_tariff_lookup: dict[tuple[int, str], float | None] = {}
     for reg in regions:
         reg_prices = REGIONAL_TARIFF_PRICES[reg["code"]]
         for rt in RESOURCE_TYPES:
@@ -1126,6 +1127,7 @@ def generate_dataset(seed: int = 42) -> dict[str, Any]:
                 }
             )
             tariff_lookup[(reg["id"], rt["code"])] = day_price
+            night_tariff_lookup[(reg["id"], rt["code"])] = night_price
             tariff_id += 1
 
     post_offices: list[dict[str, Any]] = []
@@ -1353,6 +1355,10 @@ def generate_dataset(seed: int = 42) -> dict[str, Any]:
                 consumption = round(max(0.0, consumption), 2)
                 running_reading = round(running_reading + consumption, 2)
                 unit_price = tariff_lookup[(office["region_id"], r_code)]
+                night_price = night_tariff_lookup[(office["region_id"], r_code)]
+                if r_code == "electricity" and night_price is not None:
+                    night_fraction = max(0.0, min(100.0, night_share)) / 100.0
+                    unit_price = (1.0 - night_fraction) * unit_price + night_fraction * night_price
                 cost_rub = round(consumption * unit_price, 2)
 
                 meter_readings.append(
@@ -1558,11 +1564,12 @@ def group_equipment_by_office(office_equipment: list[dict[str, Any]]) -> dict[in
     return grouped
 
 
-def compute_annual_costs_by_office(readings: list[dict[str, Any]]) -> dict[int, dict[str, float]]:
+def compute_annual_costs_by_office(readings: list[dict[str, Any]], end_period: str | None = None) -> dict[int, dict[str, float]]:
     """Считает годовые затраты каждого отделения в разбивке по видам ресурсов (₽/год)."""
     id_to_code = {rt["id"]: rt["code"] for rt in RESOURCE_TYPES}
     totals: dict[int, dict[str, float]] = {}
-    for r in readings:
+    from ml.periods import window
+    for r in window(readings, end_period):
         oid = int(r["office_id"])
         r_code = r.get("resource_code") or id_to_code.get(int(r.get("resource_type_id", 1)), "electricity")
         by_res = totals.setdefault(oid, {})

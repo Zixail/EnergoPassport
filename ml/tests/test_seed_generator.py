@@ -47,7 +47,11 @@ class SeedTests(unittest.TestCase):
             self.assertEqual((r['office_id'], r['resource_type_id'], r['resource_code'], r['unit']), (m['office_id'], m['resource_type_id'], m['resource_code'], m['unit']))
             self.assertGreaterEqual(r['consumption'], 0)
             self.assertGreaterEqual(r['cost_rub'], 0)
-            price = tariffs[(offices[m['office_id']]['region_id'], m['resource_type_id'])]['price_per_unit_rub']
+            tariff = tariffs[(offices[m['office_id']]['region_id'], m['resource_type_id'])]
+            price = tariff['price_per_unit_rub']
+            if r['resource_code'] == 'electricity' and tariff['night_price_rub'] is not None:
+                fraction = r['night_share_pct'] / 100
+                price = price * (1 - fraction) + tariff['night_price_rub'] * fraction
             self.assertAlmostEqual(r['cost_rub'], r['consumption'] * price, delta=0.011)
 
     def test_periods_and_accumulation(self):

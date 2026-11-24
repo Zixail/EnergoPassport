@@ -24,7 +24,6 @@ class KnownDefects(unittest.TestCase):
             self.assertFalse(ocr.parse_meter_image(b'\x89PNG\r\n\x1a\nimage', 'photo.png')['recognized'])
 
     # DEFECT-04: расходы за 13 месяцев суммируются как годовые.
-    @unittest.expectedFailure
     def test_annual_cost_excludes_old_month(self):
         office = [{'id': 1}]
         readings = [{'office_id': 1, 'resource_code': 'electricity', 'period': f'{y}-{m:02d}', 'consumption': 1, 'cost_rub': 100} for y, m in [(2025, 12)] + [(2026, i) for i in range(1, 13)]]
@@ -37,6 +36,9 @@ class KnownDefects(unittest.TestCase):
         missing = benchmark.analyze_network([{'id': 1}], [], [])['office_ratings'][0]
         zero = benchmark.analyze_network([{'id': 1}], [{'office_id': 1, 'resource_code': 'electricity', 'period': '2026-11', 'consumption': 0}], [])['office_ratings'][0]
         self.assertNotEqual((missing['specific_kwh_per_sqm'], missing['efficiency_class'], missing['efficiency_score']), (zero['specific_kwh_per_sqm'], zero['efficiency_class'], zero['efficiency_score']))
+        # The public representation must also distinguish missing from a measured zero.
+        self.assertIsNone(missing['specific_kwh_per_sqm'])
+        self.assertIsNone(missing['efficiency_class'])
 
     # DEFECT-06: при нулевой экономии срок окупаемости отображается как ноль.
     @unittest.expectedFailure
