@@ -1,0 +1,905 @@
+openapi: 3.1.0
+info:
+  title: Почта.ЭнергоПаспорт API
+  version: 1.0.0
+  description: >
+    Спецификация REST API для клиентского приложения, аналитического ядра
+    и внешней интеграции (1С / системы учёта).
+    При `DEMO_MODE=true` активная роль может передаваться в заголовке `X-Demo-Role`
+    (`office_staff`, `office_manager`, `maintenance_service`, `regional_manager`, `admin`).
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Локальный Docker-стенд
+
+paths:
+  /health:
+    get:
+      summary: Проверка работоспособности сервиса и подключённых модулей
+      tags: [System]
+      responses:
+        "200":
+          description: Статус сервиса
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, db, llm_provider, demo_mode]
+                properties:
+                  status: { type: string, example: ok }
+                  db: { type: string, example: connected }
+                  llm_provider: { type: string, example: local_fallback }
+                  demo_mode: { type: boolean, example: true }
+
+  /auth/roles:
+    get:
+      summary: Список 5 ролей системы и текущего активного профиля (для шапки UI)
+      tags: [Auth & RBAC]
+      responses:
+        "200":
+          description: Роли и активный пользователь
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [current_role, available_roles]
+                properties:
+                  current_role: { $ref: "#/components/schemas/RoleCode" }
+                  available_roles:
+                    type: array
+                    items:
+                      type: object
+                      required: [code, label, permissions]
+                      properties:
+                        code: { $ref: "#/components/schemas/RoleCode" }
+                        label: { type: string }
+                        permissions:
+                          type: array
+                          items: { type: string }
+
+  /regions:
+    get:
+      summary: Список климатических регионов и филиалов сети
+      tags: [Registry & Passport]
+      responses:
+        "200":
+          description: Список регионов
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Region" }
+
+  /offices:
+    get:
+      summary: Реестр отделений связи с фильтрами и сводными удельными метриками
+      tags: [Registry & Passport]
+      parameters:
+        - name: region_id
+          in: query
+          schema: { type: integer }
+        - name: office_type
+          in: query
+          schema: { type: string }
+        - name: efficiency_class
+          in: query
+          schema: { type: string }
+        - name: has_anomalies
+          in: query
+          schema: { type: boolean }
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Карточки отделений
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/PostOfficeSummary" }
+    post:
+      summary: Завести новое отделение и его цифровой паспорт
+      tags: [Registry & Passport]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PostOfficeCreate" }
+      responses:
+        "201":
+          description: Созданная карточка отделения
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PostOfficeDetail" }
+
+  /offices/{office_id}:
+    get:
+      summary: Полный цифровой паспорт отделения (здание, оборудование, счётчики, когорта близнецов)
+      tags: [Registry & Passport]
+      parameters:
+        - name: office_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Детальный паспорт отделения
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PostOfficeDetail" }
+    patch:
+      summary: Обновить параметры паспорта отделения (включая пользовательские custom_fields)
+      tags: [Registry & Passport]
+      parameters:
+        - name: office_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Обновлённый паспорт
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PostOfficeDetail" }
+
+  /offices/{office_id}/equipment:
+    post:
+      summary: Добавить оборудование в техпаспорт отделения (с учётом теплоотдачи)
+      tags: [Registry & Passport]
+      parameters:
+        - name: office_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EquipmentCreate" }
+      responses:
+        "201":
+          description: Добавленная единица оборудования
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Equipment" }
+
+  /readings:
+    get:
+      summary: История показаний счётчиков и расхода ресурсов (с фильтрами)
+      tags: [Meters & Readings]
+      parameters:
+        - name: office_id
+          in: query
+          schema: { type: integer }
+        - name: resource_code
+          in: query
+          schema: { type: string }
+        - name: period_from
+          in: query
+          schema: { type: string, example: "2026-01" }
+        - name: period_to
+          in: query
+          schema: { type: string, example: "2026-11" }
+      responses:
+        "200":
+          description: Показания и расчёт стоимости
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/MeterReading" }
+    post:
+      summary: Внести показание счётчика вручную (с авторасчётом расхода, стоимости и проверкой аномалий)
+      tags: [Meters & Readings]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MeterReadingCreate" }
+      responses:
+        "201":
+          description: Записанное показание с рассчитанной стоимостью и флагом аномалии
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MeterReading" }
+
+  /readings/import:
+    post:
+      summary: Пакетный импорт показаний из файла CSV / Excel (.xlsx)
+      tags: [Meters & Readings]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Результат импорта
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [imported_rows, skipped_rows, errors]
+                properties:
+                  imported_rows: { type: integer }
+                  skipped_rows: { type: integer }
+                  errors: { type: array, items: { type: string } }
+
+  /readings/ocr:
+    post:
+      summary: Распознать фото счётчика или скан квитанции ЖКХ (предпросмотр перед сохранением)
+      tags: [Meters & Readings]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Извлечённые реквизиты квитанции/счётчика
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OcrResult" }
+
+  /export/readings:
+    get:
+      summary: Выгрузка показаний и аналитики в CSV / Excel (задел для интеграции с 1С)
+      tags: [Integration & Export]
+      parameters:
+        - name: format
+          in: query
+          schema: { type: string, enum: [csv, xlsx], default: csv }
+        - name: region_id
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Файл выгрузки
+
+  /analytics/overview:
+    get:
+      summary: Сводная аналитика сети / региона (КПЭ, структура затрат, топ перерасхода, срезы АХД/СБ/ИТ/HR)
+      tags: [Analytics & Economy]
+      parameters:
+        - name: region_id
+          in: query
+          schema: { type: integer }
+        - name: period
+          in: query
+          schema: { type: string, example: "2026-11" }
+      responses:
+        "200":
+          description: Сводка дашборда
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NetworkOverview" }
+
+  /analytics/benchmark/{office_id}:
+    get:
+      summary: Когортное сравнение отделения с «близнецами» и погодная нормализация (ГСОП)
+      tags: [Analytics & Economy]
+      parameters:
+        - name: office_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Сравнение с эталонной когортой похожих ОПС
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwinBenchmarkResponse" }
+
+  /analytics/anomalies:
+    get:
+      summary: Реестр выявленных аномалий и объяснимых рекомендаций с оценкой эффекта в ₽
+      tags: [Analytics & Economy]
+      parameters:
+        - name: region_id
+          in: query
+          schema: { type: integer }
+        - name: office_id
+          in: query
+          schema: { type: integer }
+        - name: target_department
+          in: query
+          schema: { type: string, enum: [maintenance, security, it, hr] }
+        - name: status
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Список аномалий и мер экономии
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AnomalyRecommendation" }
+
+  /analytics/what-if:
+    post:
+      summary: Сценарное моделирование («Что если») с оценкой CAPEX, экономии в ₽ и масштабирования на 30 000 ОПС
+      tags: [Analytics & Economy]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WhatIfRequest" }
+      responses:
+        "200":
+          description: Расчёт экономического эффекта сценария
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WhatIfResponse" }
+
+  /maintenance:
+    get:
+      summary: Календарь и журнал работ (уборки, плановое ТО, поверки приборов учёта, ремонты)
+      tags: [Maintenance & Logs]
+      parameters:
+        - name: office_id
+          in: query
+          schema: { type: integer }
+        - name: task_type
+          in: query
+          schema: { type: string, enum: [cleaning, maintenance, verification, repair] }
+        - name: status
+          in: query
+          schema: { type: string, enum: [planned, overdue, done] }
+      responses:
+        "200":
+          description: Список эксплуатационных работ и напоминаний
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/MaintenanceTask" }
+    post:
+      summary: Запланировать работу / уборку / поверку / ремонт
+      tags: [Maintenance & Logs]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MaintenanceTaskCreate" }
+      responses:
+        "201":
+          description: Созданная запись журнала
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MaintenanceTask" }
+
+  /maintenance/{task_id}:
+    patch:
+      summary: Отметить выполнение работы / обновить статус подрядчика
+      tags: [Maintenance & Logs]
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [planned, overdue, done] }
+                completed_date: { type: string }
+                notes: { type: string }
+      responses:
+        "200":
+          description: Обновлённая задача
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MaintenanceTask" }
+
+  /dictionaries:
+    get:
+      summary: Получить все настраиваемые справочники и виды ресурсов
+      tags: [No-Code Dictionaries]
+      responses:
+        "200":
+          description: Универсальные справочники, ресурсы и пользовательские определения полей
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DictionariesBundle" }
+    post:
+      summary: Добавить элемент в справочник или новый вид ресурса без программиста
+      tags: [No-Code Dictionaries]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DictionaryItemCreate" }
+      responses:
+        "201":
+          description: Созданный элемент справочника
+
+  /custom-fields:
+    post:
+      summary: Добавить пользовательский параметр (текст, число, дата, да/нет) к сущности
+      tags: [No-Code Dictionaries]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CustomFieldDefCreate" }
+      responses:
+        "201":
+          description: Созданное определение поля
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CustomFieldDef" }
+
+  /ai/chat:
+    post:
+      summary: ИИ-ассистент энергоменеджера (локальная Ollama / GigaChat / DeepSeek с безопасным fallback)
+      tags: [AI Assistant]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string, example: "Почему в ОПС 190013 скачок электричества и что делать?" }
+                office_id: { type: integer }
+                region_id: { type: integer }
+      responses:
+        "200":
+          description: Ответ ассистента с опорой на реальные показатели БД
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reply, provider, suggested_questions]
+                properties:
+                  reply: { type: string }
+                  provider: { type: string, example: "gigachat | ollama | local_analytics_fallback" }
+                  suggested_questions: { type: array, items: { type: string } }
+
+  /audit-logs:
+    get:
+      summary: Журнал информационной безопасности и аудита правок данных (для Администратора / СБ)
+      tags: [Security & Audit]
+      responses:
+        "200":
+          description: Записи аудит-лога
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AuditLogEntry" }
+
+components:
+  schemas:
+    RoleCode:
+      type: string
+      enum: [office_staff, office_manager, maintenance_service, regional_manager, admin]
+
+    Region:
+      type: object
+      required: [id, code, name, climate_zone, heating_season_days]
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        name: { type: string }
+        climate_zone: { type: string }
+        base_indoor_temp_c: { type: number }
+        heating_season_days: { type: integer }
+
+    PostOfficeSummary:
+      type: object
+      required:
+        - id
+        - postal_code
+        - name
+        - region_id
+        - region_name
+        - office_type
+        - address
+        - area_sqm
+        - monthly_visitors
+        - efficiency_class
+        - specific_kwh_per_sqm
+        - specific_gcal_per_sqm_hdd
+        - cost_per_visitor_rub
+        - total_cost_month_rub
+        - active_anomalies_count
+      properties:
+        id: { type: integer }
+        postal_code: { type: string }
+        name: { type: string }
+        region_id: { type: integer }
+        region_name: { type: string }
+        office_type: { type: string }
+        address: { type: string }
+        lat: { type: number }
+        lon: { type: number }
+        area_sqm: { type: number }
+        monthly_visitors: { type: integer }
+        efficiency_class: { type: string, enum: [A, B, C, D, E] }
+        specific_kwh_per_sqm: { type: number }
+        specific_gcal_per_sqm_hdd: { type: number }
+        cost_per_visitor_rub: { type: number }
+        total_cost_month_rub: { type: number }
+        active_anomalies_count: { type: integer }
+
+    PostOfficeCreate:
+      type: object
+      required: [postal_code, name, region_id, office_type, address, area_sqm]
+      properties:
+        postal_code: { type: string }
+        name: { type: string }
+        region_id: { type: integer }
+        office_type: { type: string }
+        address: { type: string }
+        lat: { type: number }
+        lon: { type: number }
+        area_sqm: { type: number }
+        ceiling_height_m: { type: number, default: 3.0 }
+        floors_total: { type: integer, default: 1 }
+        floor_num: { type: integer, default: 1 }
+        wall_material: { type: string, default: brick }
+        window_type: { type: string, default: pvc_single }
+        has_cold_extension: { type: boolean, default: false }
+        heating_source: { type: string, default: central_tso }
+        has_weather_automation: { type: boolean, default: false }
+        work_hours_per_week: { type: number, default: 60 }
+        staff_count: { type: integer, default: 5 }
+        monthly_visitors: { type: integer, default: 3500 }
+        responsible_name: { type: string }
+        responsible_phone: { type: string }
+        custom_fields: { type: object, additionalProperties: true }
+
+    PostOfficeDetail:
+      allOf:
+        - $ref: "#/components/schemas/PostOfficeSummary"
+        - type: object
+          properties:
+            ceiling_height_m: { type: number }
+            floors_total: { type: integer }
+            floor_num: { type: integer }
+            wall_material: { type: string }
+            window_type: { type: string }
+            has_cold_extension: { type: boolean }
+            heating_source: { type: string }
+            has_weather_automation: { type: boolean }
+            work_hours_per_week: { type: number }
+            staff_count: { type: integer }
+            responsible_name: { type: string }
+            responsible_phone: { type: string }
+            photo_url: { type: string }
+            internal_heat_gain_kw: { type: number, description: "Суммарная теплоотдача техники и людей, кВт" }
+            custom_fields: { type: object, additionalProperties: true }
+            equipment:
+              type: array
+              items: { $ref: "#/components/schemas/Equipment" }
+            meters:
+              type: array
+              items: { $ref: "#/components/schemas/Meter" }
+
+    EquipmentCreate:
+      type: object
+      required: [category, name, quantity, power_kw]
+      properties:
+        category: { type: string }
+        name: { type: string }
+        quantity: { type: integer }
+        power_kw: { type: number }
+        avg_hours_per_day: { type: number, default: 10 }
+        heat_emission_ratio: { type: number, default: 0.85 }
+        condition_status: { type: string, default: ok }
+        custom_fields: { type: object, additionalProperties: true }
+
+    Equipment:
+      allOf:
+        - $ref: "#/components/schemas/EquipmentCreate"
+        - type: object
+          required: [id, office_id]
+          properties:
+            id: { type: integer }
+            office_id: { type: integer }
+
+    Meter:
+      type: object
+      required: [id, office_id, resource_code, resource_name, unit, serial_number, next_verification_date]
+      properties:
+        id: { type: integer }
+        office_id: { type: integer }
+        resource_code: { type: string }
+        resource_name: { type: string }
+        unit: { type: string }
+        serial_number: { type: string }
+        install_location: { type: string }
+        next_verification_date: { type: string, format: date }
+        last_reading_value: { type: number }
+
+    MeterReadingCreate:
+      type: object
+      required: [meter_id, period, reading_value]
+      properties:
+        meter_id: { type: integer }
+        period: { type: string, example: "2026-11" }
+        reading_value: { type: number }
+        night_share_pct: { type: number, default: 20 }
+        outdoor_temp_c: { type: number }
+        indoor_temp_c: { type: number }
+        source: { type: string, enum: [manual, excel_import, ocr], default: manual }
+
+    MeterReading:
+      type: object
+      required: [id, meter_id, office_id, resource_code, period, reading_value, consumption, cost_rub, source]
+      properties:
+        id: { type: integer }
+        meter_id: { type: integer }
+        office_id: { type: integer }
+        resource_code: { type: string }
+        unit: { type: string }
+        period: { type: string }
+        reading_value: { type: number }
+        consumption: { type: number }
+        night_share_pct: { type: number }
+        outdoor_temp_c: { type: number }
+        indoor_temp_c: { type: number }
+        cost_rub: { type: number }
+        source: { type: string }
+        anomaly_detected: { type: boolean }
+
+    OcrResult:
+      type: object
+      required: [recognized, confidence, resource_code, reading_value]
+      properties:
+        recognized: { type: boolean }
+        confidence: { type: number }
+        resource_code: { type: string }
+        serial_number: { type: string }
+        period: { type: string }
+        reading_value: { type: number }
+        total_cost_rub: { type: number }
+        raw_text: { type: string }
+
+    NetworkOverview:
+      type: object
+      required:
+        - offices_count
+        - total_cost_month_rub
+        - potential_saving_year_rub
+        - active_anomalies_count
+        - overdue_tasks_count
+        - cost_by_resource
+        - alerts_by_department
+      properties:
+        offices_count: { type: integer }
+        total_cost_month_rub: { type: number }
+        potential_saving_year_rub: { type: number }
+        scaled_30k_saving_year_rub: { type: number, description: "Экстраполяция эффекта на сеть 30 000 ОПС" }
+        active_anomalies_count: { type: integer }
+        overdue_tasks_count: { type: integer }
+        cost_by_resource:
+          type: array
+          items:
+            type: object
+            properties:
+              resource_code: { type: string }
+              resource_name: { type: string }
+              cost_rub: { type: number }
+        alerts_by_department:
+          type: object
+          properties:
+            maintenance: { type: integer }
+            security: { type: integer }
+            it: { type: integer }
+            hr: { type: integer }
+
+    TwinBenchmarkResponse:
+      type: object
+      required: [office_id, cohort_description, metrics_comparison, peers, weather_normalized_trend]
+      properties:
+        office_id: { type: integer }
+        cohort_description: { type: string, example: "Городские встроенные ОПС (110–160 м², кирпич, центральное ТСО)" }
+        metrics_comparison:
+          type: array
+          items:
+            type: object
+            properties:
+              resource_code: { type: string }
+              actual_per_sqm: { type: number }
+              cohort_median_per_sqm: { type: number }
+              diff_pct: { type: number }
+        peers:
+          type: array
+          items: { $ref: "#/components/schemas/PostOfficeSummary" }
+        weather_normalized_trend:
+          type: array
+          items:
+            type: object
+            properties:
+              period: { type: string }
+              outdoor_temp_c: { type: number }
+              raw_consumption: { type: number }
+              weather_normalized_consumption: { type: number }
+              cohort_expected: { type: number }
+
+    AnomalyRecommendation:
+      type: object
+      required:
+        - id
+        - office_id
+        - postal_code
+        - office_name
+        - resource_code
+        - period
+        - severity
+        - target_department
+        - anomaly_code
+        - actual_value
+        - expected_twin_value
+        - overconsumption_pct
+        - potential_saving_rub_month
+        - potential_saving_rub_year
+        - explanation_ru
+        - recommended_action_ru
+        - status
+      properties:
+        id: { type: integer }
+        office_id: { type: integer }
+        postal_code: { type: string }
+        office_name: { type: string }
+        resource_code: { type: string }
+        period: { type: string }
+        severity: { type: string, enum: [low, medium, high, critical] }
+        target_department: { type: string, enum: [maintenance, security, it, hr] }
+        anomaly_code: { type: string }
+        actual_value: { type: number }
+        expected_twin_value: { type: number }
+        overconsumption_pct: { type: number }
+        potential_saving_rub_month: { type: number }
+        potential_saving_rub_year: { type: number }
+        explanation_ru: { type: string }
+        recommended_action_ru: { type: string }
+        est_capex_rub: { type: number }
+        payback_months: { type: number }
+        status: { type: string }
+
+    WhatIfRequest:
+      type: object
+      required: [measure_codes]
+      properties:
+        office_ids: { type: array, items: { type: integer } }
+        region_id: { type: integer }
+        measure_codes:
+          type: array
+          items:
+            type: string
+            enum: [led_upgrade, weather_automation, window_replacement, thermal_curtain, night_power_policy]
+        scale_to_network_size: { type: integer, example: 30000 }
+
+    WhatIfResponse:
+      type: object
+      required: [selected_offices_count, total_capex_rub, annual_saving_rub, payback_months, breakdown]
+      properties:
+        selected_offices_count: { type: integer }
+        total_capex_rub: { type: number }
+        annual_saving_rub: { type: number }
+        payback_months: { type: number }
+        scaled_network_size: { type: integer }
+        scaled_annual_saving_rub: { type: number }
+        breakdown:
+          type: array
+          items:
+            type: object
+            properties:
+              measure_code: { type: string }
+              measure_title: { type: string }
+              capex_rub: { type: number }
+              annual_saving_rub: { type: number }
+              payback_months: { type: number }
+
+    MaintenanceTaskCreate:
+      type: object
+      required: [office_id, task_type, title, scheduled_date]
+      properties:
+        office_id: { type: integer }
+        task_type: { type: string, enum: [cleaning, maintenance, verification, repair] }
+        title: { type: string }
+        contractor_name: { type: string }
+        scheduled_date: { type: string, format: date }
+        cost_rub: { type: number, default: 0 }
+        linked_anomaly_id: { type: integer }
+        notes: { type: string }
+        custom_fields: { type: object, additionalProperties: true }
+
+    MaintenanceTask:
+      allOf:
+        - $ref: "#/components/schemas/MaintenanceTaskCreate"
+        - type: object
+          required: [id, postal_code, status]
+          properties:
+            id: { type: integer }
+            postal_code: { type: string }
+            completed_date: { type: string }
+            status: { type: string, enum: [planned, overdue, done] }
+
+    DictionariesBundle:
+      type: object
+      required: [resource_types, items, custom_fields]
+      properties:
+        resource_types:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              code: { type: string }
+              name: { type: string }
+              unit: { type: string }
+              is_custom: { type: boolean }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              dict_group: { type: string }
+              code: { type: string }
+              label: { type: string }
+        custom_fields:
+          type: array
+          items: { $ref: "#/components/schemas/CustomFieldDef" }
+
+    DictionaryItemCreate:
+      type: object
+      required: [dict_group, code, label]
+      properties:
+        dict_group: { type: string, description: "resource_type | office_type | wall_material | equipment_category | work_type" }
+        code: { type: string }
+        label: { type: string }
+        unit: { type: string, description: "Для resource_type: ед. измерения" }
+
+    CustomFieldDefCreate:
+      type: object
+      required: [entity_type, field_key, field_label, field_type]
+      properties:
+        entity_type: { type: string, enum: [post_office, equipment, maintenance_task, resource_type] }
+        field_key: { type: string }
+        field_label: { type: string }
+        field_type: { type: string, enum: [text, number, date, boolean] }
+        is_required: { type: boolean, default: false }
+
+    CustomFieldDef:
+      allOf:
+        - $ref: "#/components/schemas/CustomFieldDefCreate"
+        - type: object
+          required: [id]
+          properties:
+            id: { type: integer }
+
+    AuditLogEntry:
+      type: object
+      required: [id, timestamp, user_role, username, action, entity_type]
+      properties:
+        id: { type: integer }
+        timestamp: { type: string, format: date-time }
+        user_role: { type: string }
+        username: { type: string }
+        action: { type: string }
+        entity_type: { type: string }
+        entity_id: { type: integer }
+        diff_json: { type: object }

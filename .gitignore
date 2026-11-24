@@ -1,0 +1,36 @@
+# Секреты и локальные окружения
+.env
+.env.*
+!.env.example
+
+# Записи трансляций и тяжёлые медиафайлы (не пушить в Git!)
+*.mp4
+*.mkv
+*.mov
+*.avi
+
+# Python / Backend / ML
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+*.sqlite3
+*.db
+
+# Frontend / Node
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# IDE и ОС
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

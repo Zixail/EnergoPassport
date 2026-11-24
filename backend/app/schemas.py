@@ -1,0 +1,393 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+RoleCode = Literal[
+    "office_staff",
+    "office_manager",
+    "maintenance_service",
+    "regional_manager",
+    "admin",
+]
+
+EfficiencyClass = Literal["A", "B", "C", "D", "E"]
+ReadingSource = Literal["manual", "excel_import", "ocr"]
+SeverityLevel = Literal["low", "medium", "high", "critical"]
+DepartmentCode = Literal["maintenance", "security", "it", "hr"]
+TaskTypeCode = Literal["cleaning", "maintenance", "verification", "repair"]
+TaskStatusCode = Literal["planned", "overdue", "done"]
+EntityTypeCode = Literal["post_office", "equipment", "maintenance_task", "resource_type"]
+CustomFieldTypeCode = Literal["text", "number", "date", "boolean"]
+MeasureCode = Literal[
+    "led_upgrade",
+    "weather_automation",
+    "window_replacement",
+    "thermal_curtain",
+    "night_power_policy",
+]
+
+
+class HealthResponse(BaseModel):
+    status: str = "ok"
+    db: str = "connected"
+    llm_provider: str
+    demo_mode: bool
+
+
+class RoleInfo(BaseModel):
+    code: RoleCode
+    label: str
+    permissions: list[str]
+
+
+class RolesResponse(BaseModel):
+    current_role: RoleCode
+    available_roles: list[RoleInfo]
+
+
+class RegionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    code: str
+    name: str
+    climate_zone: str
+    base_indoor_temp_c: float = 20.0
+    heating_season_days: int
+
+
+class PostOfficeSummary(BaseModel):
+    id: int
+    postal_code: str
+    name: str
+    region_id: int
+    region_name: str
+    office_type: str
+    address: str
+    lat: float | None = None
+    lon: float | None = None
+    area_sqm: float
+    monthly_visitors: int
+    efficiency_class: EfficiencyClass
+    specific_kwh_per_sqm: float
+    specific_gcal_per_sqm_hdd: float
+    cost_per_visitor_rub: float
+    total_cost_month_rub: float
+    active_anomalies_count: int
+
+
+class PostOfficeCreate(BaseModel):
+    postal_code: str = Field(..., min_length=4, max_length=12)
+    name: str = Field(..., min_length=2, max_length=200)
+    region_id: int
+    office_type: str = Field(..., min_length=2, max_length=64)
+    address: str = Field(..., min_length=3, max_length=300)
+    lat: float | None = None
+    lon: float | None = None
+    area_sqm: float = Field(..., gt=0)
+    ceiling_height_m: float = Field(default=3.0, gt=0)
+    floors_total: int = Field(default=1, ge=1)
+    floor_num: int = Field(default=1, ge=1)
+    wall_material: str = "brick"
+    window_type: str = "pvc_single"
+    has_cold_extension: bool = False
+    heating_source: str = "central_tso"
+    has_weather_automation: bool = False
+    work_hours_per_week: float = Field(default=60.0, ge=0, le=168)
+    staff_count: int = Field(default=5, ge=0)
+    monthly_visitors: int = Field(default=3500, ge=0)
+    responsible_name: str | None = None
+    responsible_phone: str | None = None
+    photo_url: str | None = None
+    floor_plan_json: dict[str, Any] | None = None
+    custom_fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class EquipmentCreate(BaseModel):
+    category: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(..., min_length=1, max_length=160)
+    quantity: int = Field(..., ge=1)
+    power_kw: float = Field(..., ge=0)
+    avg_hours_per_day: float = Field(default=10.0, ge=0, le=24)
+    heat_emission_ratio: float = Field(default=0.85, ge=0.0, le=1.0)
+    condition_status: str = "ok"
+    custom_fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class EquipmentOut(EquipmentCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    office_id: int
+
+
+class MeterOut(BaseModel):
+    id: int
+    office_id: int
+    resource_code: str
+    resource_name: str
+    unit: str
+    serial_number: str
+    install_location: str | None = None
+    next_verification_date: str
+    last_reading_value: float | None = None
+
+
+class PostOfficeDetail(PostOfficeSummary):
+    ceiling_height_m: float
+    floors_total: int
+    floor_num: int
+    wall_material: str
+    window_type: str
+    has_cold_extension: bool
+    heating_source: str
+    has_weather_automation: bool
+    work_hours_per_week: float
+    staff_count: int
+    responsible_name: str | None = None
+    responsible_phone: str | None = None
+    photo_url: str | None = None
+    floor_plan_json: dict[str, Any] | None = None
+    internal_heat_gain_kw: float = 0.0
+    custom_fields: dict[str, Any] = Field(default_factory=dict)
+    equipment: list[EquipmentOut] = Field(default_factory=list)
+    meters: list[MeterOut] = Field(default_factory=list)
+
+
+class MeterReadingCreate(BaseModel):
+    meter_id: int
+    period: str = Field(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    reading_value: float = Field(..., ge=0)
+    night_share_pct: float = Field(default=20.0, ge=0.0, le=100.0)
+    outdoor_temp_c: float | None = None
+    indoor_temp_c: float | None = None
+    source: ReadingSource = "manual"
+    is_meter_replacement: bool = False
+
+
+class MeterReadingOut(BaseModel):
+    id: int
+    meter_id: int
+    office_id: int
+    resource_code: str
+    unit: str | None = None
+    period: str
+    reading_value: float
+    consumption: float
+    night_share_pct: float | None = None
+    outdoor_temp_c: float | None = None
+    indoor_temp_c: float | None = None
+    cost_rub: float
+    source: str
+    anomaly_detected: bool = False
+
+
+class ImportResult(BaseModel):
+    imported_rows: int
+    skipped_rows: int
+    errors: list[str]
+
+
+class OcrResult(BaseModel):
+    recognized: bool
+    confidence: float
+    resource_code: str
+    serial_number: str | None = None
+    period: str | None = None
+    reading_value: float
+    total_cost_rub: float | None = None
+    raw_text: str | None = None
+
+
+class ResourceCostItem(BaseModel):
+    resource_code: str
+    resource_name: str
+    cost_rub: float
+
+
+class DepartmentAlerts(BaseModel):
+    maintenance: int = 0
+    security: int = 0
+    it: int = 0
+    hr: int = 0
+
+
+class NetworkOverview(BaseModel):
+    offices_count: int
+    total_cost_month_rub: float
+    potential_saving_year_rub: float
+    scaled_30k_saving_year_rub: float = 0.0
+    active_anomalies_count: int
+    overdue_tasks_count: int
+    cost_by_resource: list[ResourceCostItem]
+    alerts_by_department: DepartmentAlerts
+
+
+class MetricComparisonItem(BaseModel):
+    resource_code: str
+    actual_per_sqm: float
+    cohort_median_per_sqm: float
+    diff_pct: float
+
+
+class WeatherNormalizedPoint(BaseModel):
+    period: str
+    outdoor_temp_c: float
+    raw_consumption: float
+    weather_normalized_consumption: float
+    cohort_expected: float
+
+
+class TwinBenchmarkResponse(BaseModel):
+    office_id: int
+    cohort_description: str
+    metrics_comparison: list[MetricComparisonItem]
+    peers: list[PostOfficeSummary]
+    weather_normalized_trend: list[WeatherNormalizedPoint]
+
+
+class AnomalyRecommendation(BaseModel):
+    id: int
+    office_id: int
+    postal_code: str
+    office_name: str
+    resource_code: str
+    period: str
+    severity: SeverityLevel
+    target_department: DepartmentCode
+    anomaly_code: str
+    actual_value: float
+    expected_twin_value: float
+    overconsumption_pct: float
+    potential_saving_rub_month: float
+    potential_saving_rub_year: float
+    explanation_ru: str
+    recommended_action_ru: str
+    est_capex_rub: float = 0.0
+    payback_months: float = 0.0
+    status: str
+
+
+class WhatIfRequest(BaseModel):
+    office_ids: list[int] | None = None
+    region_id: int | None = None
+    measure_codes: list[MeasureCode] = Field(..., min_length=1)
+    scale_to_network_size: int | None = Field(default=30000, ge=1)
+
+
+class WhatIfBreakdownItem(BaseModel):
+    measure_code: str
+    measure_title: str
+    capex_rub: float
+    annual_saving_rub: float
+    payback_months: float
+
+
+class WhatIfResponse(BaseModel):
+    selected_offices_count: int
+    total_capex_rub: float
+    annual_saving_rub: float
+    payback_months: float
+    scaled_network_size: int = 30000
+    scaled_annual_saving_rub: float = 0.0
+    breakdown: list[WhatIfBreakdownItem]
+
+
+class MaintenanceTaskCreate(BaseModel):
+    office_id: int
+    task_type: TaskTypeCode
+    title: str = Field(..., min_length=2, max_length=200)
+    contractor_name: str | None = None
+    scheduled_date: str
+    cost_rub: float = Field(default=0.0, ge=0.0)
+    linked_anomaly_id: int | None = None
+    notes: str | None = None
+    custom_fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class MaintenanceTaskUpdate(BaseModel):
+    status: TaskStatusCode | None = None
+    completed_date: str | None = None
+    notes: str | None = None
+
+
+class MaintenanceTaskOut(MaintenanceTaskCreate):
+    id: int
+    postal_code: str
+    completed_date: str | None = None
+    status: TaskStatusCode
+
+
+class ResourceTypeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    code: str
+    name: str
+    unit: str
+    is_custom: bool
+
+
+class DictionaryItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    dict_group: str
+    code: str
+    label: str
+
+
+class DictionaryItemCreate(BaseModel):
+    dict_group: str = Field(..., min_length=2, max_length=64)
+    code: str = Field(..., min_length=1, max_length=64)
+    label: str = Field(..., min_length=1, max_length=160)
+    unit: str | None = None
+
+
+class CustomFieldDefCreate(BaseModel):
+    entity_type: EntityTypeCode
+    field_key: str = Field(..., min_length=1, max_length=64, pattern=r"^[a-zA-Z][a-zA-Z0-9_]*$")
+    field_label: str = Field(..., min_length=1, max_length=160)
+    field_type: CustomFieldTypeCode
+    is_required: bool = False
+
+
+class CustomFieldDefOut(CustomFieldDefCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+
+
+class DictionariesBundle(BaseModel):
+    resource_types: list[ResourceTypeOut]
+    items: list[DictionaryItemOut]
+    custom_fields: list[CustomFieldDefOut]
+
+
+class AiChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    office_id: int | None = None
+    region_id: int | None = None
+
+
+class AiChatResponse(BaseModel):
+    reply: str
+    provider: str
+    suggested_questions: list[str]
+
+
+class AuditLogEntry(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    timestamp: datetime
+    user_role: str
+    username: str
+    action: str
+    entity_type: str
+    entity_id: int | None = None
+    diff_json: dict[str, Any] | None = None
