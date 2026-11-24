@@ -15,16 +15,18 @@ import { EfficiencyBadge } from '../ui/Badges';
 import { Card } from '../ui/Card';
 import { ErrorState, Skeleton } from '../ui/States';
 import { Pencil, Plus } from 'lucide-react';
+import { FloorPlan } from './FloorPlan';
 import { TwinAnalytics } from './TwinAnalytics';
 import { useRole } from '../../lib/role';
 import { EquipmentFormModal } from '../forms/EquipmentFormModal';
 import { OfficeFormModal } from '../forms/OfficeFormModal';
 import { Button } from '../ui/Button';
 
-type TabKey = 'building' | 'equipment' | 'meters' | 'twins' | 'maintenance' | 'custom';
+type TabKey = 'building' | 'plan' | 'equipment' | 'meters' | 'twins' | 'maintenance' | 'custom';
 
 const TABS: ReadonlyArray<readonly [TabKey, string]> = [
   ['building', 'Здание и теплоконтур'],
+  ['plan', 'План помещения'],
   ['equipment', 'Оборудование и теплоотдача'],
   ['meters', 'Счётчики и показания'],
   ['twins', 'Сравнение с «близнецами»'],
@@ -138,6 +140,8 @@ export function OfficePassport({ officeId }: { officeId: number }) {
         </div>
       )}
 
+      {tab === 'plan' && <FloorPlan office={office} />}
+
       {tab === 'equipment' && (
         <div className="rounded-xl border border-slate-200 p-3.5">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -217,7 +221,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
         <div className="rounded-xl border border-slate-200 p-3.5 text-xs text-slate-600">
           Работы, уборки и поверки отделения ведутся в разделе{' '}
           <Link to="/maintenance" className="font-semibold text-post-blue hover:underline">
-            «5. Календарь ТО, уборок и поверок»
+            «6. Календарь ТО, уборок и поверок»
           </Link>
           .
         </div>
