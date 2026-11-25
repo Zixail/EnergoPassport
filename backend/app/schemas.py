@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import datetime
+import re
+from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 RoleCode = Literal[
@@ -20,6 +21,7 @@ SeverityLevel = Literal["low", "medium", "high", "critical"]
 DepartmentCode = Literal["maintenance", "security", "it", "hr"]
 TaskTypeCode = Literal["cleaning", "maintenance", "verification", "repair"]
 TaskStatusCode = Literal["planned", "overdue", "done"]
+AnomalyStatusCode = Literal["open", "in_progress", "resolved", "false_positive"]
 EntityTypeCode = Literal["post_office", "equipment", "maintenance_task", "resource_type"]
 CustomFieldTypeCode = Literal["text", "number", "date", "boolean"]
 MeasureCode = Literal[
@@ -293,7 +295,41 @@ class AnomalyRecommendation(BaseModel):
     recommended_action_ru: str
     est_capex_rub: float = 0.0
     payback_months: float = 0.0
-    status: str
+    status: AnomalyStatusCode
+
+
+_DATE_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+class AnomalyStatusUpdate(BaseModel):
+    status: AnomalyStatusCode
+    comment: str | None = Field(default=None, max_length=1000)
+    create_maintenance_task: bool = False
+    task_type: TaskTypeCode = "repair"
+    task_title: str | None = Field(default=None, min_length=2, max_length=200)
+    contractor_name: str | None = Field(default=None, max_length=160)
+    scheduled_date: str | None = None
+    cost_rub: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+
+    @field_validator("task_title", mode="before")
+    @classmethod
+    def _strip_task_title(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator("scheduled_date")
+    @classmethod
+    def _validate_scheduled_date(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not _DATE_ISO_RE.fullmatch(value):
+            raise ValueError("scheduled_date must be in YYYY-MM-DD format")
+        try:
+            date.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("scheduled_date must be a valid calendar date") from exc
+        return value
 
 
 class WhatIfRequest(BaseModel):
@@ -344,6 +380,10 @@ class MaintenanceTaskOut(MaintenanceTaskCreate):
     postal_code: str
     completed_date: str | None = None
     status: TaskStatusCode
+
+
+class AnomalyLifecycleResponse(AnomalyRecommendation):
+    maintenance_task: MaintenanceTaskOut | None = None
 
 
 class ResourceTypeOut(BaseModel):
