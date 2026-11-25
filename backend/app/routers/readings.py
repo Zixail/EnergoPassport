@@ -172,10 +172,12 @@ def _create_or_update_reading_core(
         consumption = round(payload.reading_value, 4)
 
     tariff = db.scalar(
-        select(Tariff).where(
+        select(Tariff)
+        .where(
             Tariff.region_id == meter.office.region_id,
             Tariff.resource_type_id == meter.resource_type_id,
         )
+        .order_by(Tariff.valid_from.desc(), Tariff.id.desc())
     )
     day_price = tariff.price_per_unit_rub if tariff else DEFAULT_TARIFF_PRICES.get(rcode, 7.0)
     if tariff and tariff.night_price_rub is not None and rcode == "electricity":
@@ -626,10 +628,117 @@ async def ocr_meter_receipt(
     )
 
 
+@router.get("/readings/import/template", tags=["Integration & Export"])
+def download_import_template(
+    format: Literal["xlsx", "csv"] = Query(default="xlsx"),
+    db: Session = Depends(get_db),
+    _actor: ActorContext = Depends(
+        require_roles("office_manager", "maintenance_service", "regional_manager", "admin")
+    ),
+) -> Response:
+    """Скачивание шаблона CSV / XLSX для массового импорта показаний приборов учёта."""
+    template_headers = [
+        "meter_id",
+        "serial_number",
+        "postal_code",
+        "resource_code",
+        "period",
+        "reading_value",
+        "night_share_pct",
+        "outdoor_temp_c",
+        "indoor_temp_c",
+    ]
+
+    sample_meters = list(
+        db.scalars(
+            select(Meter)
+            .options(
+                selectinload(Meter.office),
+                selectinload(Meter.resource_type),
+                selectinload(Meter.readings),
+            )
+            .order_by(Meter.id.asc())
+            .limit(2)
+        ).all()
+    )
+
+    example_rows: list[list[Any]] = []
+    for m in sample_meters:
+        rcode = m.resource_type.code if m.resource_type else "electricity"
+        pcode = m.office.postal_code if m.office else "190000"
+        latest_r = max(m.readings, key=lambda r: (r.period, r.id)) if m.readings else None
+        next_val = round((latest_r.reading_value if latest_r else 1000.0) + 120.0, 2)
+        example_rows.append(
+            [m.id, m.serial_number, pcode, rcode, "2026-12", next_val, 20.0, -3.5, 21.0]
+        )
+
+    if not example_rows:
+        example_rows = [
+            [1, "ЭЭ-190000-01", "190000", "electricity", "2026-12", 21500.0, 20.0, -3.5, 21.0],
+            [2, "ТЭ-190000-01", "190000", "heat", "2026-12", 215.4, 45.0, -3.5, 21.0],
+        ]
+
+    if format == "csv":
+        out_str = io.StringIO()
+        writer = csv.writer(out_str, delimiter=";")
+        writer.writerow(template_headers)
+        for erow in example_rows:
+            writer.writerow(erow)
+        csv_bytes = ("\ufeff" + out_str.getvalue()).encode("utf-8")
+        return Response(
+            content=csv_bytes,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": 'attachment; filename="energopassport_import_template.csv"'
+            },
+        )
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Import_Template"
+    ws.append(template_headers)
+    header_fill = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+    header_font = Font(bold=True)
+    for cell in ws[1]:
+        cell.font = header_font
+        cell.fill = header_fill
+    ws.freeze_panes = "A2"
+
+    for erow in example_rows:
+        ws.append(erow)
+
+    ws_help = wb.create_sheet(title="Instructions")
+    ws_help.append(["Поле", "Обязательность", "Описание"])
+    for cell in ws_help[1]:
+        cell.font = header_font
+        cell.fill = header_fill
+    ws_help.append(["meter_id / serial_number / (postal_code + resource_code)", "Обязательно (один из способов)", "Идентификация счётчика при импорте"])
+    ws_help.append(["period", "Обязательно", "Расчётный месяц в формате YYYY-MM (например, 2026-12)"])
+    ws_help.append(["reading_value", "Обязательно", "Абсолютное показание счётчика (>= предыдущего периода)"])
+    ws_help.append(["night_share_pct", "Опционально", "Доля ночного расхода 0..100% (по умолчанию 20)"])
+    ws_help.append(["outdoor_temp_c", "Опционально", "Средняя температура наружного воздуха за месяц, °C"])
+    ws_help.append(["indoor_temp_c", "Опционально", "Средняя температура в клиентском зале ОПС, °C"])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": 'attachment; filename="energopassport_import_template.xlsx"'
+        },
+    )
+
+
 @router.get("/export/readings", tags=["Integration & Export"])
 def export_readings(
     format: Literal["csv", "xlsx"] = Query(default="csv"),
     region_id: int | None = Query(default=None),
+    period_from: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    period_to: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
     db: Session = Depends(get_db),
     _actor: ActorContext = Depends(
         require_roles("office_manager", "maintenance_service", "regional_manager", "admin")
@@ -644,6 +753,11 @@ def export_readings(
         )
         .order_by(MeterReading.period.desc(), MeterReading.office_id)
     )
+    if period_from:
+        stmt = stmt.where(MeterReading.period >= period_from)
+    if period_to:
+        stmt = stmt.where(MeterReading.period <= period_to)
+
     rows = list(db.scalars(stmt).all())
     if region_id is not None:
         rows = [r for r in rows if r.office and r.office.region_id == region_id]
@@ -660,17 +774,32 @@ def export_readings(
         "consumption",
         "night_share_pct",
         "outdoor_temp_c",
+        "indoor_temp_c",
         "cost_rub",
+        "source",
         "anomaly_detected",
+        "next_verification_date",
     ]
 
     if format == "xlsx":
         from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill
 
         wb = Workbook()
+        header_fill = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+        header_font = Font(bold=True)
+
+        def _style_header(sheet: Any) -> None:
+            for cell in sheet[1]:
+                cell.font = header_font
+                cell.fill = header_fill
+            sheet.freeze_panes = "A2"
+
+        # Лист 1: Детальная ведомость счётчиков и показаний для 1С
         ws = wb.active
         ws.title = "Readings_1C_Export"
         ws.append(headers)
+        _style_header(ws)
         for r in rows:
             ws.append(
                 [
@@ -685,10 +814,163 @@ def export_readings(
                     r.consumption,
                     r.night_share_pct,
                     r.outdoor_temp_c,
+                    r.indoor_temp_c,
                     r.cost_rub,
+                    r.source,
                     r.anomaly_detected,
+                    r.meter.next_verification_date if r.meter else "",
                 ]
             )
+
+        # Загружаем аномалии с учётом тех же фильтров (region_id / period_from / period_to)
+        anom_stmt = (
+            select(Anomaly)
+            .options(
+                selectinload(Anomaly.office).selectinload(PostOffice.region),
+                selectinload(Anomaly.resource_type),
+            )
+            .order_by(Anomaly.potential_saving_rub_year.desc(), Anomaly.id.desc())
+        )
+        if period_from:
+            anom_stmt = anom_stmt.where(Anomaly.period >= period_from)
+        if period_to:
+            anom_stmt = anom_stmt.where(Anomaly.period <= period_to)
+        anomalies = list(db.scalars(anom_stmt).all())
+        if region_id is not None:
+            anomalies = [a for a in anomalies if a.office and a.office.region_id == region_id]
+
+        # Лист 2: Сводка по регионам
+        ws_reg = wb.create_sheet(title="Regional_Summary")
+        ws_reg.append(
+            [
+                "region_code",
+                "region_name",
+                "climate_zone",
+                "offices_count",
+                "readings_count",
+                "total_electricity_kwh",
+                "total_heat_gcal",
+                "total_cold_water_m3",
+                "total_cost_rub",
+                "active_anomalies_count",
+                "potential_saving_year_rub",
+            ]
+        )
+        _style_header(ws_reg)
+
+        reg_stats: dict[int, dict[str, Any]] = {}
+        office_stmt = select(PostOffice).options(selectinload(PostOffice.region))
+        if region_id is not None:
+            office_stmt = office_stmt.where(PostOffice.region_id == region_id)
+        for off in db.scalars(office_stmt).all():
+            if not off.region:
+                continue
+            bucket = reg_stats.setdefault(
+                off.region.id,
+                {
+                    "region_code": off.region.code,
+                    "region_name": off.region.name,
+                    "climate_zone": off.region.climate_zone,
+                    "office_ids": set(),
+                    "readings_count": 0,
+                    "electricity": 0.0,
+                    "heat": 0.0,
+                    "cold_water": 0.0,
+                    "total_cost_rub": 0.0,
+                    "active_anomalies_count": 0,
+                    "potential_saving_year_rub": 0.0,
+                },
+            )
+            bucket["office_ids"].add(off.id)
+
+        for r in rows:
+            if not r.office or not r.office.region:
+                continue
+            bucket = reg_stats.get(r.office.region.id)
+            if not bucket:
+                continue
+            bucket["readings_count"] += 1
+            bucket["total_cost_rub"] += float(r.cost_rub or 0.0)
+            rcode = r.resource_type.code if r.resource_type else ""
+            if rcode in ("electricity", "heat", "cold_water"):
+                bucket[rcode] += float(r.consumption or 0.0)
+
+        for a in anomalies:
+            if not a.office or not a.office.region:
+                continue
+            bucket = reg_stats.get(a.office.region.id)
+            if not bucket:
+                continue
+            if a.status in ("open", "in_progress"):
+                bucket["active_anomalies_count"] += 1
+                bucket["potential_saving_year_rub"] += float(a.potential_saving_rub_year or 0.0)
+
+        for bucket in sorted(reg_stats.values(), key=lambda x: x["region_code"]):
+            ws_reg.append(
+                [
+                    bucket["region_code"],
+                    bucket["region_name"],
+                    bucket["climate_zone"],
+                    len(bucket["office_ids"]),
+                    bucket["readings_count"],
+                    round(bucket["electricity"], 2),
+                    round(bucket["heat"], 3),
+                    round(bucket["cold_water"], 2),
+                    round(bucket["total_cost_rub"], 2),
+                    bucket["active_anomalies_count"],
+                    round(bucket["potential_saving_year_rub"], 2),
+                ]
+            )
+
+        # Лист 3: Реестр перерасхода и мер экономии
+        ws_anom = wb.create_sheet(title="Anomalies_And_Savings")
+        ws_anom.append(
+            [
+                "anomaly_id",
+                "period",
+                "postal_code",
+                "office_name",
+                "region",
+                "resource_code",
+                "severity",
+                "target_department",
+                "anomaly_code",
+                "status",
+                "actual_value",
+                "expected_twin_value",
+                "overconsumption_pct",
+                "potential_saving_rub_month",
+                "potential_saving_rub_year",
+                "est_capex_rub",
+                "payback_months",
+                "recommended_action_ru",
+            ]
+        )
+        _style_header(ws_anom)
+        for a in anomalies:
+            ws_anom.append(
+                [
+                    a.id,
+                    a.period,
+                    a.office.postal_code if a.office else "",
+                    a.office.name if a.office else "",
+                    a.office.region.name if (a.office and a.office.region) else "",
+                    a.resource_type.code if a.resource_type else "",
+                    a.severity,
+                    a.target_department,
+                    a.anomaly_code,
+                    a.status,
+                    a.actual_value,
+                    a.expected_twin_value,
+                    a.overconsumption_pct,
+                    a.potential_saving_rub_month,
+                    a.potential_saving_rub_year,
+                    a.est_capex_rub,
+                    a.payback_months,
+                    a.recommended_action_ru,
+                ]
+            )
+
         buf = io.BytesIO()
         wb.save(buf)
         return Response(
@@ -714,8 +996,11 @@ def export_readings(
                 r.consumption,
                 r.night_share_pct,
                 r.outdoor_temp_c if r.outdoor_temp_c is not None else "",
+                r.indoor_temp_c if r.indoor_temp_c is not None else "",
                 r.cost_rub,
+                r.source,
                 "1" if r.anomaly_detected else "0",
+                r.meter.next_verification_date if r.meter else "",
             ]
         )
 

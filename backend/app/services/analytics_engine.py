@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 import logging
 import re
 from statistics import median
@@ -97,11 +98,19 @@ def validate_custom_fields(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail=f"Поле '{key}' должно иметь логический тип (boolean).",
                 )
-            if ftype == "date" and (not isinstance(val, str) or not DATE_ISO_RE.match(val)):
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail=f"Поле '{key}' должно быть датой формата YYYY-MM-DD (date).",
-                )
+            if ftype == "date":
+                if not isinstance(val, str) or not DATE_ISO_RE.match(val):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Поле '{key}' должно быть датой формата YYYY-MM-DD (date).",
+                    )
+                try:
+                    date.fromisoformat(val)
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Поле '{key}' содержит несуществующую календарную дату '{val}'.",
+                    ) from exc
         cleaned[key] = val
 
     return cleaned
@@ -465,9 +474,12 @@ def _lookup_price(
     resource_type_id: int,
     resource_code: str,
 ) -> float:
-    for t in tariffs:
-        if t.region_id == region_id and t.resource_type_id == resource_type_id:
-            return float(t.price_per_unit_rub)
+    matching = [
+        t for t in tariffs if t.region_id == region_id and t.resource_type_id == resource_type_id
+    ]
+    if matching:
+        latest = max(matching, key=lambda t: (t.valid_from or "", t.id))
+        return float(latest.price_per_unit_rub)
     return DEFAULT_TARIFF_PRICES.get(resource_code, 7.0)
 
 
