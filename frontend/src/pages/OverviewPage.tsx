@@ -13,7 +13,7 @@ import { Card, CardTitle, StatCard } from '../components/ui/Card';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { Link, useNavigate } from 'react-router-dom';
 import { Cell } from 'recharts';
-import { CLASS_COLORS, NetworkSchema } from '../components/analytics/NetworkSchema';
+import { CLASS_COLORS, NetworkMap } from '../components/analytics/NetworkMap';
 import { useAnomalies, useOffices, useOverview, useRegions } from '../hooks/queries';
 import { EFFICIENCY_CLASSES } from '../lib/labels';
 import { isAntifraud } from '../lib/antifraud';
@@ -87,12 +87,12 @@ export function OverviewPage() {
 
       <Card>
         <CardTitle hint="Цвет точки — класс энергоэффективности, красная обводка — активные аномалии">
-          Схема сети по регионам
+          Карта сети отделений
         </CardTitle>
         {offices.isLoading ? (
-          <Skeleton className="h-64" />
+          <Skeleton className="h-[380px]" />
         ) : (
-          <NetworkSchema offices={offices.data ?? []} onSelect={(id) => navigate(`/offices/${id}`)} />
+          <NetworkMap offices={offices.data ?? []} onSelect={(id) => navigate(`/offices/${id}`)} />
         )}
       </Card>
 
