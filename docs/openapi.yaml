@@ -522,6 +522,61 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
 
+  /analytics/anomalies/{id}:
+    patch:
+      summary: Управление жизненным циклом аномалии (смена статуса и опциональное автосоздание задачи ТО/ремонта)
+      description: >
+        Переводит аномалию по допустимым переходам (`open -> in_progress / resolved / false_positive`,
+        `in_progress -> resolved / false_positive`). Терминальные статусы (`resolved`, `false_positive`)
+        и обратный переход `in_progress -> open` отклоняются с кодом `409 Conflict`.
+      tags: [Analytics & Economy]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AnomalyStatusUpdate" }
+      responses:
+        "200":
+          description: Обновлённая карточка аномалии (и созданная/связанная задача ТО при запросе)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AnomalyLifecycleResponse" }
+        "400":
+          description: Некорректный запрос (например, автосоздание задачи ремонта при закрытии аномалии)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли или другого региона
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: Аномалия не найдена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: Недопустимый переход статуса аномалии
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "422":
+          description: Ошибка валидации входных данных
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
   /analytics/what-if:
     post:
       summary: Сценарное моделирование («Что если») с оценкой CAPEX, экономии в ₽ и масштабирования на 30 000 ОПС
@@ -1163,7 +1218,38 @@ components:
         recommended_action_ru: { type: string }
         est_capex_rub: { type: number, default: 0.0 }
         payback_months: { type: number, default: 0.0 }
-        status: { type: string }
+        status: { $ref: "#/components/schemas/AnomalyStatusCode" }
+
+    AnomalyStatusCode:
+      type: string
+      enum: [open, in_progress, resolved, false_positive]
+
+    AnomalyStatusUpdate:
+      type: object
+      required: [status]
+      properties:
+        status: { $ref: "#/components/schemas/AnomalyStatusCode" }
+        comment: { type: [string, "null"], maxLength: 1000 }
+        create_maintenance_task: { type: boolean, default: false }
+        task_type:
+          type: string
+          enum: [cleaning, maintenance, verification, repair]
+          default: repair
+        task_title: { type: [string, "null"], minLength: 2, maxLength: 200 }
+        contractor_name: { type: [string, "null"], maxLength: 160 }
+        scheduled_date: { type: [string, "null"], format: date }
+        cost_rub: { type: [number, "null"], minimum: 0 }
+
+    AnomalyLifecycleResponse:
+      allOf:
+        - $ref: "#/components/schemas/AnomalyRecommendation"
+        - type: object
+          properties:
+            maintenance_task:
+              anyOf:
+                - $ref: "#/components/schemas/MaintenanceTask"
+                - type: "null"
+              default: null
 
     WhatIfRequest:
       type: object
