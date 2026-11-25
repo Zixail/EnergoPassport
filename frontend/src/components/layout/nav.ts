@@ -6,6 +6,7 @@ import {
   Gauge,
   GitCompareArrows,
   LayoutDashboard,
+  ScanLine,
   SlidersHorizontal,
 } from 'lucide-react';
 
@@ -60,6 +61,12 @@ export const NAV_ITEMS: NavItem[] = [
     title: '7. Гибкие справочники и Аудит ИБ',
     subtitle: 'No-Code поля и журнал действий',
     icon: Database,
+  },
+  {
+    path: '/rounds',
+    title: '8. Обход отделения',
+    subtitle: 'Показания и работы с телефона',
+    icon: ScanLine,
   },
 ];
 

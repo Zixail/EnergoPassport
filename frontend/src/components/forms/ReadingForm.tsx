@@ -12,6 +12,7 @@ import { useCreateReading, useOffice, useOffices, useReadings } from '../../hook
 import { errorMessage } from '../../lib/errors';
 import { formatNumber, formatPeriod, formatRub } from '../../lib/format';
 import { RESOURCE_LABELS, labelOf } from '../../lib/labels';
+import { PERIOD_RE, currentPeriod, nextPeriod, parseNumber } from '../../lib/periods';
 import { rolesFor } from '../../lib/permissions';
 import { useRole } from '../../lib/role';
 import { Badge } from '../ui/Badges';
@@ -20,30 +21,6 @@ import { Card, CardTitle } from '../ui/Card';
 import { CheckboxField, OptionSelect } from '../ui/Controls';
 import { Field, Input } from '../ui/Field';
 import { useToast } from '../ui/Toast';
-
-const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
-
-function currentPeriod(): string {
-  return new Date().toISOString().slice(0, 7);
-}
-
-/** `2026-11` → `2026-12` */
-function nextPeriod(period: string): string {
-  const [year, month] = period.split('-').map(Number);
-  if (!year || !month) {
-    return currentPeriod();
-  }
-  const next = new Date(Date.UTC(year, month, 1));
-  return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}`;
-}
-
-function parseNumber(text: string): number | undefined {
-  if (text.trim() === '') {
-    return undefined;
-  }
-  const parsed = Number(text.replace(',', '.'));
-  return Number.isNaN(parsed) ? undefined : parsed;
-}
 
 function PreviewTile({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
