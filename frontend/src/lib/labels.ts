@@ -109,6 +109,38 @@ export const ANOMALY_CODE_LABELS: Record<string, string> = {
   warm_winter_trap: 'Скрытый перерасход в тёплую зиму',
   overconsumption_spike: 'Скачок расхода',
   overconsumption: 'Перерасход',
+  antifraud_reading_tampering: 'Антифрод: подозрительная правка показаний',
+  antifraud_fast_closure: 'Антифрод: слишком быстрое закрытие работы',
+};
+
+export const AUDIT_ACTION_LABELS: Record<string, string> = {
+  office_created: 'Создано отделение',
+  office_updated: 'Изменён паспорт отделения',
+  equipment_added: 'Добавлено оборудование',
+  reading_created: 'Внесено показание',
+  reading_updated: 'Исправлено показание',
+  readings_batch_import: 'Импорт показаний из файла',
+  maintenance_task_created: 'Запланирована работа',
+  maintenance_task_updated: 'Изменена работа',
+  dictionary_item_added: 'Добавлено значение справочника',
+  resource_type_added: 'Добавлен вид ресурса',
+  custom_field_added: 'Добавлено пользовательское поле',
+  auth_login_success: 'Вход в систему',
+  auth_login_failed: 'Неудачная попытка входа',
+  seed_initialized: 'Загружены демонстрационные данные',
+  antifraud_reading_tampering: 'Антифрод: подозрительная правка показаний',
+  antifraud_fast_closure: 'Антифрод: слишком быстрое закрытие работы',
+};
+
+export const AUDIT_ENTITY_LABELS: Record<string, string> = {
+  post_office: 'отделение',
+  equipment: 'оборудование',
+  meter_reading: 'показание',
+  maintenance_task: 'работа',
+  dictionary: 'справочник',
+  resource_type: 'вид ресурса',
+  custom_field_def: 'поле',
+  user: 'пользователь',
 };
 
 export const READING_SOURCE_LABELS: Record<string, string> = {

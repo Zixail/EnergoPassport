@@ -13,9 +13,10 @@ import { Card, CardTitle, StatCard } from '../components/ui/Card';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { Link, useNavigate } from 'react-router-dom';
 import { Cell } from 'recharts';
-import { CLASS_COLORS, NetworkMap } from '../components/analytics/NetworkMap';
+import { CLASS_COLORS, NetworkSchema } from '../components/analytics/NetworkSchema';
 import { useAnomalies, useOffices, useOverview, useRegions } from '../hooks/queries';
 import { EFFICIENCY_CLASSES } from '../lib/labels';
+import { isAntifraud } from '../lib/antifraud';
 import { errorMessage } from '../lib/errors';
 import { formatRub } from '../lib/format';
 import { ANOMALY_CODE_LABELS, CLIMATE_ZONE_LABELS, DEPARTMENT_LABELS, labelOf } from '../lib/labels';
@@ -34,8 +35,9 @@ export function OverviewPage() {
     cls,
     count: (offices.data ?? []).filter((o) => o.efficiency_class === cls).length,
   }));
+  // Нарушения порядка работы (антифрод) — не потери ресурсов, в топ экономии не включаем
   const topAnomalies = (anomalies.data ?? [])
-    .filter((a) => a.status === 'open' || a.status === 'in_progress')
+    .filter((a) => (a.status === 'open' || a.status === 'in_progress') && !isAntifraud(a.anomaly_code))
     .slice(0, 5);
 
   const refresh = () => {
@@ -85,12 +87,12 @@ export function OverviewPage() {
 
       <Card>
         <CardTitle hint="Цвет точки — класс энергоэффективности, красная обводка — активные аномалии">
-          Карта сети отделений
+          Схема сети по регионам
         </CardTitle>
         {offices.isLoading ? (
-          <Skeleton className="h-[380px]" />
+          <Skeleton className="h-64" />
         ) : (
-          <NetworkMap offices={offices.data ?? []} onSelect={(id) => navigate(`/offices/${id}`)} />
+          <NetworkSchema offices={offices.data ?? []} onSelect={(id) => navigate(`/offices/${id}`)} />
         )}
       </Card>
 

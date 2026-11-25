@@ -1,7 +1,8 @@
 # Фронтенд «Почта.ЭнергоПаспорт»
 
 Веб-интерфейс сервиса учёта ресурсов и управления эксплуатацией сети отделений почтовой связи.
-React 18 + TypeScript + Vite + Tailwind CSS + Recharts + Leaflet, данные через `@tanstack/react-query`.
+React 18 + TypeScript + Vite + Tailwind CSS + Recharts, данные через `@tanstack/react-query`.
+Внешних сервисов во время работы фронтенд не использует: шрифты и графика лежат в сборке.
 
 Эта инструкция описывает **запуск без Docker** (для разработки и быстрого просмотра).
 Запуск одной командой через Docker Compose описан в [корневом README](../README.md).
@@ -107,7 +108,7 @@ src/
 │   ├── layout/       AppLayout, PageHeader, nav
 │   ├── forms/        ReadingForm, OfficeFormModal, EquipmentFormModal, TaskFormModal, CustomFieldsEditor
 │   ├── office/       OfficePassport, TwinAnalytics, FloorPlan
-│   ├── analytics/    NetworkMap, WhatIfPanel, AnomalyCard
+│   ├── analytics/    NetworkSchema, WhatIfPanel, AnomalyCard
 │   ├── maintenance/  RemindersPanel, MonthCalendar
 │   └── admin/        DictionaryItemForm, CustomFieldForm
 ├── hooks/        queries.ts (react-query), useDictionaryOptions, useDebounced
@@ -140,7 +141,6 @@ src/
 - **`npm` не найден.** Откройте новый терминал после установки Node.
 - **Страница пустая или «API недоступен».** Проверьте, что бэкенд запущен и <http://localhost:8000/api/v1/health> отвечает `ok`.
 - **Импорт `data` или `ml` падает.** Бэкенд запущен не из корня репозитория.
-- **Фон карты серый.** Плитки берутся с OpenStreetMap и требуют интернета; точки и окна работают и без него.
 - **На Windows `python` открывает магазин приложений.** Используйте `py -3`.
 
 ---
