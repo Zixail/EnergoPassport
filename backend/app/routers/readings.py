@@ -20,7 +20,10 @@ from app.models import Anomaly, Meter, MeterReading, PostOffice, ResourceType, T
 from app.rate_limit import rate_limit_ocr
 from app.rbac import ActorContext, get_current_actor, require_roles, write_audit_log
 from app.schemas import ImportResult, MeterReadingCreate, MeterReadingOut, OcrResult
-from app.services.analytics_engine import DEFAULT_TARIFF_PRICES
+from app.services.analytics_engine import (
+    DEFAULT_TARIFF_PRICES,
+    recalculate_anomalies_for_targets,
+)
 
 router = APIRouter()
 
@@ -124,6 +127,7 @@ def _create_or_update_reading_core(
     payload: MeterReadingCreate,
     actor: ActorContext,
     res_by_id: dict[int, ResourceType],
+    recalculate_anomalies: bool = True,
 ) -> MeterReading:
     meter = db.scalar(
         select(Meter)
@@ -180,16 +184,9 @@ def _create_or_update_reading_core(
     else:
         cost_rub = round(consumption * day_price, 2)
 
-    # Проверка на аномальный скачок при вводе показания
+    # Историческая медиана расхода по счётчику (используется для проверок антифрода AF-1)
     hist_vals = [r.consumption for r in meter_readings if r.period != payload.period and r.consumption > 0]
     hist_med = float(median(hist_vals)) if hist_vals else 0.0
-    is_anomaly = False
-    if rcode == "electricity" and payload.night_share_pct >= 50.0 and consumption > 300:
-        is_anomaly = True
-    elif rcode == "heat" and payload.indoor_temp_c is not None and payload.indoor_temp_c >= 25.0 and consumption > 0:
-        is_anomaly = True
-    elif hist_med > 0 and consumption >= hist_med * 1.65:
-        is_anomaly = True
 
     # Правило антифрода AF-1: правка/вставка задним числом, откат счётчика и занижение расхода
     is_backdated = max_existing_period is not None and payload.period < max_existing_period
@@ -229,7 +226,6 @@ def _create_or_update_reading_core(
         existing_same_period.indoor_temp_c = payload.indoor_temp_c
         existing_same_period.cost_rub = cost_rub
         existing_same_period.source = payload.source
-        existing_same_period.anomaly_detected = is_anomaly
         record = existing_same_period
         audit_action = "reading_updated"
         diff_log: dict[str, Any] = {
@@ -252,7 +248,7 @@ def _create_or_update_reading_core(
             indoor_temp_c=payload.indoor_temp_c,
             cost_rub=cost_rub,
             source=payload.source,
-            anomaly_detected=is_anomaly,
+            anomaly_detected=False,
             created_by=actor.username,
         )
         db.add(record)
@@ -266,44 +262,10 @@ def _create_or_update_reading_core(
             "cost_rub": cost_rub,
         }
 
-    if is_anomaly:
-        existing_anom = db.scalar(
-            select(Anomaly).where(
-                Anomaly.office_id == meter.office_id,
-                Anomaly.resource_type_id == meter.resource_type_id,
-                Anomaly.period == payload.period,
-            )
+    if recalculate_anomalies:
+        recalculate_anomalies_for_targets(
+            db, [(meter.office_id, meter.resource_type_id, payload.period)]
         )
-        if not existing_anom:
-            baseline = hist_med if hist_med > 0 else round(consumption * 0.6, 2)
-            over_pct = round(((consumption - baseline) / max(1e-6, baseline)) * 100.0, 1)
-            sav_m = round(max(0.0, consumption - baseline) * day_price, 2)
-            is_sec = rcode == "electricity" and payload.night_share_pct >= 50.0
-            db.add(
-                Anomaly(
-                    office_id=meter.office_id,
-                    resource_type_id=meter.resource_type_id,
-                    period=payload.period,
-                    severity="critical" if is_sec else "high",
-                    target_department="security" if is_sec else "maintenance",
-                    anomaly_code="illegal_tap_mining" if is_sec else "overconsumption_spike",
-                    actual_value=round(consumption, 2),
-                    expected_twin_value=round(baseline, 2),
-                    overconsumption_pct=max(over_pct, 35.0),
-                    potential_saving_rub_month=sav_m,
-                    potential_saving_rub_year=round(sav_m * 12.0, 2),
-                    explanation_ru=(
-                        f"При вводе показаний за {payload.period} выявлен скачок расхода ({consumption} {rt.unit if rt else ''}), "
-                        f"доля ночного потребления {payload.night_share_pct:.0f}%."
-                    ),
-                    recommended_action_ru=(
-                        "Провести внеплановую проверку узла учёта и ночной нагрузки ОПС."
-                    ),
-                    est_capex_rub=0.0,
-                    payback_months=0.0,
-                    status="open",
-                )
-            )
 
     write_audit_log(
         db=db,
@@ -493,6 +455,7 @@ async def import_readings(
     imported = 0
     skipped = 0
     errors: list[str] = []
+    affected_targets: set[tuple[int, int, str]] = set()
 
     for idx, rdict in enumerate(rows_dicts, start=2):
         try:
@@ -536,7 +499,10 @@ async def import_readings(
                 indoor_temp_c=in_t,
                 source="excel_import",
             )
-            _create_or_update_reading_core(db, create_req, actor, res_by_id)
+            rec = _create_or_update_reading_core(
+                db, create_req, actor, res_by_id, recalculate_anomalies=False
+            )
+            affected_targets.add((rec.office_id, rec.resource_type_id, rec.period))
             imported += 1
         except HTTPException as http_exc:
             skipped += 1
@@ -544,6 +510,9 @@ async def import_readings(
         except Exception as exc:
             skipped += 1
             errors.append(f"Строка {idx}: {exc}")
+
+    if affected_targets:
+        recalculate_anomalies_for_targets(db, affected_targets)
 
     write_audit_log(
         db=db,
