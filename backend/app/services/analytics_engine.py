@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.models import (
     Anomaly,
     CustomFieldDef,
+    MaintenanceTask,
     Meter,
     MeterReading,
     OfficeEquipment,
@@ -53,6 +54,10 @@ DEFAULT_TARIFF_PRICES: dict[str, float] = {
     "hot_water": 210.0,
     "gas": 8.5,
 }
+
+ANTIFRAUD_ANOMALY_CODES: frozenset[str] = frozenset(
+    {"antifraud_reading_tampering", "antifraud_fast_closure"}
+)
 
 
 def validate_custom_fields(
@@ -753,6 +758,408 @@ def run_anomaly_detection(db: Session) -> int:
 
     db.commit()
     return created
+
+
+def _evaluate_reading_anomaly(
+    office: PostOffice,
+    reading: MeterReading,
+    rt: ResourceType,
+    peers: list[PostOffice],
+    tariffs: list[Tariff],
+) -> dict[str, Any] | None:
+    """Оценивает одно показание ОПС по когорте близнецов (с погодной нормализацией ГСОП) и истории."""
+    rcode = rt.code
+    consumption = float(reading.consumption or 0.0)
+    price = _lookup_price(tariffs, office.region_id, rt.id, rcode)
+    area = max(1.0, float(office.area_sqm))
+    base_t = office.region.base_indoor_temp_c if office.region else 20.0
+    target_hdd = compute_hdd_month(reading.outdoor_temp_c, base_t)
+
+    # Историческая медиана самого ОПС по этому ресурсу (исключая оцениваемый период)
+    hist_vals = [
+        float(hr.consumption)
+        for hr in office.readings
+        if hr.resource_type_id == rt.id and hr.period != reading.period and float(hr.consumption or 0.0) > 0
+    ]
+    hist_med = float(median(hist_vals)) if hist_vals else 0.0
+
+    # Эталон когорты близнецов: сначала пробуем тот же период, иначе последний доступный период близнеца
+    peer_unit_vals: list[float] = []
+    for p in peers:
+        same_p_readings = [
+            pr
+            for pr in p.readings
+            if pr.period == reading.period and pr.resource_type_id == rt.id and float(pr.consumption or 0.0) > 0
+        ]
+        if same_p_readings:
+            chosen_readings = same_p_readings
+        else:
+            p_res_periods = [
+                pr.period
+                for pr in p.readings
+                if pr.resource_type_id == rt.id and float(pr.consumption or 0.0) > 0
+            ]
+            if not p_res_periods:
+                continue
+            p_latest = max(p_res_periods)
+            chosen_readings = [
+                pr
+                for pr in p.readings
+                if pr.period == p_latest and pr.resource_type_id == rt.id and float(pr.consumption or 0.0) > 0
+            ]
+
+        p_area = max(1.0, float(p.area_sqm))
+        p_base = p.region.base_indoor_temp_c if p.region else 20.0
+        for pr in chosen_readings:
+            if rcode == "heat":
+                p_hdd = compute_hdd_month(pr.outdoor_temp_c, p_base)
+                peer_unit_vals.append(float(pr.consumption) / (p_area * p_hdd))
+            else:
+                peer_unit_vals.append(float(pr.consumption) / p_area)
+
+    if peer_unit_vals:
+        med_unit = float(median(peer_unit_vals))
+        expected = med_unit * area * target_hdd if rcode == "heat" else med_unit * area
+    elif hist_med > 0:
+        expected = hist_med
+    else:
+        expected = consumption
+
+    over_pct = ((consumption - expected) / expected) * 100.0 if expected > 1e-6 else 0.0
+    excess_units = max(0.0, consumption - expected)
+    hist_spike = hist_med > 0 and consumption >= hist_med * 1.65
+
+    if consumption > 0:
+        # 1. Электроэнергия: майнинг/несанкционированное подключение, ночной ИТ-профиль или общий скачок
+        if rcode == "electricity":
+            night_pct = float(reading.night_share_pct or 0.0)
+            is_mining = night_pct >= 50.0 and (
+                over_pct >= 45.0 or hist_spike or (consumption > 300.0 and over_pct >= 20.0) or (consumption > 300.0 and not peer_unit_vals)
+            )
+            if is_mining:
+                baseline = expected if (expected > 1e-6 and expected < consumption) else (hist_med if hist_med > 0 else round(consumption * 0.55, 2))
+                eff_over = max(over_pct, ((consumption - baseline) / max(1e-6, baseline)) * 100.0, 35.0)
+                sav_m = round(max(consumption - baseline, consumption * 0.35) * price, 2)
+                return {
+                    "severity": "critical",
+                    "target_department": "security",
+                    "anomaly_code": "illegal_tap_mining",
+                    "actual_value": round(consumption, 2),
+                    "expected_twin_value": round(baseline, 2),
+                    "overconsumption_pct": round(eff_over, 1),
+                    "potential_saving_rub_month": sav_m,
+                    "potential_saving_rub_year": round(sav_m * 12.0, 2),
+                    "explanation_ru": (
+                        f"Потребление электроэнергии за {reading.period} ({consumption:.0f} кВт·ч) на {eff_over:.1f}% выше "
+                        f"эталона отделений-близнецов ({baseline:.0f} кВт·ч), при этом доля ночного расхода "
+                        f"после закрытия ОПС достигла {night_pct:.0f}% (норма ≤ 22%). "
+                        f"Признаки несанкционированного подключения к вводу (майнинг/сторонний потребитель) либо оставленных электрообогревателей."
+                    ),
+                    "recommended_action_ru": (
+                        "Службе безопасности и энергетику провести внеплановый осмотр ВРУ и кабельных трасс с токовыми клещами после 21:00; составить акт разграничения."
+                    ),
+                    "est_capex_rub": 0.0,
+                    "payback_months": 0.0,
+                }
+
+            if (night_pct >= 36.0 and over_pct >= 30.0) or (night_pct >= 48.0 and consumption > 300.0):
+                baseline = expected if expected > 1e-6 else round(consumption * 0.7, 2)
+                eff_over = max(over_pct, 30.0)
+                sav_m = round(max(excess_units, consumption * 0.25) * price, 2)
+                capex = 18000.0
+                payback = round(capex / sav_m, 1) if sav_m > 0 else 0.0
+                return {
+                    "severity": "medium",
+                    "target_department": "it",
+                    "anomaly_code": "it_no_sleep",
+                    "actual_value": round(consumption, 2),
+                    "expected_twin_value": round(baseline, 2),
+                    "overconsumption_pct": round(eff_over, 1),
+                    "potential_saving_rub_month": sav_m,
+                    "potential_saving_rub_year": round(sav_m * 12.0, 2),
+                    "explanation_ru": (
+                        f"Расход электроэнергии за {reading.period} ({consumption:.0f} кВт·ч) превышает эталон близнецов "
+                        f"({baseline:.0f} кВт·ч) на {eff_over:.1f}%, доля ночной нагрузки — {night_pct:.0f}%. "
+                        f"Серверное и кассовое оборудование работает круглосуточно без ночного профиля энергосбережения."
+                    ),
+                    "recommended_action_ru": (
+                        "ИТ-службе настроить политику ночного сна рабочих станций/терминалов и таймеры отключения дежурного кондиционирования."
+                    ),
+                    "est_capex_rub": capex,
+                    "payback_months": payback,
+                }
+
+            if over_pct >= 55.0 or hist_spike:
+                baseline = expected if (expected > 1e-6 and expected < consumption) else (hist_med if hist_med > 0 else round(consumption * 0.6, 2))
+                eff_over = round(((consumption - baseline) / max(1e-6, baseline)) * 100.0, 1)
+                sav_m = round(max(0.0, consumption - baseline) * price, 2)
+                return {
+                    "severity": "high",
+                    "target_department": "maintenance",
+                    "anomaly_code": "overconsumption_spike",
+                    "actual_value": round(consumption, 2),
+                    "expected_twin_value": round(baseline, 2),
+                    "overconsumption_pct": max(eff_over, 35.0),
+                    "potential_saving_rub_month": sav_m,
+                    "potential_saving_rub_year": round(sav_m * 12.0, 2),
+                    "explanation_ru": (
+                        f"При вводе показаний за {reading.period} выявлен скачок расхода электроэнергии ({consumption:.0f} кВт·ч) "
+                        f"против эталона {baseline:.0f} кВт·ч (+{max(eff_over, 35.0):.1f}%)."
+                    ),
+                    "recommended_action_ru": "Провести внеплановую проверку узла учёта и силовых линий ОПС.",
+                    "est_capex_rub": 0.0,
+                    "payback_months": 0.0,
+                }
+
+        # 2. Тепловая энергия: перетоп, теплопотери контура, ловушка тёплой зимы
+        elif rcode == "heat":
+            is_overheat = reading.indoor_temp_c is not None and float(reading.indoor_temp_c) >= 24.8
+            if is_overheat or over_pct >= 25.0:
+                baseline = expected if expected > 1e-6 else round(consumption * 0.75, 2)
+                eff_over = max(over_pct, 28.0)
+                sav_m = round(max(excess_units, consumption * 0.25) * price, 2)
+                sav_y = round(sav_m * 7.0, 2)
+                capex = 15000.0 if is_overheat else 165000.0
+                payback = round(capex / sav_m, 1) if sav_m > 0 else 0.0
+                anomaly_code = "overheat_open_windows" if is_overheat else "envelope_heat_loss"
+                explanation = (
+                    f"С учётом погодной нормализации (ГСОП месяца, T_улицы={reading.outdoor_temp_c or 0.0:.1f} °C) "
+                    f"расход тепла за {reading.period} ({consumption:.2f} Гкал) превышает медиану близнецов ({baseline:.2f} Гкал) на {eff_over:.1f}%. "
+                    + (
+                        f"Средняя температура в клиентском зале {reading.indoor_temp_c:.1f} °C при норме 20 °C — фиксируется «перетоп с открытыми форточками» от ТСО."
+                        if is_overheat
+                        else f"Высокие трансмиссионные потери через ограждающие конструкции (окна: {office.window_type}, холодный тамбур: {'да' if office.has_cold_extension else 'нет'})."
+                    )
+                )
+                action = (
+                    "Направить акт-претензию в ТСО/УК на регулировку элеваторного узла и рассмотреть установку погодозависимой автоматики (ПЗА) по 261-ФЗ."
+                    if is_overheat
+                    else "Включить ОПС в адресную программу замены деревянных рам на энергосберегающие ПВХ-окна и установить воздушно-тепловую завесу тамбура."
+                )
+                return {
+                    "severity": "high",
+                    "target_department": "maintenance",
+                    "anomaly_code": anomaly_code,
+                    "actual_value": round(consumption, 2),
+                    "expected_twin_value": round(baseline, 2),
+                    "overconsumption_pct": round(eff_over, 1),
+                    "potential_saving_rub_month": sav_m,
+                    "potential_saving_rub_year": sav_y,
+                    "explanation_ru": explanation,
+                    "recommended_action_ru": action,
+                    "est_capex_rub": capex,
+                    "payback_months": payback,
+                }
+
+            # Ловушка тёплой зимы: сырой расход упал <= -6%, но удельный по ГСОП вырос >= +10%
+            prev_heat = [
+                hr
+                for hr in office.readings
+                if hr.resource_type_id == rt.id and hr.period < reading.period and float(hr.consumption or 0.0) > 0
+            ]
+            if prev_heat and over_pct >= 10.0:
+                prev_r = max(prev_heat, key=lambda x: x.period)
+                prev_c = float(prev_r.consumption)
+                raw_change_pct = ((consumption - prev_c) / prev_c) * 100.0
+                prev_hdd = compute_hdd_month(prev_r.outdoor_temp_c, base_t)
+                prev_norm = prev_c / (area * prev_hdd)
+                curr_norm = consumption / (area * target_hdd)
+                norm_change_pct = ((curr_norm - prev_norm) / prev_norm) * 100.0 if prev_norm > 0 else 0.0
+                if raw_change_pct <= -6.0 and norm_change_pct >= 10.0:
+                    sav_m = round(max(excess_units, consumption * 0.12) * price, 2)
+                    capex = 9500.0
+                    return {
+                        "severity": "medium",
+                        "target_department": "maintenance",
+                        "anomaly_code": "warm_winter_trap",
+                        "actual_value": round(consumption, 2),
+                        "expected_twin_value": round(expected, 2),
+                        "overconsumption_pct": round(over_pct, 1),
+                        "potential_saving_rub_month": sav_m,
+                        "potential_saving_rub_year": round(sav_m * 6.5, 2),
+                        "explanation_ru": (
+                            f"Ловушка «тёплой зимы» за {reading.period}: сырой расход Гкал снизился на {abs(raw_change_pct):.0f}% "
+                            f"к {prev_r.period}, но после погодной нормализации по ГСОП удельный расход вырос на +{norm_change_pct:.0f}%."
+                        ),
+                        "recommended_action_ru": "Провести ревизию регулирующего клапана и датчика наружной температуры ИТП.",
+                        "est_capex_rub": capex,
+                        "payback_months": round(capex / sav_m, 1) if sav_m > 0 else 0.0,
+                    }
+
+        # 3. Холодная вода: скрытая утечка ХВС
+        elif rcode == "cold_water":
+            if over_pct >= 80.0 or hist_spike:
+                baseline = expected if (expected > 1e-6 and expected < consumption) else (hist_med if hist_med > 0 else round(consumption * 0.5, 2))
+                eff_over = round(((consumption - baseline) / max(1e-6, baseline)) * 100.0, 1)
+                sav_m = round(max(0.0, consumption - baseline) * price, 2)
+                capex = 6500.0
+                return {
+                    "severity": "high",
+                    "target_department": "maintenance",
+                    "anomaly_code": "water_leak",
+                    "actual_value": round(consumption, 2),
+                    "expected_twin_value": round(baseline, 2),
+                    "overconsumption_pct": max(eff_over, 65.0),
+                    "potential_saving_rub_month": sav_m,
+                    "potential_saving_rub_year": round(sav_m * 12.0, 2),
+                    "explanation_ru": (
+                        f"Расход ХВС за {reading.period} ({consumption:.1f} м³/мес) вырос на {max(eff_over, 65.0):.0f}% относительно нормы "
+                        f"сопоставимых ОПС ({baseline:.1f} м³/мес) без увеличения штата ({office.staff_count} чел.) и потока посетителей."
+                    ),
+                    "recommended_action_ru": (
+                        "Службе эксплуатации (АХД) проверить запорную арматуру санузлов и вводной участок ХВС по ночному нулевому расходу."
+                    ),
+                    "est_capex_rub": capex,
+                    "payback_months": round(capex / sav_m, 1) if sav_m > 0 else 1.0,
+                }
+
+        # 4. Прочие и пользовательские ресурсы (ГВС, газ, No-Code ресурсы)
+        else:
+            if over_pct >= 65.0 or hist_spike:
+                baseline = expected if (expected > 1e-6 and expected < consumption) else (hist_med if hist_med > 0 else round(consumption * 0.6, 2))
+                eff_over = round(((consumption - baseline) / max(1e-6, baseline)) * 100.0, 1)
+                sav_m = round(max(0.0, consumption - baseline) * price, 2)
+                return {
+                    "severity": "high",
+                    "target_department": "maintenance",
+                    "anomaly_code": "overconsumption_spike",
+                    "actual_value": round(consumption, 2),
+                    "expected_twin_value": round(baseline, 2),
+                    "overconsumption_pct": max(eff_over, 35.0),
+                    "potential_saving_rub_month": sav_m,
+                    "potential_saving_rub_year": round(sav_m * 12.0, 2),
+                    "explanation_ru": (
+                        f"При вводе показаний по ресурсу «{rt.name}» за {reading.period} выявлен скачок расхода "
+                        f"({consumption:.2f} {rt.unit}) относительно эталона ({baseline:.2f} {rt.unit}, +{max(eff_over, 35.0):.1f}%)."
+                    ),
+                    "recommended_action_ru": "Провести внеплановую проверку прибора учёта и герметичности инженерных коммуникаций.",
+                    "est_capex_rub": 0.0,
+                    "payback_months": 0.0,
+                }
+
+    # 5. Нарушение температурного комфорта персонала (срез HR)
+    if reading.indoor_temp_c is not None and float(reading.indoor_temp_c) <= 17.5 and rcode in ("heat", "electricity"):
+        baseline = round(consumption * 0.86, 2) if consumption > 0 else 1.0
+        sav_m = round(max(2400.0, max(0.0, consumption - baseline) * price), 2)
+        capex = 38000.0
+        return {
+            "severity": "medium",
+            "target_department": "hr",
+            "anomaly_code": "staff_microclimate_risk",
+            "actual_value": round(consumption, 2),
+            "expected_twin_value": baseline,
+            "overconsumption_pct": 14.0,
+            "potential_saving_rub_month": sav_m,
+            "potential_saving_rub_year": round(sav_m * 7.0, 2),
+            "explanation_ru": (
+                f"Нарушение температурного комфорта персонала за {reading.period} (СанПиН 1.2.3685-21): "
+                f"температура в помещении опустилась до {reading.indoor_temp_c:.1f} °C."
+            ),
+            "recommended_action_ru": (
+                "Утепление входной двери и проверка отопительных приборов для защиты здоровья персонала."
+            ),
+            "est_capex_rub": capex,
+            "payback_months": round(capex / sav_m, 1) if sav_m > 0 else 0.0,
+        }
+
+    return None
+
+
+def recalculate_anomalies_for_targets(
+    db: Session,
+    targets: set[tuple[int, int, str]] | list[tuple[int, int, str]],
+) -> int:
+    """
+    Реактивно пересчитывает аномалии для затронутых троек (office_id, resource_type_id, period)
+    после сохранения/обновления показаний (POST /readings и POST /readings/import).
+    Не затрагивает антифрод-алерты (ANTIFRAUD_ANOMALY_CODES) и не удаляет аномалии со связанными задачами ТО.
+    Возвращает количество активных (созданных/обновлённых) аномалий по переданным целям.
+    """
+    unique_targets = list(dict.fromkeys(targets))
+    if not unique_targets:
+        return 0
+
+    db.flush()
+
+    all_offices = load_offices_with_relations(db)
+    office_by_id = {o.id: o for o in all_offices}
+    res_by_id = {rt.id: rt for rt in db.scalars(select(ResourceType)).all()}
+    tariffs = list(db.scalars(select(Tariff)).all())
+    peers_cache: dict[int, list[PostOffice]] = {}
+
+    active_count = 0
+    for office_id, resource_type_id, period in unique_targets:
+        office = office_by_id.get(office_id)
+        rt = res_by_id.get(resource_type_id)
+        if not office or not rt:
+            continue
+
+        if office_id not in peers_cache:
+            peers_cache[office_id] = find_cohort_peers(office, all_offices, k=5)
+        peers = peers_cache[office_id]
+
+        period_readings = [
+            r
+            for r in office.readings
+            if r.resource_type_id == resource_type_id and r.period == period
+        ]
+        if not period_readings:
+            continue
+
+        # Если по одному ресурсу в ОПС несколько счётчиков, оцениваем последнее/наибольшее показание
+        target_reading = max(period_readings, key=lambda r: (float(r.consumption or 0.0), r.id))
+        detected = _evaluate_reading_anomaly(office, target_reading, rt, peers, tariffs)
+
+        existing_non_af = [
+            a
+            for a in office.anomalies
+            if a.resource_type_id == resource_type_id
+            and a.period == period
+            and a.anomaly_code not in ANTIFRAUD_ANOMALY_CODES
+        ]
+
+        if detected is not None:
+            for pr in period_readings:
+                pr.anomaly_detected = True
+
+            open_existing = next(
+                (a for a in existing_non_af if a.status in ("open", "in_progress")),
+                None,
+            )
+            if open_existing is not None:
+                for field, val in detected.items():
+                    setattr(open_existing, field, val)
+            else:
+                db.add(
+                    Anomaly(
+                        office_id=office_id,
+                        resource_type_id=resource_type_id,
+                        period=period,
+                        status="open",
+                        **detected,
+                    )
+                )
+            active_count += 1
+        else:
+            for pr in period_readings:
+                pr.anomaly_detected = False
+
+            for anom in existing_non_af:
+                if anom.status != "open":
+                    continue
+                has_linked_task = (
+                    db.scalar(
+                        select(MaintenanceTask.id).where(MaintenanceTask.linked_anomaly_id == anom.id)
+                    )
+                    is not None
+                )
+                if has_linked_task:
+                    anom.status = "resolved"
+                else:
+                    db.delete(anom)
+
+    db.flush()
+    return active_count
 
 
 def run_what_if_simulation(db: Session, req: WhatIfRequest) -> WhatIfResponse:
