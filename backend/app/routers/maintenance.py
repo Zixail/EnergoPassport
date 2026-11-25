@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.config import get_settings
 from app.database import get_db
-from app.models import Anomaly, MaintenanceTask, PostOffice, ResourceType
+from app.models import Anomaly, MaintenanceTask, Meter, PostOffice, ResourceType
 from app.rbac import ActorContext, get_current_actor, require_roles, write_audit_log
 from app.schemas import (
     MaintenanceTaskCreate,
@@ -16,6 +16,7 @@ from app.schemas import (
     MaintenanceTaskUpdate,
     TaskStatusCode,
     TaskTypeCode,
+    VerificationCheckResponse,
 )
 from app.services.analytics_engine import validate_custom_fields
 
@@ -242,3 +243,173 @@ def update_maintenance_task(
     db.commit()
     db.refresh(task)
     return _task_to_out(task)
+
+
+@router.post("/check-verifications", response_model=VerificationCheckResponse)
+def check_expiring_verifications(
+    days_ahead: int = Query(default=30, ge=0, le=365),
+    office_id: int | None = Query(default=None),
+    region_id: int | None = Query(default=None),
+    reference_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    db: Session = Depends(get_db),
+    actor: ActorContext = Depends(
+        require_roles("office_manager", "maintenance_service", "regional_manager", "admin")
+    ),
+) -> VerificationCheckResponse:
+    """Автоконтроль истекающих сроков поверки ПУ (`meters.next_verification_date`) с генерацией напоминаний."""
+    if reference_date:
+        try:
+            ref_date = date.fromisoformat(reference_date)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="reference_date должен быть корректной календарной датой YYYY-MM-DD.",
+            ) from exc
+    else:
+        ref_date = date.today()
+
+    horizon = ref_date + timedelta(days=days_ahead)
+
+    stmt = (
+        select(Meter)
+        .options(selectinload(Meter.office), selectinload(Meter.resource_type))
+        .where(Meter.is_active.is_(True))
+        .order_by(Meter.next_verification_date.asc(), Meter.id.asc())
+    )
+    if office_id is not None:
+        stmt = stmt.where(Meter.office_id == office_id)
+
+    meters = list(db.scalars(stmt).all())
+    if region_id is not None:
+        meters = [m for m in meters if m.office and m.office.region_id == region_id]
+
+    existing_verif_tasks = list(
+        db.scalars(
+            select(MaintenanceTask)
+            .options(selectinload(MaintenanceTask.office))
+            .where(
+                MaintenanceTask.task_type == "verification",
+                MaintenanceTask.status != "done",
+            )
+        ).all()
+    )
+
+    expiring_cnt = 0
+    overdue_cnt = 0
+    created_cnt = 0
+    updated_cnt = 0
+    affected_tasks: list[MaintenanceTask] = []
+
+    for meter in meters:
+        if not meter.office or not meter.next_verification_date:
+            continue
+        try:
+            verif_date = date.fromisoformat(meter.next_verification_date[:10])
+        except ValueError:
+            continue
+
+        if verif_date > horizon:
+            continue
+
+        is_overdue = verif_date < ref_date
+        if is_overdue:
+            overdue_cnt += 1
+        else:
+            expiring_cnt += 1
+
+        # Ищем уже открытое напоминание по этому счётчику (защита от дублей)
+        matched_task: MaintenanceTask | None = None
+        for t in existing_verif_tasks:
+            if t.office_id != meter.office_id:
+                continue
+            cf = t.custom_fields or {}
+            if cf.get("meter_id") == meter.id or (
+                meter.serial_number
+                and (
+                    meter.serial_number in (t.title or "")
+                    or meter.serial_number in (t.notes or "")
+                )
+            ):
+                matched_task = t
+                break
+
+        if matched_task is not None:
+            if is_overdue and matched_task.status == "planned":
+                matched_task.status = "overdue"
+                updated_cnt += 1
+                write_audit_log(
+                    db=db,
+                    actor=actor,
+                    action="verification_reminder_overdue",
+                    entity_type="maintenance_task",
+                    entity_id=matched_task.id,
+                    diff_json={
+                        "meter_id": meter.id,
+                        "serial_number": meter.serial_number,
+                        "next_verification_date": meter.next_verification_date,
+                        "old_status": "planned",
+                        "new_status": "overdue",
+                    },
+                )
+            affected_tasks.append(matched_task)
+            continue
+
+        rt_name = meter.resource_type.name if meter.resource_type else "Прибор учёта"
+        new_status: TaskStatusCode = "overdue" if is_overdue else "planned"
+        title = (
+            f"Поверка прибора учёта {meter.serial_number} ({rt_name}) — "
+            f"срок до {meter.next_verification_date}"
+        )[:200]
+        notes = (
+            f"Автоконтроль сроков поверки ПУ: серийный номер {meter.serial_number}, "
+            f"место установки: {meter.install_location or 'не указано'}."
+        )
+        new_task = MaintenanceTask(
+            office_id=meter.office_id,
+            task_type="verification",
+            title=title,
+            contractor_name="Метрологическая служба / АХД",
+            scheduled_date=meter.next_verification_date[:10],
+            status=new_status,
+            cost_rub=0.0,
+            notes=notes,
+            custom_fields={
+                "meter_id": meter.id,
+                "serial_number": meter.serial_number,
+                "auto_generated": True,
+            },
+        )
+        db.add(new_task)
+        db.flush()
+        new_task.office = meter.office
+        existing_verif_tasks.append(new_task)
+        affected_tasks.append(new_task)
+        created_cnt += 1
+
+        write_audit_log(
+            db=db,
+            actor=actor,
+            action="verification_reminder_created",
+            entity_type="maintenance_task",
+            entity_id=new_task.id,
+            diff_json={
+                "office_id": meter.office_id,
+                "meter_id": meter.id,
+                "serial_number": meter.serial_number,
+                "next_verification_date": meter.next_verification_date,
+                "status": new_status,
+            },
+        )
+
+    db.commit()
+
+    return VerificationCheckResponse(
+        reference_date=ref_date.isoformat(),
+        days_ahead=days_ahead,
+        checked_meters_count=len(meters),
+        expiring_meters_count=expiring_cnt,
+        overdue_meters_count=overdue_cnt,
+        created_tasks_count=created_cnt,
+        updated_tasks_count=updated_cnt,
+        tasks=[_task_to_out(t) for t in affected_tasks],
+    )

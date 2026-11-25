@@ -15,9 +15,12 @@ from app.schemas import (
     AnomalyRecommendation,
     AnomalyStatusCode,
     AnomalyStatusUpdate,
+    CompareMode,
     DepartmentAlerts,
     DepartmentCode,
     NetworkOverview,
+    PeriodComparisonResponse,
+    PeriodResourceComparison,
     ResourceCostItem,
     TwinBenchmarkResponse,
     WhatIfRequest,
@@ -25,6 +28,7 @@ from app.schemas import (
 )
 from app.services.analytics_engine import (
     build_twin_benchmark,
+    compute_hdd_month,
     load_offices_with_relations,
     run_what_if_simulation,
 )
@@ -161,6 +165,8 @@ def list_anomalies(
     office_id: int | None = Query(default=None),
     target_department: DepartmentCode | None = Query(default=None),
     status: str | None = Query(default=None),
+    period_from: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    period_to: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
     db: Session = Depends(get_db),
     _actor: ActorContext = Depends(get_current_actor),
 ) -> list[AnomalyRecommendation]:
@@ -175,12 +181,135 @@ def list_anomalies(
         stmt = stmt.where(Anomaly.target_department == target_department)
     if status:
         stmt = stmt.where(Anomaly.status == status)
+    if period_from:
+        stmt = stmt.where(Anomaly.period >= period_from)
+    if period_to:
+        stmt = stmt.where(Anomaly.period <= period_to)
 
     rows = list(db.scalars(stmt).all())
     if region_id is not None:
         rows = [a for a in rows if a.office and a.office.region_id == region_id]
 
     return [_anomaly_to_out(a) for a in rows]
+
+
+def _shift_period(period: str, compare_mode: CompareMode) -> str:
+    year_str, month_str = period.split("-")
+    year, month = int(year_str), int(month_str)
+    if compare_mode == "yoy":
+        return f"{year - 1:04d}-{month:02d}"
+    # mom: previous calendar month
+    if month == 1:
+        return f"{year - 1:04d}-12"
+    return f"{year:04d}-{month - 1:02d}"
+
+
+@router.get("/period-comparison", response_model=PeriodComparisonResponse)
+def compare_periods(
+    compare_mode: CompareMode = Query(default="mom"),
+    period: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    region_id: int | None = Query(default=None),
+    office_id: int | None = Query(default=None),
+    resource_code: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+    _actor: ActorContext = Depends(get_current_actor),
+) -> PeriodComparisonResponse:
+    offices = load_offices_with_relations(db)
+    if region_id is not None:
+        offices = [o for o in offices if o.region_id == region_id]
+    if office_id is not None:
+        offices = [o for o in offices if o.id == office_id]
+
+    res_types = list(db.scalars(select(ResourceType).order_by(ResourceType.id)).all())
+    if resource_code:
+        res_types = [rt for rt in res_types if rt.code == resource_code]
+    res_by_id = {rt.id: rt for rt in res_types}
+
+    all_periods = [
+        r.period
+        for off in offices
+        for r in off.readings
+        if r.resource_type_id in res_by_id
+    ]
+    current_period = period or (max(all_periods) if all_periods else date.today().strftime("%Y-%m"))
+    baseline_period = _shift_period(current_period, compare_mode)
+
+    curr_cons: dict[int, float] = {rt.id: 0.0 for rt in res_types}
+    base_cons: dict[int, float] = {rt.id: 0.0 for rt in res_types}
+    curr_cost: dict[int, float] = {rt.id: 0.0 for rt in res_types}
+    base_cost: dict[int, float] = {rt.id: 0.0 for rt in res_types}
+    curr_heat_norms: list[float] = []
+    base_heat_norms: list[float] = []
+
+    for off in offices:
+        area = max(1.0, float(off.area_sqm))
+        base_temp = off.region.base_indoor_temp_c if off.region else 20.0
+        for r in off.readings:
+            rt = res_by_id.get(r.resource_type_id)
+            if not rt:
+                continue
+            if r.period == current_period:
+                curr_cons[rt.id] += float(r.consumption or 0.0)
+                curr_cost[rt.id] += float(r.cost_rub or 0.0)
+                if rt.code == "heat" and float(r.consumption or 0.0) > 0:
+                    hdd = compute_hdd_month(r.outdoor_temp_c, base_temp)
+                    curr_heat_norms.append(float(r.consumption) * 1000.0 / (area * hdd))
+            elif r.period == baseline_period:
+                base_cons[rt.id] += float(r.consumption or 0.0)
+                base_cost[rt.id] += float(r.cost_rub or 0.0)
+                if rt.code == "heat" and float(r.consumption or 0.0) > 0:
+                    hdd = compute_hdd_month(r.outdoor_temp_c, base_temp)
+                    base_heat_norms.append(float(r.consumption) * 1000.0 / (area * hdd))
+
+    def _pct_delta(curr: float, base: float) -> float | None:
+        if base <= 1e-9:
+            return None
+        return round(((curr - base) / base) * 100.0, 2)
+
+    by_resource: list[PeriodResourceComparison] = []
+    for rt in res_types:
+        cc = round(curr_cons[rt.id], 3)
+        bc = round(base_cons[rt.id], 3)
+        cr = round(curr_cost[rt.id], 2)
+        br = round(base_cost[rt.id], 2)
+        if cc == 0.0 and bc == 0.0 and cr == 0.0 and br == 0.0 and rt.is_custom:
+            continue
+
+        wn_delta: float | None = None
+        if rt.code == "heat" and curr_heat_norms and base_heat_norms:
+            avg_curr = sum(curr_heat_norms) / len(curr_heat_norms)
+            avg_base = sum(base_heat_norms) / len(base_heat_norms)
+            wn_delta = _pct_delta(avg_curr, avg_base)
+
+        by_resource.append(
+            PeriodResourceComparison(
+                resource_code=rt.code,
+                resource_name=rt.name,
+                unit=rt.unit,
+                current_consumption=cc,
+                baseline_consumption=bc,
+                consumption_delta_pct=_pct_delta(cc, bc),
+                current_cost_rub=cr,
+                baseline_cost_rub=br,
+                cost_delta_rub=round(cr - br, 2),
+                cost_delta_pct=_pct_delta(cr, br),
+                weather_normalized_delta_pct=wn_delta,
+            )
+        )
+
+    total_curr_rub = round(sum(curr_cost.values()), 2)
+    total_base_rub = round(sum(base_cost.values()), 2)
+    return PeriodComparisonResponse(
+        compare_mode=compare_mode,
+        current_period=current_period,
+        baseline_period=baseline_period,
+        offices_count=len(offices),
+        current_total_cost_rub=total_curr_rub,
+        baseline_total_cost_rub=total_base_rub,
+        cost_delta_rub=round(total_curr_rub - total_base_rub, 2),
+        cost_delta_pct=_pct_delta(total_curr_rub, total_base_rub),
+        by_resource=by_resource,
+    )
 
 
 @router.patch("/anomalies/{id}", response_model=AnomalyLifecycleResponse)

@@ -455,3 +455,94 @@ class AuditLogEntry(BaseModel):
     entity_type: str
     entity_id: int | None = None
     diff_json: dict[str, Any] | None = None
+
+
+def _validate_iso_date_str(value: str | None, field_name: str) -> str | None:
+    if value is None:
+        return None
+    if not _DATE_ISO_RE.fullmatch(value):
+        raise ValueError(f"{field_name} must be in YYYY-MM-DD format")
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"{field_name} must be a valid calendar date") from exc
+    return value
+
+
+class TariffCreate(BaseModel):
+    region_id: int
+    resource_type_id: int
+    price_per_unit_rub: float = Field(..., gt=0.0, allow_inf_nan=False)
+    night_price_rub: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    valid_from: str = Field(default="2026-01-01")
+
+    @field_validator("valid_from")
+    @classmethod
+    def _validate_valid_from(cls, value: str) -> str:
+        res = _validate_iso_date_str(value, "valid_from")
+        assert res is not None
+        return res
+
+
+class TariffUpdate(BaseModel):
+    price_per_unit_rub: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
+    night_price_rub: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    valid_from: str | None = None
+
+    @field_validator("valid_from")
+    @classmethod
+    def _validate_valid_from(cls, value: str | None) -> str | None:
+        return _validate_iso_date_str(value, "valid_from")
+
+
+class TariffOut(BaseModel):
+    id: int
+    region_id: int
+    region_name: str
+    resource_type_id: int
+    resource_code: str
+    resource_name: str
+    unit: str
+    price_per_unit_rub: float
+    night_price_rub: float | None = None
+    valid_from: str
+
+
+CompareMode = Literal["mom", "yoy"]
+
+
+class PeriodResourceComparison(BaseModel):
+    resource_code: str
+    resource_name: str
+    unit: str
+    current_consumption: float
+    baseline_consumption: float
+    consumption_delta_pct: float | None = None
+    current_cost_rub: float
+    baseline_cost_rub: float
+    cost_delta_rub: float
+    cost_delta_pct: float | None = None
+    weather_normalized_delta_pct: float | None = None
+
+
+class PeriodComparisonResponse(BaseModel):
+    compare_mode: CompareMode
+    current_period: str
+    baseline_period: str
+    offices_count: int
+    current_total_cost_rub: float
+    baseline_total_cost_rub: float
+    cost_delta_rub: float
+    cost_delta_pct: float | None = None
+    by_resource: list[PeriodResourceComparison]
+
+
+class VerificationCheckResponse(BaseModel):
+    reference_date: str
+    days_ahead: int
+    checked_meters_count: int
+    expiring_meters_count: int
+    overdue_meters_count: int
+    created_tasks_count: int
+    updated_tasks_count: int
+    tasks: list[MaintenanceTaskOut]

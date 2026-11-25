@@ -417,9 +417,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
 
+  /readings/import/template:
+    get:
+      summary: Скачать шаблон файла (.xlsx / .csv) для пакетного импорта показаний приборов учёта
+      tags: [Integration & Export]
+      parameters:
+        - name: format
+          in: query
+          schema: { type: string, enum: [xlsx, csv], default: xlsx }
+      responses:
+        "200":
+          description: Файл шаблона импорта
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
   /export/readings:
     get:
-      summary: Выгрузка показаний и аналитики в CSV / Excel (задел для интеграции с 1С)
+      summary: Выгрузка показаний и аналитики в CSV / многолистовой Excel (.xlsx) для интеграции с 1С
       tags: [Integration & Export]
       parameters:
         - name: format
@@ -428,6 +450,12 @@ paths:
         - name: region_id
           in: query
           schema: { type: integer }
+        - name: period_from
+          in: query
+          schema: { type: string, pattern: '^\\d{4}-(0[1-9]|1[0-2])$', example: "2026-06" }
+        - name: period_to
+          in: query
+          schema: { type: string, pattern: '^\\d{4}-(0[1-9]|1[0-2])$', example: "2026-11" }
       responses:
         "200":
           description: Файл выгрузки
@@ -508,6 +536,12 @@ paths:
         - name: status
           in: query
           schema: { type: string }
+        - name: period_from
+          in: query
+          schema: { type: string, pattern: '^\\d{4}-(0[1-9]|1[0-2])$' }
+        - name: period_to
+          in: query
+          schema: { type: string, pattern: '^\\d{4}-(0[1-9]|1[0-2])$' }
       responses:
         "200":
           description: Список аномалий и мер экономии
@@ -516,6 +550,38 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/AnomalyRecommendation" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /analytics/period-comparison:
+    get:
+      summary: Сравнение потребления и затрат по периодам (месяц к месяцу MoM / год к году YoY) с погодной поправкой ГСОП
+      tags: [Analytics & Economy]
+      parameters:
+        - name: compare_mode
+          in: query
+          schema: { $ref: "#/components/schemas/CompareMode" }
+        - name: period
+          in: query
+          schema: { type: string, pattern: '^\\d{4}-(0[1-9]|1[0-2])$', example: "2026-11" }
+        - name: region_id
+          in: query
+          schema: { type: integer }
+        - name: office_id
+          in: query
+          schema: { type: integer }
+        - name: resource_code
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Сравнительная сводка за текущий и базовый периоды
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PeriodComparisonResponse" }
         "401":
           description: Требуется авторизация
           content:
@@ -687,6 +753,160 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
         "404":
           description: Задача ТО не найдена
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /maintenance/check-verifications:
+    post:
+      summary: Автоконтроль истекающих сроков поверки приборов учёта (meters.next_verification_date) с генерацией напоминаний в журнале работ
+      tags: [Maintenance & Logs]
+      parameters:
+        - name: days_ahead
+          in: query
+          schema: { type: integer, default: 30, minimum: 0, maximum: 365 }
+        - name: office_id
+          in: query
+          schema: { type: integer }
+        - name: region_id
+          in: query
+          schema: { type: integer }
+        - name: reference_date
+          in: query
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: Результат проверки сроков поверки и созданных/обновлённых напоминаний
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VerificationCheckResponse" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "422":
+          description: Некорректные параметры даты
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /tariffs:
+    get:
+      summary: Список региональных тарифов на коммунальные ресурсы
+      tags: [No-Code Dictionaries]
+      parameters:
+        - name: region_id
+          in: query
+          schema: { type: integer }
+        - name: resource_code
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Список тарифов
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/TariffOut" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+    post:
+      summary: Создать региональный тариф (с записью в audit_logs)
+      tags: [No-Code Dictionaries]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TariffCreate" }
+      responses:
+        "201":
+          description: Созданный тариф
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TariffOut" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: Регион или вид ресурса не найден
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: Дубликат тарифа на указанную дату
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "422":
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /tariffs/{tariff_id}:
+    patch:
+      summary: Изменить тариф (с записью изменений в audit_logs)
+      tags: [No-Code Dictionaries]
+      parameters:
+        - name: tariff_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TariffUpdate" }
+      responses:
+        "200":
+          description: Обновлённый тариф
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TariffOut" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Недостаточно прав для роли
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: Тариф не найден
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: Конфликт даты действия тарифа
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "422":
+          description: Ошибка валидации
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
@@ -1409,3 +1629,120 @@ components:
         entity_type: { type: string }
         entity_id: { type: [integer, "null"] }
         diff_json: { type: [object, "null"], additionalProperties: true }
+
+    TariffCreate:
+      type: object
+      required: [region_id, resource_type_id, price_per_unit_rub]
+      properties:
+        region_id: { type: integer }
+        resource_type_id: { type: integer }
+        price_per_unit_rub: { type: number, exclusiveMinimum: 0 }
+        night_price_rub: { type: [number, "null"], minimum: 0 }
+        valid_from: { type: string, format: date, default: "2026-01-01" }
+
+    TariffUpdate:
+      type: object
+      properties:
+        price_per_unit_rub: { type: [number, "null"], exclusiveMinimum: 0 }
+        night_price_rub: { type: [number, "null"], minimum: 0 }
+        valid_from: { type: [string, "null"], format: date }
+
+    TariffOut:
+      type: object
+      required:
+        - id
+        - region_id
+        - region_name
+        - resource_type_id
+        - resource_code
+        - resource_name
+        - unit
+        - price_per_unit_rub
+        - valid_from
+      properties:
+        id: { type: integer }
+        region_id: { type: integer }
+        region_name: { type: string }
+        resource_type_id: { type: integer }
+        resource_code: { type: string }
+        resource_name: { type: string }
+        unit: { type: string }
+        price_per_unit_rub: { type: number }
+        night_price_rub: { type: [number, "null"] }
+        valid_from: { type: string, format: date }
+
+    CompareMode:
+      type: string
+      enum: [mom, yoy]
+      default: mom
+
+    PeriodResourceComparison:
+      type: object
+      required:
+        - resource_code
+        - resource_name
+        - unit
+        - current_consumption
+        - baseline_consumption
+        - current_cost_rub
+        - baseline_cost_rub
+        - cost_delta_rub
+      properties:
+        resource_code: { type: string }
+        resource_name: { type: string }
+        unit: { type: string }
+        current_consumption: { type: number }
+        baseline_consumption: { type: number }
+        consumption_delta_pct: { type: [number, "null"] }
+        current_cost_rub: { type: number }
+        baseline_cost_rub: { type: number }
+        cost_delta_rub: { type: number }
+        cost_delta_pct: { type: [number, "null"] }
+        weather_normalized_delta_pct: { type: [number, "null"] }
+
+    PeriodComparisonResponse:
+      type: object
+      required:
+        - compare_mode
+        - current_period
+        - baseline_period
+        - offices_count
+        - current_total_cost_rub
+        - baseline_total_cost_rub
+        - cost_delta_rub
+        - by_resource
+      properties:
+        compare_mode: { $ref: "#/components/schemas/CompareMode" }
+        current_period: { type: string }
+        baseline_period: { type: string }
+        offices_count: { type: integer }
+        current_total_cost_rub: { type: number }
+        baseline_total_cost_rub: { type: number }
+        cost_delta_rub: { type: number }
+        cost_delta_pct: { type: [number, "null"] }
+        by_resource:
+          type: array
+          items: { $ref: "#/components/schemas/PeriodResourceComparison" }
+
+    VerificationCheckResponse:
+      type: object
+      required:
+        - reference_date
+        - days_ahead
+        - checked_meters_count
+        - expiring_meters_count
+        - overdue_meters_count
+        - created_tasks_count
+        - updated_tasks_count
+        - tasks
+      properties:
+        reference_date: { type: string, format: date }
+        days_ahead: { type: integer }
+        checked_meters_count: { type: integer }
+        expiring_meters_count: { type: integer }
+        overdue_meters_count: { type: integer }
+        created_tasks_count: { type: integer }
+        updated_tasks_count: { type: integer }
+        tasks:
+          type: array
+          items: { $ref: "#/components/schemas/MaintenanceTask" }

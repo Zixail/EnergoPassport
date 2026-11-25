@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.database import SessionLocal
-from app.routers import ai, analytics, dictionaries, maintenance, offices, readings, system
+from app.routers import ai, analytics, dictionaries, maintenance, offices, readings, system, tariffs
 from app.seed_loader import init_and_seed_db
 
 logging.basicConfig(
@@ -77,6 +77,7 @@ def create_app() -> FastAPI:
     app.include_router(analytics.router, prefix=api_prefix)
     app.include_router(maintenance.router, prefix=api_prefix)
     app.include_router(dictionaries.router, prefix=api_prefix)
+    app.include_router(tariffs.router, prefix=api_prefix)
     app.include_router(ai.router, prefix=api_prefix)
 
     @app.get("/", tags=["System"])
