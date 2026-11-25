@@ -76,6 +76,7 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
   const [replacement, setReplacement] = useState(false);
   const [source, setSource] = useState<ReadingSource>('manual');
   const [saved, setSaved] = useState<MeterReading | null>(null);
+  const [savedPast, setSavedPast] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const pendingOcr = useRef<OcrResult | null>(null);
 
@@ -116,6 +117,8 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
     valueNum !== undefined && !replacement && prev && valueNum < prev.reading_value
       ? `Показание меньше предыдущего (${formatNumber(prev.reading_value, 1)} за ${formatPeriod(prev.period)}). Если счётчик заменили, отметьте «Замена счётчика».`
       : null;
+  // Правки и ввод задним числом бэкенд проверяет антифродом (AF-1)
+  const isPastPeriod = latest !== undefined && effectivePeriod <= latest.period;
   const canSubmit =
     meterId !== undefined &&
     valueNum !== undefined &&
@@ -203,6 +206,7 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
       return;
     }
     setSubmitError(null);
+    setSavedPast(isPastPeriod);
     createReading.mutate(
       {
         meter_id: meterId,
@@ -380,6 +384,14 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
           </div>
         )}
 
+        {meterId !== undefined && isPastPeriod && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+            <b>Это прошлый период</b> (последнее показание — {formatPeriod(latest?.period)}). Правка
+            записывается в журнал аудита, а при расхождении с прежними данными система создаст инцидент
+            для службы безопасности.
+          </div>
+        )}
+
         {submitError && (
           <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
             {submitError}
@@ -423,6 +435,15 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
               }
             />
           </div>
+          {savedPast && (
+            <p className="mt-2 text-xs font-medium text-amber-800">
+              Изменён прошлый период: если сработали правила антифрода, инцидент появится в разделе{' '}
+              <Link to="/anomalies" className="underline">
+                «Аномалии»
+              </Link>
+              .
+            </p>
+          )}
           {saved.anomaly_detected && (
             <p className="mt-2 text-xs font-semibold text-rose-700">
               Выявлен аномальный расход.{' '}

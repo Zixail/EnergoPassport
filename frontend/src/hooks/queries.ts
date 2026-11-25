@@ -149,8 +149,17 @@ export function useUpdateTask() {
     mutationFn: ({ taskId, payload }: { taskId: number; payload: MaintenanceTaskUpdate }) =>
       updateMaintenanceTask(taskId, payload),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.overview });
+      // Быстрое закрытие ремонта может создать антифрод-инцидент, поэтому обновляем и аномалии
+      for (const queryKey of [
+        queryKeys.tasks,
+        queryKeys.overview,
+        queryKeys.anomalies,
+        queryKeys.offices,
+        queryKeys.office,
+        queryKeys.auditLogs,
+      ]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }
@@ -195,6 +204,7 @@ export function useCreateReading() {
         queryKeys.benchmark,
         queryKeys.anomalies,
         queryKeys.overview,
+        queryKeys.auditLogs,
       ),
   });
 }
