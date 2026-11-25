@@ -72,6 +72,13 @@ export const CLIMATE_ZONE_LABELS: Record<string, string> = {
   south: 'Юг',
 };
 
+export const CLIMATE_DESCRIPTIONS: Record<string, string> = {
+  north: 'северный климат',
+  temperate: 'умеренный климат',
+  continental: 'континентальный климат',
+  south: 'южный климат',
+};
+
 export const TASK_TYPE_LABELS: Record<string, string> = {
   cleaning: 'Уборка',
   maintenance: 'Плановое ТО',
@@ -171,3 +178,11 @@ export const CUSTOM_FIELD_TYPE_LABELS: Record<string, string> = {
 };
 
 export const EFFICIENCY_CLASSES: EfficiencyClass[] = ['A', 'B', 'C', 'D', 'E'];
+
+export const CLASS_COLORS: Record<EfficiencyClass, string> = {
+  A: '#10b981',
+  B: '#84cc16',
+  C: '#f59e0b',
+  D: '#ef4444',
+  E: '#be123c',
+};

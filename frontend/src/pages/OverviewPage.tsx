@@ -13,13 +13,19 @@ import { Card, CardTitle, StatCard } from '../components/ui/Card';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { Link, useNavigate } from 'react-router-dom';
 import { Cell } from 'recharts';
-import { CLASS_COLORS, NetworkMap } from '../components/analytics/NetworkMap';
+import { RegionsPanel } from '../components/analytics/RegionsPanel';
 import { useAnomalies, useOffices, useOverview, useRegions } from '../hooks/queries';
-import { EFFICIENCY_CLASSES } from '../lib/labels';
 import { isAntifraud } from '../lib/antifraud';
 import { errorMessage } from '../lib/errors';
 import { formatRub } from '../lib/format';
-import { ANOMALY_CODE_LABELS, CLIMATE_ZONE_LABELS, DEPARTMENT_LABELS, labelOf } from '../lib/labels';
+import {
+  ANOMALY_CODE_LABELS,
+  CLASS_COLORS,
+  CLIMATE_ZONE_LABELS,
+  DEPARTMENT_LABELS,
+  EFFICIENCY_CLASSES,
+  labelOf,
+} from '../lib/labels';
 
 const DEPARTMENTS: TargetDepartment[] = ['maintenance', 'security', 'it', 'hr'];
 
@@ -43,6 +49,8 @@ export function OverviewPage() {
   const refresh = () => {
     void overview.refetch();
     void regions.refetch();
+    void offices.refetch();
+    void anomalies.refetch();
   };
 
   return (
@@ -86,13 +94,21 @@ export function OverviewPage() {
       </div>
 
       <Card>
-        <CardTitle hint="Цвет точки — класс энергоэффективности, красная обводка — активные аномалии">
-          Карта сети отделений
+        <CardTitle hint="Регионы идут с севера на юг. Нажмите на отделение, чтобы открыть его паспорт">
+          Сеть по регионам
         </CardTitle>
         {offices.isLoading ? (
           <Skeleton className="h-[380px]" />
+        ) : offices.isError ? (
+          <ErrorState message={errorMessage(offices.error)} onRetry={() => void offices.refetch()} />
+        ) : offices.data?.length ? (
+          <RegionsPanel
+            offices={offices.data}
+            regions={regions.data ?? []}
+            onSelect={(id) => navigate(`/offices/${id}`)}
+          />
         ) : (
-          <NetworkMap offices={offices.data ?? []} onSelect={(id) => navigate(`/offices/${id}`)} />
+          <EmptyState title="Отделений пока нет" description="Запустите заполнение базы на бэкенде." />
         )}
       </Card>
 

@@ -1,8 +1,8 @@
 # Фронтенд «Почта.ЭнергоПаспорт»
 
 Веб-интерфейс сервиса учёта ресурсов и управления эксплуатацией сети отделений почтовой связи.
-React 18 + TypeScript + Vite + Tailwind CSS + Recharts + Leaflet, данные через `@tanstack/react-query`.
-Шрифты и графика лежат в сборке. Единственный внешний сервис — фон карты с OpenStreetMap.
+React 18 + TypeScript + Vite + Tailwind CSS + Recharts, данные через `@tanstack/react-query`.
+Шрифты и графика лежат в сборке, внешние сервисы интерфейсу не нужны.
 
 Эта инструкция описывает **запуск без Docker** (для разработки и быстрого просмотра).
 Запуск одной командой через Docker Compose описан в [корневом README](../README.md).
@@ -92,7 +92,7 @@ npm run dev
 
 Начинайте со свежей базы, под ролью «Региональный менеджер» (стоит по умолчанию):
 
-1. **Карточка и реестр.** «1. Сводка»: карта сети, точка → «Открыть паспорт».
+1. **Карточка и реестр.** «1. Сводка»: сеть по регионам, плитка отделения открывает паспорт.
    В паспорте вкладки «План помещения», «Оборудование», «Счётчики». «Новое отделение» создаёт
    карточку, «Редактировать» меняет паспорт.
 2. **Ввод показаний и стоимость.** «3. Показания»: ОПС 190013, счётчик электроэнергии,
@@ -127,7 +127,7 @@ src/
 │   ├── layout/       AppLayout, PageHeader, MobileTabBar, nav
 │   ├── forms/        ReadingForm, ImportPanel, OfficeFormModal, EquipmentFormModal, TaskFormModal, CustomFieldsEditor
 │   ├── office/       OfficePassport, TwinAnalytics, FloorPlan
-│   ├── analytics/    NetworkMap, WhatIfPanel, AnomalyCard
+│   ├── analytics/    RegionsPanel, WhatIfPanel, AnomalyCard
 │   ├── maintenance/  RemindersPanel, MonthCalendar, CompleteTaskButton
 │   ├── rounds/       MeterRoundCard
 │   ├── ai/           AiContext, Markdown
@@ -166,7 +166,6 @@ src/
 - **Импорт `data` или `ml` падает.** Бэкенд запущен не из корня репозитория.
 - **«Неверный логин или пароль» для демо-учётки.** На сервере не задан `DEMO_DEFAULT_PASSWORD`.
 - **«Превышен лимит запросов».** Ограничение на ИИ-помощника и распознавание фото; подождите указанное время.
-- **Фон карты серый.** Плитки берутся с OpenStreetMap и требуют интернета; точки и окна работают и без него.
 - **На Windows `python` открывает магазин приложений.** Используйте `py -3`.
 
 ---
