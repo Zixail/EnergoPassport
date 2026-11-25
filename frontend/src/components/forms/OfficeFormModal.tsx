@@ -323,10 +323,10 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
                 />
               </Field>
             </div>
-            <Field label="Широта" hint="Для карты сети, необязательно">
+            <Field label="Широта" hint="Задаёт порядок регионов на сводке">
               <Input type="number" step="any" value={form.lat} onChange={(e) => set('lat', e.target.value)} />
             </Field>
-            <Field label="Долгота" hint="Для карты сети, необязательно">
+            <Field label="Долгота" hint="Необязательно">
               <Input type="number" step="any" value={form.lon} onChange={(e) => set('lon', e.target.value)} />
             </Field>
           </div>
