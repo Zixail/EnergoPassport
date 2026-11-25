@@ -14,7 +14,8 @@ import {
 import { EfficiencyBadge } from '../ui/Badges';
 import { Card } from '../ui/Card';
 import { ErrorState, Skeleton } from '../ui/States';
-import { Pencil, Plus } from 'lucide-react';
+import { Bot, Pencil, Plus } from 'lucide-react';
+import { useAskAi } from '../ai/AiContext';
 import { FloorPlan } from './FloorPlan';
 import { TwinAnalytics } from './TwinAnalytics';
 import { useRole } from '../../lib/role';
@@ -49,6 +50,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
   const officeQuery = useOffice(officeId);
   const benchmarkQuery = useBenchmark(officeId);
   const { can } = useRole();
+  const askAi = useAskAi();
   const [editOpen, setEditOpen] = useState(false);
   const [equipmentOpen, setEquipmentOpen] = useState(false);
   const office = officeQuery.data;
@@ -89,6 +91,16 @@ export function OfficePassport({ officeId }: { officeId: number }) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<Bot className="h-3.5 w-3.5" />}
+            onClick={() =>
+              askAi(`Проанализируй ОПС ${office.postal_code}: где перерасход и какие меры нужны?`, office.id)
+            }
+          >
+            Спросить ИИ
+          </Button>
           {can('office:edit') && (
             <Button
               variant="secondary"

@@ -34,6 +34,8 @@ import type {
   TwinBenchmarkResponse,
   WhatIfRequest,
   WhatIfResponse,
+  TokenResponse,
+  UserProfile,
 } from './types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api/v1';
@@ -68,6 +70,31 @@ export function setDemoRole(role: RoleCode): void {
   activeDemoRole = role;
   if (typeof window !== 'undefined') {
     window.localStorage.setItem(ROLE_STORAGE_KEY, role);
+  }
+}
+
+/* ---------- JWT: токен живёт только в рамках вкладки браузера ---------- */
+
+const TOKEN_STORAGE_KEY = 'energopassport_token';
+export const AUTH_EXPIRED_EVENT = 'energopassport:auth-expired';
+
+export function getAuthToken(): string | null {
+  try {
+    return window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string | null): void {
+  try {
+    if (token) {
+      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // хранилище недоступно — вход действует до перезагрузки страницы
   }
 }
 
@@ -109,6 +136,11 @@ async function request<T>(path: string, config: RequestConfig = {}): Promise<T> 
 
   const headers = new Headers(customHeaders);
   headers.set('X-Demo-Role', roleOverride ?? activeDemoRole);
+  // При входе по паролю роль берётся из токена, демо-заголовок сервер игнорирует
+  const token = path === '/auth/login' ? null : getAuthToken();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
 
   let serializedBody: BodyInit | undefined;
   if (body instanceof FormData) {
@@ -149,6 +181,10 @@ async function request<T>(path: string, config: RequestConfig = {}): Promise<T> 
     } catch {
       // тело ошибки не в формате JSON
     }
+    if (response.status === 401 && token) {
+      setAuthToken(null);
+      window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
+    }
     throw new ApiError(response.status, errorMessage, errorPayload);
   }
 
@@ -167,6 +203,14 @@ export function getHealth(): Promise<HealthResponse> {
 
 export function getAuthRoles(): Promise<AuthRolesResponse> {
   return request<AuthRolesResponse>('/auth/roles');
+}
+
+export function login(username: string, password: string): Promise<TokenResponse> {
+  return request<TokenResponse>('/auth/login', { method: 'POST', body: { username, password } });
+}
+
+export function getCurrentUser(): Promise<UserProfile> {
+  return request<UserProfile>('/auth/me');
 }
 
 /* ================= Registry & Digital Passport ================= */
@@ -248,9 +292,11 @@ export function getReadingsExportUrl(params?: ExportReadingsParams): string {
 export async function downloadReadingsExport(params?: ExportReadingsParams): Promise<void> {
   const format = params?.format ?? 'csv';
   const url = getReadingsExportUrl({ ...params, format });
+  const token = getAuthToken();
   const response = await fetch(url, {
     headers: {
       'X-Demo-Role': activeDemoRole,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
   });
 

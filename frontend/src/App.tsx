@@ -8,6 +8,7 @@ import { NotFoundPage } from './pages/NotFoundPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { ReadingsPage } from './pages/ReadingsPage';
 import { RegistryPage } from './pages/RegistryPage';
+import { RoundsPage } from './pages/RoundsPage';
 
 export function App() {
   return (
@@ -21,6 +22,7 @@ export function App() {
         <Route path="compare" element={<ComparePage />} />
         <Route path="maintenance" element={<MaintenancePage />} />
         <Route path="admin" element={<AdminPage />} />
+        <Route path="rounds" element={<RoundsPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

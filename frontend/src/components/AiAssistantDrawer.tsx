@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bot, Loader2, Send, Sparkles, X } from 'lucide-react';
-import { sendAiChatMessage } from '../api/client';
+import { ApiError, sendAiChatMessage } from '../api/client';
+import type { AiAskRequest } from './ai/AiContext';
+import { Markdown } from './ai/Markdown';
 
 interface ChatMessage {
   id: string;
@@ -14,6 +16,8 @@ interface AiAssistantDrawerProps {
   onClose: () => void;
   selectedOfficeId?: number;
   selectedRegionId?: number;
+  /** Вопрос, заданный из другого экрана («Спросить ИИ»). */
+  request?: AiAskRequest | null;
 }
 
 const DEFAULT_SUGGESTIONS = [
@@ -22,75 +26,61 @@ const DEFAULT_SUGGESTIONS = [
   'Есть ли риски по линии СБ или ИТ (ночное потребление)?',
 ];
 
-export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
+const PROVIDER_LABELS: Record<string, string> = {
+  local_analytics_fallback: 'локальная аналитика по данным системы, без внешней модели',
+  local_fallback: 'локальная аналитика по данным системы, без внешней модели',
+  gigachat: 'GigaChat',
+  ollama: 'локальная модель (Ollama)',
+  deepseek: 'DeepSeek',
+  openai_compatible: 'внешняя модель',
+};
+
+export function AiAssistantDrawer({
   isOpen,
   onClose,
   selectedOfficeId,
   selectedRegionId,
-}) => {
+  request,
+}: AiAssistantDrawerProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
       sender: 'assistant',
-      text: 'Здравствуйте! Я ИИ-помощник энергоменеджера «Почта.ЭнергоПаспорт». Работаю на локальных и российских моделях (Ollama / GigaChat / аналитический fallback) с опорой на фактические показания счётчиков ОПС.',
-      provider: 'system_ready',
+      text: 'Здравствуйте! Я помощник энергоменеджера. Отвечаю по фактическим показаниям, паспортам отделений и найденным аномалиям: спросите о перерасходе, мерах экономии или конкретном ОПС.',
     },
   ]);
   const [input, setInput] = useState('');
   const [suggestions, setSuggestions] = useState<string[]>(DEFAULT_SUGGESTIONS);
   const [loading, setLoading] = useState(false);
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const handledRequest = useRef<number | null>(null);
 
-  if (!isOpen) {
-    return null;
-  }
-
-  const handleSend = async (promptText?: string) => {
-    const text = (promptText ?? input).trim();
-    if (!text || loading) {
-      return;
-    }
-
-    const userMsg: ChatMessage = {
-      id: `u-${Date.now()}`,
-      sender: 'user',
-      text,
-    };
-    setMessages((prev) => [...prev, userMsg]);
-    if (!promptText) {
-      setInput('');
-    }
+  const send = async (text: string, officeId: number | undefined) => {
+    setMessages((prev) => [...prev, { id: `u-${Date.now()}`, sender: 'user', text }]);
     setLoading(true);
-
     try {
       const res = await sendAiChatMessage({
         message: text,
-        office_id: selectedOfficeId,
+        office_id: officeId,
         region_id: selectedRegionId,
       });
       setMessages((prev) => [
         ...prev,
-        {
-          id: `a-${Date.now()}`,
-          sender: 'assistant',
-          text: res.reply,
-          provider: res.provider,
-        },
+        { id: `a-${Date.now()}`, sender: 'assistant', text: res.reply, provider: res.provider },
       ]);
       if (res.suggested_questions?.length) {
         setSuggestions(res.suggested_questions);
       }
     } catch (err) {
-      const errorText =
-        err instanceof Error
-          ? err.message
-          : 'Не удалось получить ответ от сервиса ИИ-ассистента.';
+      const reason = err instanceof Error ? err.message : 'Не удалось получить ответ.';
+      // 429 — лимит запросов: сообщение сервера уже объясняет, когда повторить
+      const limited = err instanceof ApiError && err.status === 429;
       setMessages((prev) => [
         ...prev,
         {
           id: `e-${Date.now()}`,
           sender: 'assistant',
-          text: `Локальный стенд API пока не отвечает: ${errorText}`,
-          provider: 'offline_fallback',
+          text: limited ? reason : `Помощник сейчас недоступен: ${reason}`,
         },
       ]);
     } finally {
@@ -98,9 +88,60 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
     }
   };
 
+  const handleSend = (promptText?: string) => {
+    const text = (promptText ?? input).trim();
+    if (!text || loading) {
+      return;
+    }
+    if (!promptText) {
+      setInput('');
+    }
+    void send(text, selectedOfficeId);
+  };
+
+  // Вопрос с другого экрана отправляется один раз
+  useEffect(() => {
+    if (!request || handledRequest.current === request.id) {
+      return;
+    }
+    handledRequest.current = request.id;
+    void send(request.question, request.officeId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request]);
+
+  useEffect(() => {
+    // Прокручиваем к началу последнего ответа, чтобы его читали сверху
+    endRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [messages.length, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) {
+    return null;
+  }
+
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]">
-      <aside className="flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
+      onMouseDown={onClose}
+    >
+      <aside
+        role="dialog"
+        aria-label="ИИ-помощник энергоменеджера"
+        onMouseDown={(event) => event.stopPropagation()}
+        className="flex h-full w-full max-w-lg flex-col bg-white shadow-2xl"
+      >
         <div className="flex items-center justify-between bg-post-blue px-5 py-4 text-white">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/15">
@@ -108,7 +149,7 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-semibold">ИИ-помощник энергоменеджера</h2>
-              <p className="text-xs text-blue-100">ГОСТ Р ИСО 50001 • РФ-модели / локальный контур</p>
+              <p className="text-xs text-blue-100">Локальный контур и российские модели</p>
             </div>
           </div>
           <button
@@ -122,22 +163,27 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
         </div>
 
         <div className="flex-1 space-y-3 overflow-y-auto bg-post-surface p-4">
-          {messages.map((msg) => (
+          {messages.map((msg, index) => (
             <div
               key={msg.id}
+              ref={index === messages.length - 1 ? endRef : undefined}
               className={`flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-sm ${
+                className={`rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-sm ${
                   msg.sender === 'user'
-                    ? 'bg-post-blue text-white'
-                    : 'border border-slate-200 bg-white text-slate-800'
+                    ? 'max-w-[88%] bg-post-blue text-white'
+                    : 'max-w-full border border-slate-200 bg-white text-slate-800'
                 }`}
               >
-                <p className="whitespace-pre-line">{msg.text}</p>
+                {msg.sender === 'assistant' ? (
+                  <Markdown source={msg.text} />
+                ) : (
+                  <p className="whitespace-pre-line">{msg.text}</p>
+                )}
                 {msg.provider && (
-                  <span className="mt-1.5 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
-                    Источник: {msg.provider}
+                  <span className="mt-2 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                    Источник: {PROVIDER_LABELS[msg.provider] ?? msg.provider}
                   </span>
                 )}
               </div>
@@ -157,12 +203,12 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
             <Sparkles className="h-3.5 w-3.5 text-post-blue" />
             Быстрые вопросы:
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
             {suggestions.map((q) => (
               <button
                 key={q}
                 type="button"
-                onClick={() => void handleSend(q)}
+                onClick={() => handleSend(q)}
                 disabled={loading}
                 className="rounded-full border border-blue-200 bg-white px-2.5 py-1 text-left text-xs text-post-navy transition hover:border-post-blue hover:bg-post-light disabled:opacity-50"
               >
@@ -175,13 +221,14 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void handleSend();
+            handleSend();
           }}
           className="flex items-center gap-2 border-t border-slate-200 bg-white p-3"
         >
           <input
             type="text"
             value={input}
+            maxLength={1200}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Спросите про перерасход, ОПС или меры экономии..."
             className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-post-blue focus:outline-none focus:ring-2 focus:ring-post-blue/20"
@@ -198,4 +245,4 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
       </aside>
     </div>
   );
-};
+}

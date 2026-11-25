@@ -55,6 +55,23 @@ export interface AuthRolesResponse {
   available_roles: RoleOption[];
 }
 
+export interface UserProfile {
+  id: number;
+  username: string;
+  full_name: string;
+  role: RoleCode;
+  region_id?: number | null;
+  office_id?: number | null;
+  auth_mode: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: 'bearer';
+  expires_in: number;
+  user: UserProfile;
+}
+
 export interface Region {
   id: number;
   code: string;

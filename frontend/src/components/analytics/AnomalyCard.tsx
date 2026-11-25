@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { ClipboardPlus, ShieldAlert } from 'lucide-react';
+import { Bot, ClipboardPlus, ShieldAlert } from 'lucide-react';
+import { useAskAi } from '../ai/AiContext';
 import { Link } from 'react-router-dom';
 import type { AnomalyRecommendation, MaintenanceTaskType } from '../../api/types';
 import { humanizeReasons, isAntifraud } from '../../lib/antifraud';
@@ -71,6 +72,7 @@ function Metrics({ item }: { item: AnomalyRecommendation }) {
 /** Карточка аномалии: что случилось, почему, что делать и сколько это стоит в рублях. */
 export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
   const { can } = useRole();
+  const askAi = useAskAi();
   const [taskOpen, setTaskOpen] = useState(false);
   const antifraud = isAntifraud(item.anomaly_code);
 
@@ -124,8 +126,8 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
         Рекомендация ({DEPARTMENT_LABELS[item.target_department]}): {item.recommended_action_ru}
       </p>
 
-      {can('maintenance:create') && (
-        <div className="mt-3">
+      <div className="mt-3 flex flex-wrap gap-2">
+        {can('maintenance:create') && (
           <Button
             variant="secondary"
             size="sm"
@@ -134,8 +136,21 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
           >
             Создать задачу в журнале
           </Button>
-        </div>
-      )}
+        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={<Bot className="h-3.5 w-3.5" />}
+          onClick={() =>
+            askAi(
+              `Почему в ОПС ${item.postal_code} выявлено «${labelOf(ANOMALY_CODE_LABELS, item.anomaly_code)}» и что делать?`,
+              item.office_id,
+            )
+          }
+        >
+          Спросить ИИ
+        </Button>
+      </div>
 
       {taskOpen && (
         <TaskFormModal
