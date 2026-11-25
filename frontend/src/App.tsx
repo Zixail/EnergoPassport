@@ -1,14 +1,19 @@
+import { lazy } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import { AppLayout } from './components/layout/AppLayout';
-import { AdminPage } from './pages/AdminPage';
-import { AnomaliesPage } from './pages/AnomaliesPage';
-import { ComparePage } from './pages/ComparePage';
-import { MaintenancePage } from './pages/MaintenancePage';
-import { NotFoundPage } from './pages/NotFoundPage';
-import { OverviewPage } from './pages/OverviewPage';
-import { ReadingsPage } from './pages/ReadingsPage';
-import { RegistryPage } from './pages/RegistryPage';
-import { RoundsPage } from './pages/RoundsPage';
+
+// Страницы грузятся по мере перехода, чтобы первый экран открывался быстрее
+const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
+const RegistryPage = lazy(() => import('./pages/RegistryPage').then((m) => ({ default: m.RegistryPage })));
+const ReadingsPage = lazy(() => import('./pages/ReadingsPage').then((m) => ({ default: m.ReadingsPage })));
+const AnomaliesPage = lazy(() => import('./pages/AnomaliesPage').then((m) => ({ default: m.AnomaliesPage })));
+const ComparePage = lazy(() => import('./pages/ComparePage').then((m) => ({ default: m.ComparePage })));
+const MaintenancePage = lazy(() =>
+  import('./pages/MaintenancePage').then((m) => ({ default: m.MaintenancePage })),
+);
+const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })));
+const RoundsPage = lazy(() => import('./pages/RoundsPage').then((m) => ({ default: m.RoundsPage })));
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
 
 export function App() {
   return (

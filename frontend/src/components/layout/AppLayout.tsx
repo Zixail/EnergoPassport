@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useMatch } from 'react-router-dom';
 import { Bot, Download, LogIn, LogOut, Menu, UserCheck, X } from 'lucide-react';
 import { downloadReadingsExport } from '../../api/client';
@@ -9,6 +9,7 @@ import { AiAssistantDrawer } from '../AiAssistantDrawer';
 import { AiContext, type AiAskRequest } from '../ai/AiContext';
 import { LoginModal } from '../auth/LoginModal';
 import { Button } from '../ui/Button';
+import { Skeleton } from '../ui/States';
 import { useToast } from '../ui/Toast';
 import { MobileTabBar } from './MobileTabBar';
 import { NAV_ITEMS } from './nav';
@@ -241,7 +242,9 @@ export function AppLayout() {
           </aside>
 
           <main className="min-w-0 flex-1 p-3 pb-24 sm:p-6 sm:pb-24 lg:pb-6">
-            <Outlet />
+            <Suspense fallback={<Skeleton className="h-64" />}>
+              <Outlet />
+            </Suspense>
           </main>
         </div>
 
