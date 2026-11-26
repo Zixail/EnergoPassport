@@ -4,6 +4,7 @@ Undefined ratios and ranking metrics are represented by None, never NaN.
 """
 import hashlib
 import math
+from collections import defaultdict
 
 
 def key(row):
@@ -127,3 +128,104 @@ def metrics(pairs):
             'detected_positive_excess_cost':detected_cost,
             'missed_positive_excess_cost':positive_cost-detected_cost,
             'economic_recall':_ratio(detected_cost, positive_cost)}
+
+
+MODES = {'conservative':.001, 'balanced':.005, 'sensitive':.01}
+
+
+def calibrate_thresholds(pairs, *, split, directional=False):
+    """Choose thresholds on validation only, scanning all distinct finite scores."""
+    if split != 'validation': raise ValueError('threshold calibration requires validation')
+    ordered = []
+    positives = sum(bool(t['is_anomaly']) for t, _ in pairs)
+    negatives = len(pairs) - positives
+    total_cost = sum(max(0, t.get('excess_cost_rub',0)) for t, _ in pairs if t['is_anomaly'])
+    for t,p in pairs:
+        if not p or p.get('anomaly_score') is None: continue
+        if directional and p.get('direction_positive') is not True: continue
+        if not directional and not p.get('prediction_available'): continue
+        score=p['anomaly_score']
+        if not math.isfinite(score): raise ValueError('non-finite score')
+        ordered.append((score,bool(t['is_anomaly']),max(0,t.get('excess_cost_rub',0)) if t['is_anomaly'] else 0))
+    ordered.sort(key=lambda x:x[0],reverse=True)
+    # None explicitly means no alerts; avoids Infinity in serialized reports.
+    candidates=[{'threshold':None,'tp':0,'fp':0,'fpr':0.0 if negatives else None,
+                 'recall':0.0 if positives else None,'f0_5':0.0 if positives else None,'economic_recall':0.0 if total_cost else None}]
+    tp=fp=0; cost=0.0; i=0
+    while i<len(ordered):
+        j=i; score=ordered[i][0]
+        while j<len(ordered) and ordered[j][0]==score:
+            _,y,c=ordered[j]; tp+=y; fp+=not y; cost+=c; j+=1
+        candidates.append({'threshold':score,'tp':tp,'fp':fp,'fpr':_ratio(fp,negatives),
+             'recall':_ratio(tp,positives),'f0_5':_ratio(1.25*tp,1.25*tp+.25*(positives-tp)+fp),
+             'economic_recall':_ratio(cost,total_cost)})
+        i=j
+    chosen={}
+    for mode,limit in MODES.items():
+        valid=[x for x in candidates if x['fpr'] is not None and x['fpr']<=limit]
+        def rank(x):
+            primary=x['economic_recall'] if mode=='conservative' else x['f0_5'] if mode=='balanced' else x['recall']
+            return (primary if primary is not None else -1, x['economic_recall'] if x['economic_recall'] is not None else -1,
+                    -(x['fpr'] if x['fpr'] is not None else 1), x['threshold'] if x['threshold'] is not None else math.inf)
+        best=max(valid,key=rank) if valid else None
+        chosen[mode]=dict(best, fpr_limit=limit, no_alerts=best['tp']+best['fp']==0) if best else None
+    return chosen
+
+
+def apply_threshold(predictions, threshold, *, directional=False):
+    result=[]
+    for p in predictions:
+        q=dict(p); score=q.get('anomaly_score'); direction=q.get('direction_positive')
+        raw=score is not None and threshold is not None and score>=threshold
+        if directional:
+            uncertain=raw and direction is None
+            q['prediction_available']=score is not None and not uncertain
+            q['predicted_anomaly']=bool(raw and direction is True)
+            q['status']='direction_unknown' if uncertain else 'anomaly' if q['predicted_anomaly'] else 'normal' if score is not None else 'insufficient_data'
+        else:
+            q['predicted_anomaly']=bool(q.get('prediction_available') and raw)
+            q['status']='anomaly' if q['predicted_anomaly'] else 'normal' if q.get('prediction_available') else 'insufficient_data'
+        result.append(q)
+    return result
+
+
+def rank_at_k(pairs, ks=(10,25,50,100)):
+    ranked=[(t,p) for t,p in pairs if p and p.get('prediction_available') and p.get('anomaly_score') is not None]
+    ranked.sort(key=lambda x:(-x[1]['anomaly_score'],str(x[0]['office_id']),x[0]['resource_code'],x[0]['period']))
+    positives=sum(t['is_anomaly'] for t,_ in pairs)
+    total=sum(max(0,t.get('excess_cost_rub',0)) for t,_ in pairs if t['is_anomaly'])
+    out={}
+    for k in ks:
+        selected=ranked[:k]; tp=sum(t['is_anomaly'] for t,_ in selected)
+        cost=sum(max(0,t.get('excess_cost_rub',0)) for t,_ in selected if t['is_anomaly'])
+        out[str(k)]={'selected':len(selected),'precision':_ratio(tp,len(selected)), 'recall':_ratio(tp,positives),
+                     'economic_recall':_ratio(cost,total)}
+    return out
+
+
+def event_metrics(pairs, events):
+    groups=defaultdict(list)
+    for t,p in pairs:
+        if t.get('event_id') is not None: groups[t['event_id']].append((t,p))
+    eligible=detected=covered=0; no_effect=0; delays=[]; net_total=net_detected=0.0
+    details={}
+    for event in events:
+        group=groups[event['event_id']]; positive=[(t,p) for t,p in group if t['is_anomaly']]
+        if not positive:
+            no_effect+=1; continue
+        eligible+=1
+        hits=[t for t,p in positive if p and p.get('prediction_available') and p.get('predicted_anomaly')]
+        coverage=any(p and p.get('prediction_available') for _,p in positive)
+        covered+=coverage; detected+=bool(hits)
+        net=max(0.0,sum(t.get('excess_cost_rub',0) for t,_ in group)); net_total+=net
+        if hits:
+            net_detected+=net
+            first=min(t['period'] for t,_ in positive); hit=min(t['period'] for t in hits)
+            fy,fm=map(int,first.split('-')); hy,hm=map(int,hit.split('-'))
+            delays.append((hy-fy)*12+hm-fm)
+        details[event['event_id']]={'detected':bool(hits),'covered':coverage,'type':event['anomaly_type'],'severity':event['severity']}
+    return {'event_count':len(events),'eligible_events':eligible,'events_without_positive_effect':no_effect,
+            'detected_events':detected,'event_recall':_ratio(detected,eligible), 'event_coverage':_ratio(covered,eligible),
+            'mean_detection_delay_months':_ratio(sum(delays),len(delays)), 'detection_delays_months':delays,
+            'net_positive_event_cost':net_total,'detected_net_positive_event_cost':net_detected,
+            'event_economic_recall':_ratio(net_detected,net_total),'details':details}

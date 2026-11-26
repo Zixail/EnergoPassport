@@ -19,8 +19,9 @@ CONFIG = {
 
 
 def run(profile='quick'):
-    if profile != 'quick':
-        raise ValueError('Full research protocol is not implemented; see EVALUATION.md')
+    if profile == 'full':
+        from ml.evaluation_full import run_full
+        return run_full()
     report = {'profile':profile, 'status':'INCOMPLETE', 'datasets':{},
               'unavailable':{'catboost':'No implementation or installed package'}}
     train_dataset, train_truth = generate_research_dataset(501, office_count=30, months=36,
@@ -80,7 +81,7 @@ def main():
         parser.error(str(exc))
     if args.output:
         with args.output.open('w' if args.overwrite else 'x', encoding='utf-8') as f:
-            json.dump(report, f, ensure_ascii=False, indent=2, allow_nan=False)
+            json.dump(report, f, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
     else:
         print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
