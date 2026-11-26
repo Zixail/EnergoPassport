@@ -8,6 +8,7 @@ from data.anomaly_injection import generate_research_dataset
 from ml.evaluation import baseline_predictions, join_predictions, metrics
 from ml.feature_engineering import build_features
 from ml.statistical_detector import detect_statistical_anomalies
+from ml.isolation_forest_detector import fit_isolation_forest, predict_isolation_forest
 
 CONFIG = {
     'validation': (101, 1001, .20),
@@ -21,8 +22,12 @@ def run(profile='quick'):
     if profile != 'quick':
         raise ValueError('Full research protocol is not implemented; see EVALUATION.md')
     report = {'profile':profile, 'status':'INCOMPLETE', 'datasets':{},
-              'unavailable':{'isolation_forest':'Only transductive office-level component in passport_benchmark',
-                             'catboost':'No implementation or installed package'}}
+              'unavailable':{'catboost':'No implementation or installed package'}}
+    train_dataset, train_truth = generate_research_dataset(501, office_count=30, months=36,
+        end_period='2026-11', anomaly_seed=1501, anomaly_office_fraction=.4)
+    del train_truth
+    forest = fit_isolation_forest(build_features(train_dataset))
+    del train_dataset
     threshold = None
     for name, (physical_seed, anomaly_seed, fraction) in CONFIG.items():
         start = time.perf_counter()
@@ -32,7 +37,10 @@ def run(profile='quick'):
         # Predictions are produced exclusively from observable reading keys.
         predictions = {model:baseline_predictions(dataset['meter_readings'], model)
                        for model in ('always_normal','random_ranking')}
-        predictions['statistical_detector'] = detect_statistical_anomalies(build_features(dataset))
+        features = build_features(dataset)
+        predictions['statistical_detector'] = detect_statistical_anomalies(features)
+        predictions['isolation_forest_raw'] = predict_isolation_forest(forest, features)
+        predictions['isolation_forest_directional'] = predict_isolation_forest(forest, features, config={'mode':'directional'})
         if name == 'validation':
             # Prespecified grid and F1 criterion; tie chooses the highest threshold.
             candidates = []
