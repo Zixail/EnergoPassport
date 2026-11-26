@@ -1,0 +1,94 @@
+{
+  "legacy": {
+    "recommendations": 269,
+    "by_type": {
+      "diagnostic": 100,
+      "investment": 139,
+      "operational": 30
+    },
+    "by_resource": {
+      "heat": 109,
+      "gas": 139,
+      "electricity": 161,
+      "cold_water": 31,
+      "hot_water": 31
+    },
+    "by_applicability": {
+      "requires_verification": 163,
+      "insufficient_data": 106
+    },
+    "with_quantitative_estimate": 0,
+    "payback_months": [],
+    "seconds": 0.14083780000146362,
+    "note": "Target resources may overlap; no aggregate savings are computed."
+  },
+  "physical": {
+    "recommendations": 985,
+    "by_type": {
+      "diagnostic": 419,
+      "investment": 466,
+      "operational": 100
+    },
+    "by_resource": {
+      "electricity": 565,
+      "heat": 366,
+      "gas": 466,
+      "cold_water": 161,
+      "hot_water": 161
+    },
+    "by_applicability": {
+      "requires_verification": 631,
+      "insufficient_data": 354
+    },
+    "with_quantitative_estimate": 0,
+    "payback_months": [],
+    "seconds": 0.841534800001682,
+    "note": "Target resources may overlap; no aggregate savings are computed."
+  },
+  "research": {
+    "recommendations": 4970,
+    "by_type": {
+      "diagnostic": 2152,
+      "investment": 2318,
+      "operational": 500
+    },
+    "by_resource": {
+      "heat": 1818,
+      "gas": 2318,
+      "electricity": 2858,
+      "cold_water": 829,
+      "hot_water": 829
+    },
+    "by_applicability": {
+      "requires_verification": 3207,
+      "insufficient_data": 1763
+    },
+    "with_quantitative_estimate": 0,
+    "payback_months": [],
+    "seconds": 6.8577244999978575,
+    "note": "Target resources may overlap; no aggregate savings are computed."
+  },
+  "damaged_physical": {
+    "recommendations": 986,
+    "by_type": {
+      "diagnostic": 420,
+      "investment": 466,
+      "operational": 100
+    },
+    "by_resource": {
+      "electricity": 565,
+      "heat": 366,
+      "gas": 466,
+      "cold_water": 162,
+      "hot_water": 162
+    },
+    "by_applicability": {
+      "requires_verification": 632,
+      "insufficient_data": 354
+    },
+    "with_quantitative_estimate": 0,
+    "payback_months": [],
+    "seconds": 0.8929809000001114,
+    "note": "Target resources may overlap; no aggregate savings are computed."
+  }
+}
