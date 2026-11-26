@@ -9,7 +9,15 @@ from sqlalchemy.orm import Session, selectinload
 from app.config import get_settings
 from app.database import get_db
 from app.models import Anomaly, MaintenanceTask, Meter, PostOffice, ResourceType
-from app.rbac import ActorContext, get_current_actor, require_roles, write_audit_log
+from app.rbac import (
+    ActorContext,
+    assert_office_scope,
+    assert_region_scope,
+    get_current_actor,
+    is_office_in_actor_scope,
+    require_roles,
+    write_audit_log,
+)
 from app.schemas import (
     MaintenanceTaskCreate,
     MaintenanceTaskOut,
@@ -84,6 +92,7 @@ def create_maintenance_task(
     office = db.scalar(select(PostOffice).where(PostOffice.id == payload.office_id))
     if not office:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Отделение не найдено.")
+    assert_office_scope(actor, office)
 
     cleaned_cf = validate_custom_fields(db, "maintenance_task", payload.custom_fields)
     task = MaintenanceTask(
@@ -133,6 +142,8 @@ def update_maintenance_task(
     )
     if not task:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Задача ТО не найдена.")
+    if task.office:
+        assert_office_scope(actor, task.office)
 
     prev_status = task.status
     changes: dict[str, str | None] = {}
@@ -268,6 +279,14 @@ def check_expiring_verifications(
     else:
         ref_date = date.today()
 
+    if region_id is not None:
+        assert_region_scope(actor, region_id)
+    if office_id is not None:
+        target_office = db.scalar(select(PostOffice).where(PostOffice.id == office_id))
+        if not target_office:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Отделение не найдено.")
+        assert_office_scope(actor, target_office)
+
     horizon = ref_date + timedelta(days=days_ahead)
 
     stmt = (
@@ -282,6 +301,7 @@ def check_expiring_verifications(
     meters = list(db.scalars(stmt).all())
     if region_id is not None:
         meters = [m for m in meters if m.office and m.office.region_id == region_id]
+    meters = [m for m in meters if m.office and is_office_in_actor_scope(actor, m.office)]
 
     existing_verif_tasks = list(
         db.scalars(

@@ -4,7 +4,7 @@ import re
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 RoleCode = Literal[
@@ -16,6 +16,7 @@ RoleCode = Literal[
 ]
 
 EfficiencyClass = Literal["A", "B", "C", "D", "E"]
+OwnershipType = Literal["own_building", "rented_mkd"]
 ReadingSource = Literal["manual", "excel_import", "ocr"]
 SeverityLevel = Literal["low", "medium", "high", "critical"]
 DepartmentCode = Literal["maintenance", "security", "it", "hr"]
@@ -24,6 +25,8 @@ TaskStatusCode = Literal["planned", "overdue", "done"]
 AnomalyStatusCode = Literal["open", "in_progress", "resolved", "false_positive"]
 EntityTypeCode = Literal["post_office", "equipment", "maintenance_task", "resource_type"]
 CustomFieldTypeCode = Literal["text", "number", "date", "boolean"]
+HierarchyLevelCode = Literal["rf", "macroregion", "ufps", "cohort"]
+ActFormat = Literal["html", "xlsx"]
 MeasureCode = Literal[
     "led_upgrade",
     "weather_automation",
@@ -81,9 +84,35 @@ class RegionOut(BaseModel):
     id: int
     code: str
     name: str
+    macroregion: str | None = None
+    ufps_name: str | None = None
     climate_zone: str
     base_indoor_temp_c: float = 20.0
     heating_season_days: int
+
+
+class EfficiencyLevelScore(BaseModel):
+    level: HierarchyLevelCode
+    name: str
+    offices_count: int
+    efficiency_score: float
+    heat_efficiency_score: float
+    other_resources_efficiency_score: float
+    passport_completeness_pct: float
+    low_data_reliability: bool
+
+
+class BranchCompletenessSummary(BaseModel):
+    name: str
+    macroregion: str | None = None
+    region_ids: list[int] = Field(default_factory=list)
+    offices_count: int
+    passport_completeness_pct: float
+    low_data_reliability: bool
+    low_completeness_offices_count: int
+    efficiency_score: float
+    heat_efficiency_score: float
+    other_resources_efficiency_score: float
 
 
 class PostOfficeSummary(BaseModel):
@@ -92,13 +121,21 @@ class PostOfficeSummary(BaseModel):
     name: str
     region_id: int
     region_name: str
+    macroregion: str | None = None
+    ufps_name: str | None = None
     office_type: str
+    ownership_type: OwnershipType | None = None
     address: str
     lat: float | None = None
     lon: float | None = None
     area_sqm: float
     monthly_visitors: int
     efficiency_class: EfficiencyClass
+    efficiency_score: float = 100.0
+    heat_efficiency_score: float = 100.0
+    other_resources_efficiency_score: float = 100.0
+    passport_completeness_pct: float = 100.0
+    low_data_reliability: bool = False
     specific_kwh_per_sqm: float
     specific_gcal_per_sqm_hdd: float
     cost_per_visitor_rub: float
@@ -111,6 +148,10 @@ class PostOfficeCreate(BaseModel):
     name: str = Field(..., min_length=2, max_length=200)
     region_id: int
     office_type: str = Field(..., min_length=2, max_length=64)
+    ownership_type: OwnershipType | None = None
+    tso_name: str | None = Field(default=None, max_length=200)
+    tso_contract_number: str | None = Field(default=None, max_length=64)
+    tso_temp_schedule: str | None = Field(default=None, max_length=32)
     address: str = Field(..., min_length=3, max_length=300)
     lat: float | None = None
     lon: float | None = None
@@ -131,6 +172,83 @@ class PostOfficeCreate(BaseModel):
     photo_url: str | None = None
     floor_plan_json: dict[str, Any] | None = None
     custom_fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class PostOfficeUpdate(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str | None = Field(default=None, min_length=2, max_length=200)
+    region_id: int | None = None
+    office_type: str | None = Field(default=None, min_length=2, max_length=64)
+    ownership_type: OwnershipType | None = None
+    tso_name: str | None = Field(default=None, max_length=200)
+    tso_contract_number: str | None = Field(default=None, max_length=64)
+    tso_temp_schedule: str | None = Field(default=None, max_length=32)
+    address: str | None = Field(default=None, min_length=3, max_length=300)
+    lat: float | None = Field(default=None, allow_inf_nan=False)
+    lon: float | None = Field(default=None, allow_inf_nan=False)
+    area_sqm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    ceiling_height_m: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    floors_total: int | None = Field(default=None, ge=1)
+    floor_num: int | None = Field(default=None, ge=0)
+    wall_material: str | None = Field(default=None, min_length=1, max_length=64)
+    window_type: str | None = Field(default=None, min_length=1, max_length=64)
+    has_cold_extension: bool | None = None
+    heating_source: str | None = Field(default=None, min_length=1, max_length=64)
+    has_weather_automation: bool | None = None
+    work_hours_per_week: float | None = Field(default=None, ge=0, le=168, allow_inf_nan=False)
+    staff_count: int | None = Field(default=None, ge=0)
+    monthly_visitors: int | None = Field(default=None, ge=0)
+    responsible_name: str | None = Field(default=None, max_length=128)
+    responsible_phone: str | None = Field(default=None, max_length=32)
+    photo_url: str | None = Field(default=None, max_length=300)
+    floor_plan_json: dict[str, Any] | None = None
+    custom_fields: dict[str, Any] | None = None
+
+    @field_validator(
+        "region_id",
+        "lat",
+        "lon",
+        "area_sqm",
+        "ceiling_height_m",
+        "floors_total",
+        "floor_num",
+        "work_hours_per_week",
+        "staff_count",
+        "monthly_visitors",
+        mode="before",
+    )
+    @classmethod
+    def _reject_bool_for_numbers(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("Числовое поле не может принимать логическое значение (bool).")
+        return value
+
+    @model_validator(mode="after")
+    def _reject_explicit_null_on_required_fields(self) -> "PostOfficeUpdate":
+        non_nullable = (
+            "name",
+            "region_id",
+            "office_type",
+            "address",
+            "area_sqm",
+            "ceiling_height_m",
+            "floors_total",
+            "floor_num",
+            "wall_material",
+            "window_type",
+            "has_cold_extension",
+            "heating_source",
+            "has_weather_automation",
+            "work_hours_per_week",
+            "staff_count",
+            "monthly_visitors",
+            "custom_fields",
+        )
+        for field_name in non_nullable:
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"Поле '{field_name}' не может быть null.")
+        return self
 
 
 class EquipmentCreate(BaseModel):
@@ -164,6 +282,9 @@ class MeterOut(BaseModel):
 
 
 class PostOfficeDetail(PostOfficeSummary):
+    tso_name: str | None = None
+    tso_contract_number: str | None = None
+    tso_temp_schedule: str | None = None
     ceiling_height_m: float
     floors_total: int
     floor_num: int
@@ -180,6 +301,7 @@ class PostOfficeDetail(PostOfficeSummary):
     floor_plan_json: dict[str, Any] | None = None
     internal_heat_gain_kw: float = 0.0
     custom_fields: dict[str, Any] = Field(default_factory=dict)
+    efficiency_levels: list[EfficiencyLevelScore] = Field(default_factory=list)
     equipment: list[EquipmentOut] = Field(default_factory=list)
     meters: list[MeterOut] = Field(default_factory=list)
 
@@ -191,6 +313,8 @@ class MeterReadingCreate(BaseModel):
     night_share_pct: float = Field(default=20.0, ge=0.0, le=100.0)
     outdoor_temp_c: float | None = None
     indoor_temp_c: float | None = None
+    supply_temp_c: float | None = Field(default=None, allow_inf_nan=False)
+    return_temp_c: float | None = Field(default=None, allow_inf_nan=False)
     source: ReadingSource = "manual"
     is_meter_replacement: bool = False
 
@@ -207,6 +331,8 @@ class MeterReadingOut(BaseModel):
     night_share_pct: float | None = None
     outdoor_temp_c: float | None = None
     indoor_temp_c: float | None = None
+    supply_temp_c: float | None = None
+    return_temp_c: float | None = None
     cost_rub: float
     source: str
     anomaly_detected: bool = False
@@ -249,6 +375,15 @@ class NetworkOverview(BaseModel):
     scaled_30k_saving_year_rub: float = 0.0
     active_anomalies_count: int
     overdue_tasks_count: int
+    passport_completeness_pct: float = 100.0
+    low_data_reliability: bool = False
+    low_completeness_offices_count: int = 0
+    efficiency_score: float = 100.0
+    heat_efficiency_score: float = 100.0
+    other_resources_efficiency_score: float = 100.0
+    efficiency_levels: list[EfficiencyLevelScore] = Field(default_factory=list)
+    macroregions_summary: list[BranchCompletenessSummary] = Field(default_factory=list)
+    ufps_summary: list[BranchCompletenessSummary] = Field(default_factory=list)
     cost_by_resource: list[ResourceCostItem]
     alerts_by_department: DepartmentAlerts
 
@@ -271,6 +406,10 @@ class WeatherNormalizedPoint(BaseModel):
 class TwinBenchmarkResponse(BaseModel):
     office_id: int
     cohort_description: str
+    efficiency_score: float = 100.0
+    heat_efficiency_score: float = 100.0
+    other_resources_efficiency_score: float = 100.0
+    efficiency_levels: list[EfficiencyLevelScore] = Field(default_factory=list)
     metrics_comparison: list[MetricComparisonItem]
     peers: list[PostOfficeSummary]
     weather_normalized_trend: list[WeatherNormalizedPoint]

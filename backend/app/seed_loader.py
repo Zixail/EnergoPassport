@@ -24,9 +24,27 @@ from app.models import (
     User,
 )
 from app.rbac import hash_password
-from app.services.analytics_engine import DEFAULT_TARIFF_PRICES, run_anomaly_detection
+from app.services.analytics_engine import (
+    DEFAULT_TARIFF_PRICES,
+    run_anomaly_detection,
+    select_tariff_for_period,
+)
 
 logger = logging.getLogger(__name__)
+
+REGION_HIERARCHY_DEFAULTS: dict[str, tuple[str, str]] = {
+    "RU-MUR": ("Макрорегион Северо-Запад", "УФПС Мурманской области"),
+    "RU-SPE": ("Макрорегион Северо-Запад", "УФПС г. Санкт-Петербурга и Ленинградской области"),
+    "RU-MOW": ("Макрорегион Москва", "УФПС г. Москвы и Московской области"),
+    "RU-KDA": ("Макрорегион Юг", "УФПС Краснодарского края"),
+}
+
+REGION_TSO_DEFAULTS: dict[str, tuple[str, str]] = {
+    "RU-MUR": ("АО «Мурманэнергосбыт»", "115/70"),
+    "RU-SPE": ("ГУП «ТЭК СПб»", "95/70"),
+    "RU-MOW": ("ПАО «МОЭК»", "95/70"),
+    "RU-KDA": ("МУП «Сочитеплоэнерго»", "90/70"),
+}
 
 BASE_RESOURCE_TYPES = [
     ("electricity", "Электроэнергия", "кВт·ч"),
@@ -145,10 +163,42 @@ def _build_fallback_dataset() -> dict[str, Any]:
     }
 
     regions = [
-        {"code": "RU-SPE", "name": "г. Санкт-Петербург и ЛО", "climate_zone": "temperate", "base_indoor_temp_c": 20.0, "heating_season_days": 210},
-        {"code": "RU-MUR", "name": "Мурманская область", "climate_zone": "north", "base_indoor_temp_c": 20.0, "heating_season_days": 250},
-        {"code": "RU-MOW", "name": "г. Москва и МО", "climate_zone": "temperate", "base_indoor_temp_c": 20.0, "heating_season_days": 205},
-        {"code": "RU-KDA", "name": "Краснодарский край / г. Сочи", "climate_zone": "south", "base_indoor_temp_c": 20.0, "heating_season_days": 120},
+        {
+            "code": "RU-SPE",
+            "name": "г. Санкт-Петербург и ЛО",
+            "macroregion": "Макрорегион Северо-Запад",
+            "ufps_name": "УФПС г. Санкт-Петербурга и Ленинградской области",
+            "climate_zone": "temperate",
+            "base_indoor_temp_c": 20.0,
+            "heating_season_days": 210,
+        },
+        {
+            "code": "RU-MUR",
+            "name": "Мурманская область",
+            "macroregion": "Макрорегион Северо-Запад",
+            "ufps_name": "УФПС Мурманской области",
+            "climate_zone": "north",
+            "base_indoor_temp_c": 20.0,
+            "heating_season_days": 250,
+        },
+        {
+            "code": "RU-MOW",
+            "name": "г. Москва и МО",
+            "macroregion": "Макрорегион Москва",
+            "ufps_name": "УФПС г. Москвы и Московской области",
+            "climate_zone": "temperate",
+            "base_indoor_temp_c": 20.0,
+            "heating_season_days": 205,
+        },
+        {
+            "code": "RU-KDA",
+            "name": "Краснодарский край / г. Сочи",
+            "macroregion": "Макрорегион Юг",
+            "ufps_name": "УФПС Краснодарского края",
+            "climate_zone": "south",
+            "base_indoor_temp_c": 20.0,
+            "heating_season_days": 120,
+        },
     ]
 
     offices = [
@@ -410,9 +460,15 @@ def _load_dataset_into_db(
     region_by_code: dict[str, Region] = {}
     region_by_ext_id: dict[int, Region] = {}
     for idx, r_raw in enumerate(dataset.get("regions", []), start=1):
+        rcode_str = str(r_raw["code"])
+        default_macro, default_ufps = REGION_HIERARCHY_DEFAULTS.get(
+            rcode_str, ("Макрорегион Центр", f"УФПС ({r_raw['name']})")
+        )
         reg = Region(
-            code=str(r_raw["code"]),
+            code=rcode_str,
             name=str(r_raw["name"]),
+            macroregion=r_raw.get("macroregion") or default_macro,
+            ufps_name=r_raw.get("ufps_name") or default_ufps,
             climate_zone=str(r_raw.get("climate_zone", "temperate")),
             base_indoor_temp_c=float(r_raw.get("base_indoor_temp_c", 20.0)),
             heating_season_days=int(r_raw.get("heating_season_days", 205)),
@@ -426,6 +482,8 @@ def _load_dataset_into_db(
         default_reg = Region(
             code="RU-SPE",
             name="г. Санкт-Петербург и ЛО",
+            macroregion="Макрорегион Северо-Запад",
+            ufps_name="УФПС г. Санкт-Петербурга и Ленинградской области",
             climate_zone="temperate",
             base_indoor_temp_c=20.0,
             heating_season_days=210,
@@ -439,7 +497,8 @@ def _load_dataset_into_db(
 
     # 2. Тарифы (из датасета или региональные дефолты)
     raw_tariffs = dataset.get("tariffs") or []
-    tariff_lookup: dict[tuple[int, int], Tariff] = {}
+    all_tariffs: list[Tariff] = []
+    tariff_keys: set[tuple[int, int]] = set()
 
     if raw_tariffs:
         for t_raw in raw_tariffs:
@@ -461,13 +520,14 @@ def _load_dataset_into_db(
             )
             db.add(tf)
             db.flush()
-            tariff_lookup[(reg.id, rt.id)] = tf
+            all_tariffs.append(tf)
+            tariff_keys.add((reg.id, rt.id))
 
     regional_multiplier = {"RU-MUR": 1.18, "RU-SPE": 1.0, "RU-MOW": 1.06, "RU-KDA": 0.96}
     for reg in region_by_code.values():
         mult = regional_multiplier.get(reg.code, 1.0)
         for rcode, rt in res_by_code.items():
-            if (reg.id, rt.id) not in tariff_lookup:
+            if (reg.id, rt.id) not in tariff_keys:
                 day_price = round(DEFAULT_TARIFF_PRICES.get(rcode, 7.0) * mult, 2)
                 night_price = round(day_price * 0.58, 2) if rcode == "electricity" else None
                 tf = Tariff(
@@ -479,7 +539,8 @@ def _load_dataset_into_db(
                 )
                 db.add(tf)
                 db.flush()
-                tariff_lookup[(reg.id, rt.id)] = tf
+                all_tariffs.append(tf)
+                tariff_keys.add((reg.id, rt.id))
 
     # 3. Отделения и оборудование
     raw_offices = dataset.get("post_offices") or dataset.get("offices") or []
@@ -492,11 +553,36 @@ def _load_dataset_into_db(
             or region_by_ext_id.get(int(o_raw.get("region_id", 0) or 0))
             or first_region
         )
+        o_type = str(o_raw.get("office_type", "urban_standard"))
+        h_src = str(o_raw.get("heating_source", "central_tso"))
+        cf_raw = dict(o_raw.get("custom_fields") or {})
+        own_type = o_raw.get("ownership_type") or (
+            "rented_mkd" if o_type == "mkd_builtin" else "own_building"
+        )
+        default_tso_name, default_tso_sched = REGION_TSO_DEFAULTS.get(
+            reg.code, ("Региональная ТСО", "95/70")
+        )
+        tso_name = o_raw.get("tso_name") or (default_tso_name if h_src == "central_tso" else None)
+        tso_contract = o_raw.get("tso_contract_number") or cf_raw.get("tso_contract_number") or (
+            f"ТСО-{o_raw['postal_code']}/26" if h_src == "central_tso" else None
+        )
+        tso_sched = o_raw.get("tso_temp_schedule") or (default_tso_sched if h_src == "central_tso" else None)
+        floor_plan = o_raw.get("floor_plan_json") or {
+            "zones": [
+                {"code": "client_hall", "title": "Клиентский зал", "area_sqm": round(float(o_raw.get("area_sqm", 120.0)) * 0.6, 1)},
+                {"code": "tech", "title": "Узел ввода и подсобная зона", "area_sqm": round(float(o_raw.get("area_sqm", 120.0)) * 0.4, 1)},
+            ]
+        }
+
         off = PostOffice(
             postal_code=str(o_raw["postal_code"]),
             name=str(o_raw["name"]),
             region_id=reg.id,
-            office_type=str(o_raw.get("office_type", "urban_standard")),
+            office_type=o_type,
+            ownership_type=own_type,
+            tso_name=tso_name,
+            tso_contract_number=tso_contract,
+            tso_temp_schedule=tso_sched,
             address=str(o_raw.get("address", f"ОПС {o_raw['postal_code']} (синтетика)")),
             lat=float(o_raw["lat"]) if o_raw.get("lat") is not None else None,
             lon=float(o_raw["lon"]) if o_raw.get("lon") is not None else None,
@@ -507,7 +593,7 @@ def _load_dataset_into_db(
             wall_material=str(o_raw.get("wall_material", "brick")),
             window_type=str(o_raw.get("window_type", "pvc_single")),
             has_cold_extension=bool(o_raw.get("has_cold_extension", False)),
-            heating_source=str(o_raw.get("heating_source", "central_tso")),
+            heating_source=h_src,
             has_weather_automation=bool(o_raw.get("has_weather_automation", False)),
             work_hours_per_week=float(o_raw.get("work_hours_per_week", 60.0)),
             staff_count=int(o_raw.get("staff_count", 5)),
@@ -515,8 +601,8 @@ def _load_dataset_into_db(
             responsible_name=o_raw.get("responsible_name", "Иванов И.И. (тестовые данные)"),
             responsible_phone=o_raw.get("responsible_phone", "+7 (900) 000-00-00"),
             photo_url=o_raw.get("photo_url"),
-            floor_plan_json=o_raw.get("floor_plan_json"),
-            custom_fields=o_raw.get("custom_fields") or {},
+            floor_plan_json=floor_plan,
+            custom_fields=cf_raw,
         )
         db.add(off)
         db.flush()
@@ -640,8 +726,9 @@ def _load_dataset_into_db(
         cons = max(0.0, float(r_raw.get("consumption", 0.0)))
         r_val = float(r_raw.get("reading_value", cons))
         night_pct = float(r_raw.get("night_share_pct", r_raw.get("night_Share_pct", 20.0)))
+        period_str = str(r_raw["period"])
 
-        tf = tariff_lookup.get((off.region_id, rt.id))
+        tf = select_tariff_for_period(all_tariffs, off.region_id, rt.id, period=period_str)
         if r_raw.get("cost_rub") is not None:
             cost_rub = round(float(r_raw["cost_rub"]), 2)
         elif tf:
@@ -658,12 +745,14 @@ def _load_dataset_into_db(
                 meter_id=meter.id,
                 office_id=off.id,
                 resource_type_id=rt.id,
-                period=str(r_raw["period"]),
+                period=period_str,
                 reading_value=r_val,
                 consumption=cons,
                 night_share_pct=night_pct,
                 outdoor_temp_c=float(r_raw["outdoor_temp_c"]) if r_raw.get("outdoor_temp_c") is not None else None,
                 indoor_temp_c=float(r_raw["indoor_temp_c"]) if r_raw.get("indoor_temp_c") is not None else None,
+                supply_temp_c=float(r_raw["supply_temp_c"]) if r_raw.get("supply_temp_c") is not None else None,
+                return_temp_c=float(r_raw["return_temp_c"]) if r_raw.get("return_temp_c") is not None else None,
                 cost_rub=cost_rub,
                 source=str(r_raw.get("source", "manual")),
                 anomaly_detected=bool(r_raw.get("anomaly_detected", False)),
@@ -772,6 +861,97 @@ def _ensure_maintenance_created_at_column(db: Session) -> None:
     db.commit()
 
 
+def _ensure_schema_columns(db: Session) -> None:
+    """Идемпотентная миграция новых столбцов для SQLite и PostgreSQL без Alembic."""
+    _ensure_maintenance_created_at_column(db)
+    bind = db.get_bind() or engine
+    insp = inspect(bind)
+    is_pg = bind.dialect.name == "postgresql"
+
+    migrations: list[tuple[str, list[tuple[str, str, str]]]] = [
+        (
+            "regions",
+            [
+                ("macroregion", "VARCHAR(128)", "VARCHAR(128)"),
+                ("ufps_name", "VARCHAR(160)", "VARCHAR(160)"),
+            ],
+        ),
+        (
+            "post_offices",
+            [
+                ("ownership_type", "VARCHAR(32)", "VARCHAR(32)"),
+                ("tso_name", "VARCHAR(200)", "VARCHAR(200)"),
+                ("tso_contract_number", "VARCHAR(64)", "VARCHAR(64)"),
+                ("tso_temp_schedule", "VARCHAR(32)", "VARCHAR(32)"),
+            ],
+        ),
+        (
+            "meter_readings",
+            [
+                ("supply_temp_c", "DOUBLE PRECISION", "FLOAT"),
+                ("return_temp_c", "DOUBLE PRECISION", "FLOAT"),
+            ],
+        ),
+    ]
+
+    changed = False
+    for table_name, col_defs in migrations:
+        if not insp.has_table(table_name):
+            continue
+        existing = {c["name"] for c in insp.get_columns(table_name)}
+        for col_name, pg_type, sqlite_type in col_defs:
+            if col_name in existing:
+                continue
+            if is_pg:
+                db.execute(text(f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS {col_name} {pg_type}"))
+            else:
+                db.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {sqlite_type}"))
+            changed = True
+    if changed:
+        db.commit()
+
+
+def _backfill_hierarchy_and_tso(db: Session) -> None:
+    """Заполняет иерархию макрорегионов/УФПС и базовые поля ТСО/владения на существующих записях."""
+    changed = False
+    regions = db.scalars(select(Region)).all()
+    reg_by_id = {r.id: r for r in regions}
+    for reg in regions:
+        default_macro, default_ufps = REGION_HIERARCHY_DEFAULTS.get(
+            reg.code, ("Макрорегион Центр", f"УФПС ({reg.name})")
+        )
+        if not reg.macroregion:
+            reg.macroregion = default_macro
+            changed = True
+        if not reg.ufps_name:
+            reg.ufps_name = default_ufps
+            changed = True
+
+    for off in db.scalars(select(PostOffice)).all():
+        reg = reg_by_id.get(off.region_id)
+        reg_code = reg.code if reg else ""
+        if not off.ownership_type:
+            off.ownership_type = "rented_mkd" if off.office_type == "mkd_builtin" else "own_building"
+            changed = True
+        if off.heating_source == "central_tso":
+            default_tso_name, default_tso_sched = REGION_TSO_DEFAULTS.get(
+                reg_code, ("Региональная ТСО", "95/70")
+            )
+            if not off.tso_name:
+                off.tso_name = default_tso_name
+                changed = True
+            if not off.tso_contract_number:
+                cf = off.custom_fields or {}
+                off.tso_contract_number = str(cf.get("tso_contract_number") or f"ТСО-{off.postal_code}/26")
+                changed = True
+            if not off.tso_temp_schedule:
+                off.tso_temp_schedule = default_tso_sched
+                changed = True
+
+    if changed:
+        db.commit()
+
+
 def _ensure_demo_users(
     db: Session,
     dataset: dict[str, Any] | None = None,
@@ -833,7 +1013,7 @@ def init_and_seed_db(db: Session) -> None:
     """Создаёт таблицы БД и наполняет стартовым демо-миром, если база пуста."""
     bind = db.get_bind() or engine
     Base.metadata.create_all(bind=bind)
-    _ensure_maintenance_created_at_column(db)
+    _ensure_schema_columns(db)
     res_by_code = _ensure_base_catalogs(db)
     db.commit()
 
@@ -858,6 +1038,7 @@ def init_and_seed_db(db: Session) -> None:
 
         _load_dataset_into_db(db, dataset, res_by_code)
     else:
+        _backfill_hierarchy_and_tso(db)
         _ensure_demo_users(db)
 
     run_anomaly_detection(db)

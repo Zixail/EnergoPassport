@@ -739,6 +739,7 @@ def test_openapi_yaml_sync_with_app_openapi():
         "UserProfile",
         "TokenResponse",
         "PostOfficeCreate",
+        "PostOfficeUpdate",
         "MeterReadingCreate",
     ):
         assert set(yaml_schemas[name]["properties"].keys()) == set(

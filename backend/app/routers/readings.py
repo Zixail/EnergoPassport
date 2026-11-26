@@ -18,11 +18,21 @@ from app.config import get_settings
 from app.database import get_db
 from app.models import Anomaly, Meter, MeterReading, PostOffice, ResourceType, Tariff
 from app.rate_limit import rate_limit_ocr
-from app.rbac import ActorContext, get_current_actor, require_roles, write_audit_log
+from app.rbac import (
+    ActorContext,
+    assert_office_scope,
+    assert_region_scope,
+    get_current_actor,
+    is_office_in_actor_scope,
+    require_roles,
+    write_audit_log,
+)
 from app.schemas import ImportResult, MeterReadingCreate, MeterReadingOut, OcrResult
 from app.services.analytics_engine import (
     DEFAULT_TARIFF_PRICES,
+    escape_formula_cell,
     recalculate_anomalies_for_targets,
+    select_tariff_for_period,
 )
 
 router = APIRouter()
@@ -116,6 +126,8 @@ def _reading_to_out(r: MeterReading, res_by_id: dict[int, ResourceType]) -> Mete
         night_share_pct=r.night_share_pct,
         outdoor_temp_c=r.outdoor_temp_c,
         indoor_temp_c=r.indoor_temp_c,
+        supply_temp_c=r.supply_temp_c,
+        return_temp_c=r.return_temp_c,
         cost_rub=r.cost_rub,
         source=r.source,
         anomaly_detected=r.anomaly_detected,
@@ -139,6 +151,7 @@ def _create_or_update_reading_core(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Прибор учёта id={payload.meter_id} не найден.",
         )
+    assert_office_scope(actor, meter.office)
 
     settings = get_settings()
     rt = res_by_id.get(meter.resource_type_id)
@@ -171,13 +184,19 @@ def _create_or_update_reading_core(
     else:
         consumption = round(payload.reading_value, 4)
 
-    tariff = db.scalar(
-        select(Tariff)
-        .where(
-            Tariff.region_id == meter.office.region_id,
-            Tariff.resource_type_id == meter.resource_type_id,
-        )
-        .order_by(Tariff.valid_from.desc(), Tariff.id.desc())
+    region_tariffs = list(
+        db.scalars(
+            select(Tariff).where(
+                Tariff.region_id == meter.office.region_id,
+                Tariff.resource_type_id == meter.resource_type_id,
+            )
+        ).all()
+    )
+    tariff = select_tariff_for_period(
+        region_tariffs,
+        meter.office.region_id,
+        meter.resource_type_id,
+        period=payload.period,
     )
     day_price = tariff.price_per_unit_rub if tariff else DEFAULT_TARIFF_PRICES.get(rcode, 7.0)
     if tariff and tariff.night_price_rub is not None and rcode == "electricity":
@@ -226,6 +245,8 @@ def _create_or_update_reading_core(
         existing_same_period.night_share_pct = payload.night_share_pct
         existing_same_period.outdoor_temp_c = payload.outdoor_temp_c
         existing_same_period.indoor_temp_c = payload.indoor_temp_c
+        existing_same_period.supply_temp_c = payload.supply_temp_c
+        existing_same_period.return_temp_c = payload.return_temp_c
         existing_same_period.cost_rub = cost_rub
         existing_same_period.source = payload.source
         record = existing_same_period
@@ -248,6 +269,8 @@ def _create_or_update_reading_core(
             night_share_pct=payload.night_share_pct,
             outdoor_temp_c=payload.outdoor_temp_c,
             indoor_temp_c=payload.indoor_temp_c,
+            supply_temp_c=payload.supply_temp_c,
+            return_temp_c=payload.return_temp_c,
             cost_rub=cost_rub,
             source=payload.source,
             anomaly_detected=False,
@@ -491,6 +514,16 @@ async def import_readings(
                 if rdict.get("indoor_temp_c") not in (None, "")
                 else None
             )
+            sup_t = (
+                float(str(rdict["supply_temp_c"]).replace(",", "."))
+                if rdict.get("supply_temp_c") not in (None, "")
+                else None
+            )
+            ret_t = (
+                float(str(rdict["return_temp_c"]).replace(",", "."))
+                if rdict.get("return_temp_c") not in (None, "")
+                else None
+            )
 
             create_req = MeterReadingCreate(
                 meter_id=resolved_meter_id,
@@ -499,6 +532,8 @@ async def import_readings(
                 night_share_pct=night_pct,
                 outdoor_temp_c=out_t,
                 indoor_temp_c=in_t,
+                supply_temp_c=sup_t,
+                return_temp_c=ret_t,
                 source="excel_import",
             )
             rec = _create_or_update_reading_core(
@@ -507,6 +542,9 @@ async def import_readings(
             affected_targets.add((rec.office_id, rec.resource_type_id, rec.period))
             imported += 1
         except HTTPException as http_exc:
+            if http_exc.status_code == status.HTTP_403_FORBIDDEN:
+                db.rollback()
+                raise
             skipped += 1
             errors.append(f"Строка {idx}: {http_exc.detail}")
         except Exception as exc:
@@ -647,6 +685,8 @@ def download_import_template(
         "night_share_pct",
         "outdoor_temp_c",
         "indoor_temp_c",
+        "supply_temp_c",
+        "return_temp_c",
     ]
 
     sample_meters = list(
@@ -668,14 +708,16 @@ def download_import_template(
         pcode = m.office.postal_code if m.office else "190000"
         latest_r = max(m.readings, key=lambda r: (r.period, r.id)) if m.readings else None
         next_val = round((latest_r.reading_value if latest_r else 1000.0) + 120.0, 2)
+        sup_ex = 74.0 if rcode == "heat" else None
+        ret_ex = 52.0 if rcode == "heat" else None
         example_rows.append(
-            [m.id, m.serial_number, pcode, rcode, "2026-12", next_val, 20.0, -3.5, 21.0]
+            [m.id, m.serial_number, pcode, rcode, "2026-12", next_val, 20.0, -3.5, 21.0, sup_ex, ret_ex]
         )
 
     if not example_rows:
         example_rows = [
-            [1, "ЭЭ-190000-01", "190000", "electricity", "2026-12", 21500.0, 20.0, -3.5, 21.0],
-            [2, "ТЭ-190000-01", "190000", "heat", "2026-12", 215.4, 45.0, -3.5, 21.0],
+            [1, "ЭЭ-190000-01", "190000", "electricity", "2026-12", 21500.0, 20.0, -3.5, 21.0, None, None],
+            [2, "ТЭ-190000-01", "190000", "heat", "2026-12", 215.4, 45.0, -3.5, 21.0, 74.0, 52.0],
         ]
 
     if format == "csv":
@@ -740,10 +782,13 @@ def export_readings(
     period_from: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
     period_to: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
     db: Session = Depends(get_db),
-    _actor: ActorContext = Depends(
+    actor: ActorContext = Depends(
         require_roles("office_manager", "maintenance_service", "regional_manager", "admin")
     ),
 ) -> Response:
+    if region_id is not None:
+        assert_region_scope(actor, region_id)
+
     stmt = (
         select(MeterReading)
         .options(
@@ -759,6 +804,7 @@ def export_readings(
         stmt = stmt.where(MeterReading.period <= period_to)
 
     rows = list(db.scalars(stmt).all())
+    rows = [r for r in rows if r.office and is_office_in_actor_scope(actor, r.office)]
     if region_id is not None:
         rows = [r for r in rows if r.office and r.office.region_id == region_id]
 
@@ -775,6 +821,8 @@ def export_readings(
         "night_share_pct",
         "outdoor_temp_c",
         "indoor_temp_c",
+        "supply_temp_c",
+        "return_temp_c",
         "cost_rub",
         "source",
         "anomaly_detected",
@@ -801,28 +849,29 @@ def export_readings(
         ws.append(headers)
         _style_header(ws)
         for r in rows:
-            ws.append(
-                [
-                    r.period,
-                    r.office.postal_code if r.office else "",
-                    r.office.name if r.office else "",
-                    r.office.region.name if (r.office and r.office.region) else "",
-                    r.resource_type.code if r.resource_type else "",
-                    r.resource_type.unit if r.resource_type else "",
-                    r.meter.serial_number if r.meter else "",
-                    r.reading_value,
-                    r.consumption,
-                    r.night_share_pct,
-                    r.outdoor_temp_c,
-                    r.indoor_temp_c,
-                    r.cost_rub,
-                    r.source,
-                    r.anomaly_detected,
-                    r.meter.next_verification_date if r.meter else "",
-                ]
-            )
+            raw_row = [
+                r.period,
+                r.office.postal_code if r.office else "",
+                r.office.name if r.office else "",
+                r.office.region.name if (r.office and r.office.region) else "",
+                r.resource_type.code if r.resource_type else "",
+                r.resource_type.unit if r.resource_type else "",
+                r.meter.serial_number if r.meter else "",
+                r.reading_value,
+                r.consumption,
+                r.night_share_pct,
+                r.outdoor_temp_c,
+                r.indoor_temp_c,
+                r.supply_temp_c,
+                r.return_temp_c,
+                r.cost_rub,
+                r.source,
+                r.anomaly_detected,
+                r.meter.next_verification_date if r.meter else "",
+            ]
+            ws.append([escape_formula_cell(cell) for cell in raw_row])
 
-        # Загружаем аномалии с учётом тех же фильтров (region_id / period_from / period_to)
+        # Загружаем аномалии с учётом тех же фильтров (region_id / period_from / period_to / scope)
         anom_stmt = (
             select(Anomaly)
             .options(
@@ -836,6 +885,7 @@ def export_readings(
         if period_to:
             anom_stmt = anom_stmt.where(Anomaly.period <= period_to)
         anomalies = list(db.scalars(anom_stmt).all())
+        anomalies = [a for a in anomalies if a.office and is_office_in_actor_scope(actor, a.office)]
         if region_id is not None:
             anomalies = [a for a in anomalies if a.office and a.office.region_id == region_id]
 
@@ -863,7 +913,7 @@ def export_readings(
         if region_id is not None:
             office_stmt = office_stmt.where(PostOffice.region_id == region_id)
         for off in db.scalars(office_stmt).all():
-            if not off.region:
+            if not off.region or not is_office_in_actor_scope(actor, off):
                 continue
             bucket = reg_stats.setdefault(
                 off.region.id,
@@ -906,21 +956,20 @@ def export_readings(
                 bucket["potential_saving_year_rub"] += float(a.potential_saving_rub_year or 0.0)
 
         for bucket in sorted(reg_stats.values(), key=lambda x: x["region_code"]):
-            ws_reg.append(
-                [
-                    bucket["region_code"],
-                    bucket["region_name"],
-                    bucket["climate_zone"],
-                    len(bucket["office_ids"]),
-                    bucket["readings_count"],
-                    round(bucket["electricity"], 2),
-                    round(bucket["heat"], 3),
-                    round(bucket["cold_water"], 2),
-                    round(bucket["total_cost_rub"], 2),
-                    bucket["active_anomalies_count"],
-                    round(bucket["potential_saving_year_rub"], 2),
-                ]
-            )
+            reg_row = [
+                bucket["region_code"],
+                bucket["region_name"],
+                bucket["climate_zone"],
+                len(bucket["office_ids"]),
+                bucket["readings_count"],
+                round(bucket["electricity"], 2),
+                round(bucket["heat"], 3),
+                round(bucket["cold_water"], 2),
+                round(bucket["total_cost_rub"], 2),
+                bucket["active_anomalies_count"],
+                round(bucket["potential_saving_year_rub"], 2),
+            ]
+            ws_reg.append([escape_formula_cell(cell) for cell in reg_row])
 
         # Лист 3: Реестр перерасхода и мер экономии
         ws_anom = wb.create_sheet(title="Anomalies_And_Savings")
@@ -948,28 +997,27 @@ def export_readings(
         )
         _style_header(ws_anom)
         for a in anomalies:
-            ws_anom.append(
-                [
-                    a.id,
-                    a.period,
-                    a.office.postal_code if a.office else "",
-                    a.office.name if a.office else "",
-                    a.office.region.name if (a.office and a.office.region) else "",
-                    a.resource_type.code if a.resource_type else "",
-                    a.severity,
-                    a.target_department,
-                    a.anomaly_code,
-                    a.status,
-                    a.actual_value,
-                    a.expected_twin_value,
-                    a.overconsumption_pct,
-                    a.potential_saving_rub_month,
-                    a.potential_saving_rub_year,
-                    a.est_capex_rub,
-                    a.payback_months,
-                    a.recommended_action_ru,
-                ]
-            )
+            anom_row = [
+                a.id,
+                a.period,
+                a.office.postal_code if a.office else "",
+                a.office.name if a.office else "",
+                a.office.region.name if (a.office and a.office.region) else "",
+                a.resource_type.code if a.resource_type else "",
+                a.severity,
+                a.target_department,
+                a.anomaly_code,
+                a.status,
+                a.actual_value,
+                a.expected_twin_value,
+                a.overconsumption_pct,
+                a.potential_saving_rub_month,
+                a.potential_saving_rub_year,
+                a.est_capex_rub,
+                a.payback_months,
+                a.recommended_action_ru,
+            ]
+            ws_anom.append([escape_formula_cell(cell) for cell in anom_row])
 
         buf = io.BytesIO()
         wb.save(buf)
@@ -983,26 +1031,27 @@ def export_readings(
     writer = csv.writer(out_str, delimiter=";")
     writer.writerow(headers)
     for r in rows:
-        writer.writerow(
-            [
-                r.period,
-                r.office.postal_code if r.office else "",
-                r.office.name if r.office else "",
-                r.office.region.name if (r.office and r.office.region) else "",
-                r.resource_type.code if r.resource_type else "",
-                r.resource_type.unit if r.resource_type else "",
-                r.meter.serial_number if r.meter else "",
-                r.reading_value,
-                r.consumption,
-                r.night_share_pct,
-                r.outdoor_temp_c if r.outdoor_temp_c is not None else "",
-                r.indoor_temp_c if r.indoor_temp_c is not None else "",
-                r.cost_rub,
-                r.source,
-                "1" if r.anomaly_detected else "0",
-                r.meter.next_verification_date if r.meter else "",
-            ]
-        )
+        csv_row = [
+            r.period,
+            r.office.postal_code if r.office else "",
+            r.office.name if r.office else "",
+            r.office.region.name if (r.office and r.office.region) else "",
+            r.resource_type.code if r.resource_type else "",
+            r.resource_type.unit if r.resource_type else "",
+            r.meter.serial_number if r.meter else "",
+            r.reading_value,
+            r.consumption,
+            r.night_share_pct,
+            r.outdoor_temp_c if r.outdoor_temp_c is not None else "",
+            r.indoor_temp_c if r.indoor_temp_c is not None else "",
+            r.supply_temp_c if r.supply_temp_c is not None else "",
+            r.return_temp_c if r.return_temp_c is not None else "",
+            r.cost_rub,
+            r.source,
+            "1" if r.anomaly_detected else "0",
+            r.meter.next_verification_date if r.meter else "",
+        ]
+        writer.writerow([escape_formula_cell(cell) for cell in csv_row])
 
     csv_bytes = ("\ufeff" + out_str.getvalue()).encode("utf-8")
     return Response(
