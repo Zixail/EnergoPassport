@@ -3,14 +3,16 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
-from app.models import Anomaly, MaintenanceTask, ResourceType
+from app.models import Anomaly, MaintenanceTask, MeterReading, PostOffice, ResourceType
 from app.rbac import ActorContext, get_current_actor, require_roles, write_audit_log
 from app.routers.maintenance import _task_to_out
 from app.schemas import (
+    ActFormat,
     AnomalyLifecycleResponse,
     AnomalyRecommendation,
     AnomalyStatusCode,
@@ -27,8 +29,11 @@ from app.schemas import (
     WhatIfResponse,
 )
 from app.services.analytics_engine import (
+    build_anomaly_act_html,
+    build_anomaly_act_xlsx,
     build_twin_benchmark,
     compute_hdd_month,
+    compute_network_hierarchy_summary,
     load_offices_with_relations,
     run_what_if_simulation,
 )
@@ -85,12 +90,17 @@ def get_network_overview(
     db: Session = Depends(get_db),
     _actor: ActorContext = Depends(get_current_actor),
 ) -> NetworkOverview:
-    offices = load_offices_with_relations(db)
-    if region_id is not None:
-        offices = [o for o in offices if o.region_id == region_id]
+    all_offices = load_offices_with_relations(db)
+    offices = (
+        [o for o in all_offices if o.region_id == region_id]
+        if region_id is not None
+        else all_offices
+    )
 
     res_types = db.scalars(select(ResourceType).order_by(ResourceType.id)).all()
     res_by_id = {rt.id: rt for rt in res_types}
+    res_code_by_id = {rt.id: rt.code for rt in res_types}
+    hierarchy = compute_network_hierarchy_summary(offices, all_offices, res_code_by_id)
 
     cost_by_res_map: dict[int, float] = {rt.id: 0.0 for rt in res_types}
     total_cost_month = 0.0
@@ -145,6 +155,15 @@ def get_network_overview(
         scaled_30k_saving_year_rub=scaled_30k,
         active_anomalies_count=len(open_anomalies),
         overdue_tasks_count=overdue_cnt,
+        passport_completeness_pct=hierarchy["passport_completeness_pct"],
+        low_data_reliability=hierarchy["low_data_reliability"],
+        low_completeness_offices_count=hierarchy["low_completeness_offices_count"],
+        efficiency_score=hierarchy["efficiency_score"],
+        heat_efficiency_score=hierarchy["heat_efficiency_score"],
+        other_resources_efficiency_score=hierarchy["other_resources_efficiency_score"],
+        efficiency_levels=hierarchy["efficiency_levels"],
+        macroregions_summary=hierarchy["macroregions_summary"],
+        ufps_summary=hierarchy["ufps_summary"],
         cost_by_resource=cost_items,
         alerts_by_department=DepartmentAlerts(**dept_counts),
     )
@@ -425,6 +444,27 @@ def update_anomaly_status(
             )
 
     anomaly.status = payload.status
+    if payload.status == "false_positive":
+        other_active = db.scalar(
+            select(Anomaly.id).where(
+                Anomaly.office_id == anomaly.office_id,
+                Anomaly.resource_type_id == anomaly.resource_type_id,
+                Anomaly.period == anomaly.period,
+                Anomaly.id != anomaly.id,
+                Anomaly.status.in_(["open", "in_progress"]),
+            )
+        )
+        if other_active is None:
+            readings_to_reset = db.scalars(
+                select(MeterReading).where(
+                    MeterReading.office_id == anomaly.office_id,
+                    MeterReading.resource_type_id == anomaly.resource_type_id,
+                    MeterReading.period == anomaly.period,
+                )
+            ).all()
+            for mr in readings_to_reset:
+                mr.anomaly_detected = False
+
     write_audit_log(
         db=db,
         actor=actor,
@@ -459,6 +499,44 @@ def update_anomaly_status(
     return AnomalyLifecycleResponse(
         **base_out.model_dump(),
         maintenance_task=_task_to_out(reloaded_task) if reloaded_task is not None else None,
+    )
+
+
+@router.get("/anomalies/{id}/act")
+def download_anomaly_act(
+    id: int,
+    format: ActFormat = Query(default="html"),
+    db: Session = Depends(get_db),
+    _actor: ActorContext = Depends(get_current_actor),
+) -> Response:
+    """Выгрузка печатного Акта обследования / Акта-претензии в ТСО или УК (HTML / XLSX)."""
+    anomaly = db.scalar(
+        select(Anomaly)
+        .options(
+            selectinload(Anomaly.office).selectinload(PostOffice.region),
+            selectinload(Anomaly.resource_type),
+        )
+        .where(Anomaly.id == id)
+    )
+    if not anomaly:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Аномалия не найдена.",
+        )
+
+    if format == "xlsx":
+        content = build_anomaly_act_xlsx(db, anomaly)
+        return Response(
+            content=content,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="act_anomaly_{anomaly.id}.xlsx"'},
+        )
+
+    html_body = build_anomaly_act_html(db, anomaly)
+    return Response(
+        content=html_body.encode("utf-8"),
+        media_type="text/html; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="act_anomaly_{anomaly.id}.html"'},
     )
 
 
