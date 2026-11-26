@@ -6,6 +6,8 @@ from pathlib import Path
 
 from data.anomaly_injection import generate_research_dataset
 from ml.evaluation import baseline_predictions, join_predictions, metrics
+from ml.feature_engineering import build_features
+from ml.statistical_detector import detect_statistical_anomalies
 
 CONFIG = {
     'validation': (101, 1001, .20),
@@ -19,8 +21,7 @@ def run(profile='quick'):
     if profile != 'quick':
         raise ValueError('Full research protocol is not implemented; see EVALUATION.md')
     report = {'profile':profile, 'status':'INCOMPLETE', 'datasets':{},
-              'unavailable':{'statistical_detector':'No standalone implementation',
-                             'isolation_forest':'Only transductive office-level component in passport_benchmark',
+              'unavailable':{'isolation_forest':'Only transductive office-level component in passport_benchmark',
                              'catboost':'No implementation or installed package'}}
     threshold = None
     for name, (physical_seed, anomaly_seed, fraction) in CONFIG.items():
@@ -31,6 +32,7 @@ def run(profile='quick'):
         # Predictions are produced exclusively from observable reading keys.
         predictions = {model:baseline_predictions(dataset['meter_readings'], model)
                        for model in ('always_normal','random_ranking')}
+        predictions['statistical_detector'] = detect_statistical_anomalies(build_features(dataset))
         if name == 'validation':
             # Prespecified grid and F1 criterion; tie chooses the highest threshold.
             candidates = []
