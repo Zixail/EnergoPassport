@@ -5,6 +5,7 @@ import { useAuditLogs } from '../../hooks/queries';
 import { ANTIFRAUD_REASON_LABELS, isAntifraud } from '../../lib/antifraud';
 import { errorMessage } from '../../lib/errors';
 import { formatPeriod } from '../../lib/format';
+import { useRole } from '../../lib/role';
 import { AUDIT_ACTION_LABELS, AUDIT_ENTITY_LABELS, labelOf } from '../../lib/labels';
 import { CheckboxField } from '../ui/Controls';
 import { Card } from '../ui/Card';
@@ -37,9 +38,11 @@ function fraudDetails(log: AuditLogEntry): string | null {
 
 /** Журнал аудита ИБ: понятные названия действий и подсветка антифрод-срабатываний. */
 export function AuditLogPanel() {
-  const audit = useAuditLogs();
+  const { can } = useRole();
+  const allowed = can('audit:read');
+  const audit = useAuditLogs(allowed);
   const [onlyFraud, setOnlyFraud] = useState(false);
-  const all = audit.data ?? [];
+  const all = allowed ? (audit.data ?? []) : [];
   const fraudCount = all.filter((log) => isAntifraud(log.action)).length;
   const logs = onlyFraud ? all.filter((log) => isAntifraud(log.action)) : all;
 
@@ -53,17 +56,19 @@ export function AuditLogPanel() {
         Неизменяемый след действий операторов, правок паспортов, показаний и справочников
       </p>
 
-      {audit.isError && (
+      {!allowed && (
+        <p className="mt-3 rounded-lg bg-post-light px-3 py-2 text-xs text-post-navy">
+          Журнал аудита доступен ролям «Администратор» и «Служба эксплуатации / СБ / ИТ». Переключите
+          роль в шапке.
+        </p>
+      )}
+      {allowed && audit.isError && (
         <div className="mt-3 rounded-xl border border-blue-200 bg-post-light p-3 text-xs text-post-navy">
-          {errorMessage(
-            audit.error,
-            'Журнал аудита доступен ролям «Администратор» и «Служба эксплуатации / СБ / ИТ».',
-          )}{' '}
-          Переключите роль в шапке, чтобы увидеть журнал.
+          {errorMessage(audit.error, 'Не удалось загрузить журнал аудита.')}
         </div>
       )}
 
-      {audit.isSuccess && (
+      {allowed && audit.isSuccess && (
         <CheckboxField
           className="mt-3"
           label={`Только антифрод (${fraudCount})`}
@@ -106,7 +111,7 @@ export function AuditLogPanel() {
             </div>
           );
         })}
-        {audit.isSuccess && logs.length === 0 && (
+        {allowed && audit.isSuccess && logs.length === 0 && (
           <EmptyState
             title={onlyFraud ? 'Антифрод-срабатываний нет' : 'Записей в журнале аудита пока нет'}
           />
