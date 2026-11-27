@@ -6,14 +6,17 @@ import { Button } from '../components/ui/Button';
 import { useRole } from '../lib/role';
 import { OfficePassport } from '../components/office/OfficePassport';
 import { PageHeader } from '../components/layout/PageHeader';
-import { EfficiencyBadge } from '../components/ui/Badges';
+import { Badge, EfficiencyBadge } from '../components/ui/Badges';
+import { ScoreValue } from '../components/ui/Score';
 import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Field';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { useDebounced } from '../hooks/useDebounced';
 import { useOffices } from '../hooks/queries';
 import { errorMessage } from '../lib/errors';
-import { formatRub } from '../lib/format';
+import { formatNumber, formatRub } from '../lib/format';
+import { OWNERSHIP_LABELS, labelOf } from '../lib/labels';
+import { COMPLETENESS_MIN } from '../lib/score';
 
 export function RegistryPage() {
   const navigate = useNavigate();
@@ -85,13 +88,25 @@ export function RegistryPage() {
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-post-navy">
-                    ОПС {office.postal_code} — {office.name}
-                  </span>
+                  <span className="font-bold text-post-navy">{office.name}</span>
                   <EfficiencyBadge value={office.efficiency_class} />
                 </div>
                 <p className="mt-1 text-xs text-slate-500">{office.address}</p>
-                <div className="mt-2 flex flex-wrap gap-3 text-xs text-slate-700">
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {office.ownership_type && (
+                    <Badge>{labelOf(OWNERSHIP_LABELS, office.ownership_type)}</Badge>
+                  )}
+                  {office.passport_completeness_pct !== undefined &&
+                    office.passport_completeness_pct < COMPLETENESS_MIN && (
+                      <Badge tone="amber">
+                        Паспорт {formatNumber(office.passport_completeness_pct, 0)}%
+                      </Badge>
+                    )}
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-700">
+                  <span className="inline-flex items-center gap-1">
+                    Индекс <ScoreValue score={office.efficiency_score} />
+                  </span>
                   <span>Площадь: {office.area_sqm} м²</span>
                   <span>{office.specific_kwh_per_sqm.toFixed(1)} кВт·ч/м²</span>
                   <span>{office.cost_per_visitor_rub.toFixed(1)} ₽/посет.</span>

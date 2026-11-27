@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
 import { useBenchmark, useOffice } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
 import { formatDate, formatNumber } from '../../lib/format';
@@ -7,11 +6,12 @@ import {
   EQUIPMENT_CATEGORY_LABELS,
   EQUIPMENT_CONDITION_LABELS,
   HEATING_SOURCE_LABELS,
+  OWNERSHIP_LABELS,
   WALL_MATERIAL_LABELS,
   WINDOW_TYPE_LABELS,
   labelOf,
 } from '../../lib/labels';
-import { EfficiencyBadge } from '../ui/Badges';
+import { Badge, EfficiencyBadge } from '../ui/Badges';
 import { Card } from '../ui/Card';
 import { ErrorState, Skeleton } from '../ui/States';
 import { Bot, Pencil, Plus } from 'lucide-react';
@@ -22,6 +22,11 @@ import { useRole } from '../../lib/role';
 import { EquipmentFormModal } from '../forms/EquipmentFormModal';
 import { OfficeFormModal } from '../forms/OfficeFormModal';
 import { Button } from '../ui/Button';
+import { LightDot } from '../ui/Score';
+import { COMPLETENESS_MIN } from '../../lib/score';
+import { CustomFieldsView } from './CustomFieldsView';
+import { EfficiencyLevels } from './EfficiencyLevels';
+import { OfficeTasks } from './OfficeTasks';
 
 type TabKey = 'building' | 'plan' | 'equipment' | 'meters' | 'twins' | 'maintenance' | 'custom';
 
@@ -31,8 +36,8 @@ const TABS: ReadonlyArray<readonly [TabKey, string]> = [
   ['equipment', 'Оборудование и теплоотдача'],
   ['meters', 'Счётчики и показания'],
   ['twins', 'Сравнение с «близнецами»'],
-  ['maintenance', 'Журнал ТО и уборок'],
-  ['custom', 'Кастомные поля'],
+  ['maintenance', 'Работы и поверки'],
+  ['custom', 'Дополнительные поля'],
 ];
 
 function InfoTile({ label, children }: { label: string; children: ReactNode }) {
@@ -49,7 +54,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
   const [tab, setTab] = useState<TabKey>('building');
   const officeQuery = useOffice(officeId);
   const benchmarkQuery = useBenchmark(officeId);
-  const { can } = useRole();
+  const { can, inScope } = useRole();
   const askAi = useAskAi();
   const [editOpen, setEditOpen] = useState(false);
   const [equipmentOpen, setEquipmentOpen] = useState(false);
@@ -76,6 +81,10 @@ export function OfficePassport({ officeId }: { officeId: number }) {
     );
   }
 
+  const editable = inScope(office);
+  const completeness = office.passport_completeness_pct;
+  const lowCompleteness = completeness !== undefined && completeness < COMPLETENESS_MIN;
+
   return (
     <Card className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
@@ -83,12 +92,26 @@ export function OfficePassport({ officeId }: { officeId: number }) {
           <span className="text-xs font-semibold uppercase tracking-wide text-post-blue">
             Цифровой энергопаспорт объекта
           </span>
-          <h2 className="text-lg font-bold text-slate-900">
-            ОПС {office.postal_code} • {office.name}
-          </h2>
+          <h2 className="text-lg font-bold text-slate-900">{office.name}</h2>
           <p className="text-xs text-slate-500">
-            {office.region_name} • {office.address}
+            {office.ufps_name ?? office.region_name} • {office.address}
           </p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {office.ownership_type && (
+              <Badge tone="blue">{labelOf(OWNERSHIP_LABELS, office.ownership_type)}</Badge>
+            )}
+            {completeness !== undefined && (
+              <Badge tone={lowCompleteness ? 'amber' : 'green'}>
+                Паспорт заполнен на {formatNumber(completeness, 0)}%
+              </Badge>
+            )}
+            {office.efficiency_score !== undefined && (
+              <Badge className="gap-1.5">
+                <LightDot score={office.efficiency_score} />
+                Индекс {formatNumber(office.efficiency_score, 0)} из 100
+              </Badge>
+            )}
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -101,7 +124,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
           >
             Спросить ИИ
           </Button>
-          {can('office:edit') && (
+          {can('office:edit') && editable && (
             <Button
               variant="secondary"
               size="sm"
@@ -114,6 +137,13 @@ export function OfficePassport({ officeId }: { officeId: number }) {
           <EfficiencyBadge value={office.efficiency_class} prefix="Энергокласс" large />
         </div>
       </div>
+
+      {lowCompleteness && (
+        <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+          Паспорт заполнен меньше чем на {COMPLETENESS_MIN}%: норма расхода рассчитывается менее
+          достоверно. Дозаполните карточку.
+        </p>
+      )}
 
       <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-3">
         {TABS.map(([key, label]) => (
@@ -133,6 +163,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
       </div>
 
       {tab === 'building' && (
+        <div className="space-y-4">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <InfoTile label="Стены и окна">
             {labelOf(WALL_MATERIAL_LABELS, office.wall_material)} •{' '}
@@ -149,6 +180,16 @@ export function OfficePassport({ officeId }: { officeId: number }) {
           </InfoTile>
           <InfoTile label="Посетителей / мес">{formatNumber(office.monthly_visitors)}</InfoTile>
           <InfoTile label="Ответственный">{office.responsible_name ?? 'Не указан'}</InfoTile>
+          <InfoTile label="Размещение">
+            {labelOf(OWNERSHIP_LABELS, office.ownership_type, 'Не указано')}
+          </InfoTile>
+          <InfoTile label="Поставщик тепла (ТСО)">{office.tso_name || 'Не указан'}</InfoTile>
+          <InfoTile label="Договор ТСО">{office.tso_contract_number || 'Не указан'}</InfoTile>
+          <InfoTile label="График подачи / обратки">
+            {office.tso_temp_schedule ? `${office.tso_temp_schedule} °C` : 'Не указан'}
+          </InfoTile>
+        </div>
+        <EfficiencyLevels office={office} />
         </div>
       )}
 
@@ -180,7 +221,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
           {(office.equipment ?? []).length === 0 && (
             <p className="py-3 text-center text-slate-400">Оборудование в паспорте не указано</p>
           )}
-          {can('equipment:add') && (
+          {can('equipment:add') && editable && (
             <div className="mt-3">
               <Button
                 variant="secondary"
@@ -229,26 +270,9 @@ export function OfficePassport({ officeId }: { officeId: number }) {
         </div>
       )}
 
-      {tab === 'maintenance' && (
-        <div className="rounded-xl border border-slate-200 p-3.5 text-xs text-slate-600">
-          Работы, уборки и поверки отделения ведутся в разделе{' '}
-          <Link to="/maintenance" className="font-semibold text-post-blue hover:underline">
-            «6. Календарь ТО, уборок и поверок»
-          </Link>
-          .
-        </div>
-      )}
+      {tab === 'maintenance' && <OfficeTasks officeId={office.id} />}
 
-      {tab === 'custom' && (
-        <div className="rounded-xl border border-slate-200 p-3.5 text-xs">
-          <div className="font-semibold uppercase text-slate-500">
-            Пользовательские поля (JSONB / No-Code)
-          </div>
-          <pre className="mt-2 overflow-x-auto rounded-lg bg-slate-50 p-2.5 text-[11px] text-slate-700">
-            {JSON.stringify(office.custom_fields ?? {}, null, 2)}
-          </pre>
-        </div>
-      )}
+      {tab === 'custom' && <CustomFieldsView values={office.custom_fields ?? {}} />}
 
       {editOpen && <OfficeFormModal office={office} onClose={() => setEditOpen(false)} />}
       {equipmentOpen && (

@@ -38,7 +38,7 @@ function PreviewTile({ label, value, hint }: { label: string; value: string; hin
  * Принимает результат распознавания фото (OCR) и подставляет его в поля.
  */
 export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
-  const { can } = useRole();
+  const { can, inScope } = useRole();
   const toast = useToast();
   const offices = useOffices();
   const createReading = useCreateReading();
@@ -50,6 +50,8 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
   const [nightShare, setNightShare] = useState('20');
   const [outdoorTemp, setOutdoorTemp] = useState('');
   const [indoorTemp, setIndoorTemp] = useState('');
+  const [supplyTemp, setSupplyTemp] = useState('');
+  const [returnTemp, setReturnTemp] = useState('');
   const [replacement, setReplacement] = useState(false);
   const [source, setSource] = useState<ReadingSource>('manual');
   const [saved, setSaved] = useState<MeterReading | null>(null);
@@ -192,6 +194,9 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
         ...(isElectricity ? { night_share_pct: parseNumber(nightShare) ?? 20 } : {}),
         outdoor_temp_c: parseNumber(outdoorTemp),
         indoor_temp_c: parseNumber(indoorTemp),
+        ...(isHeat
+          ? { supply_temp_c: parseNumber(supplyTemp), return_temp_c: parseNumber(returnTemp) }
+          : {}),
         source,
         is_meter_replacement: replacement,
       },
@@ -220,7 +225,7 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
     );
   }
 
-  const officeOptions = (offices.data ?? []).map((o) => ({
+  const officeOptions = (offices.data ?? []).filter(inScope).map((o) => ({
     value: String(o.id),
     label: `${o.postal_code} — ${o.name}`,
   }));
@@ -305,14 +310,29 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
             />
           </Field>
           {isHeat && (
-            <Field label="Температура в зале, °C" hint="Для выявления перетопа и недотопа">
-              <Input
-                type="number"
-                step="any"
-                value={indoorTemp}
-                onChange={(e) => setIndoorTemp(e.target.value)}
-              />
-            </Field>
+            <>
+              <Field label="Температура в зале, °C" hint="Для выявления перетопа и недотопа">
+                <Input
+                  type="number"
+                  step="any"
+                  value={indoorTemp}
+                  onChange={(e) => setIndoorTemp(e.target.value)}
+                />
+              </Field>
+              <Field
+                label="Подача, °C"
+                hint={
+                  office.data?.tso_temp_schedule
+                    ? `По договору ТСО: ${office.data.tso_temp_schedule} °C`
+                    : 'Температура воды на вводе, необязательно'
+                }
+              >
+                <Input type="number" step="any" value={supplyTemp} onChange={(e) => setSupplyTemp(e.target.value)} />
+              </Field>
+              <Field label="Обратка, °C" hint="Необязательно">
+                <Input type="number" step="any" value={returnTemp} onChange={(e) => setReturnTemp(e.target.value)} />
+              </Field>
+            </>
           )}
         </div>
 

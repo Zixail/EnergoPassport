@@ -13,7 +13,7 @@ import {
 } from 'recharts';
 import type { PostOfficeDetail, TwinBenchmarkResponse } from '../../api/types';
 import { formatNumber, formatPeriodShort, formatRub } from '../../lib/format';
-import { RESOURCE_LABELS, labelOf } from '../../lib/labels';
+import { RESOURCE_LABELS, labelOf, humanizeCodes } from '../../lib/labels';
 import { Badge, EfficiencyBadge } from '../ui/Badges';
 
 const RESOURCE_UNITS: Record<string, string> = {
@@ -72,7 +72,7 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
 
   return (
     <div className="space-y-5 text-xs">
-      <div className="font-semibold text-post-navy">{benchmark.cohort_description}</div>
+      <div className="font-semibold text-post-navy">{humanizeCodes(benchmark.cohort_description)}</div>
 
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {benchmark.metrics_comparison.map((metric) => {
