@@ -29,7 +29,7 @@ import { formatNumber, formatPeriod, formatPeriodShort, formatRub } from '../lib
 import { RESOURCE_LABELS, labelOf } from '../lib/labels';
 
 const MAX_OFFICES = 4;
-const SERIES_COLORS = ['#0055A5', '#10b981', '#f59e0b', '#be123c'];
+const SERIES_COLORS = ['#1928DC', '#10b981', '#f59e0b', '#be123c'];
 const RESOURCES = ['heat', 'electricity', 'cold_water', 'hot_water', 'gas'];
 
 /** `ОПС № 101001 Москва (Чистые пруды)` → `101001 Чистые пруды` */

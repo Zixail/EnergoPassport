@@ -130,7 +130,7 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
                 type="linear"
                 dataKey="fact"
                 name="Факт"
-                stroke="#0055A5"
+                stroke="#1928DC"
                 strokeWidth={2.5}
                 dot={{ r: 3 }}
               />
@@ -148,7 +148,7 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
                 type="linear"
                 dataKey="normalized"
                 name="Факт при стандартной погоде (ГСОП 600)"
-                stroke="#19376D"
+                stroke="#2B2D34"
                 strokeWidth={1.5}
                 strokeDasharray="5 4"
                 dot={false}

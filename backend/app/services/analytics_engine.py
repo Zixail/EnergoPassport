@@ -2099,13 +2099,13 @@ def build_anomaly_act_html(db: Session, anomaly: Anomaly) -> str:
   <meta charset="utf-8" />
   <title>Акт {esc['act_number']} — ОПС {esc['postal_code']}</title>
   <style>
-    body {{ font-family: Arial, sans-serif; color: #1f2937; margin: 32px; line-height: 1.45; }}
-    h1 {{ font-size: 18px; color: #0055a5; margin-bottom: 4px; }}
-    h2 {{ font-size: 14px; color: #003870; margin-top: 20px; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; }}
-    .meta {{ font-size: 13px; color: #475569; margin-bottom: 16px; }}
+    body {{ font-family: 'Golos Text', Arial, sans-serif; color: #2B2D34; margin: 32px; line-height: 1.45; }}
+    h1 {{ font-size: 18px; color: #1928DC; margin-bottom: 4px; }}
+    h2 {{ font-size: 14px; color: #121D9E; margin-top: 20px; border-bottom: 1px solid #E1E0E2; padding-bottom: 4px; }}
+    .meta {{ font-size: 13px; color: #504F55; margin-bottom: 16px; }}
     table {{ width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }}
-    th, td {{ border: 1px solid #cbd5e1; padding: 6px 10px; text-align: left; vertical-align: top; }}
-    th {{ background: #f1f5f9; width: 38%; }}
+    th, td {{ border: 1px solid #E1E0E2; padding: 6px 10px; text-align: left; vertical-align: top; }}
+    th {{ background: #F6F7F9; width: 38%; }}
     .highlight {{ font-weight: bold; color: #b91c1c; }}
     .signs {{ margin-top: 32px; display: flex; justify-content: space-between; gap: 24px; font-size: 13px; }}
     .sign-box {{ width: 48%; border-top: 1px solid #475569; padding-top: 6px; }}

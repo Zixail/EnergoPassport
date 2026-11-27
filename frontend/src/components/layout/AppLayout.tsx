@@ -97,8 +97,8 @@ export function AppLayout() {
 
   return (
     <AiContext.Provider value={aiValue}>
-      <div className="flex min-h-screen flex-col bg-post-surface text-slate-900">
-        {/* Фирменная шапка Почты России (#0055A5) */}
+      <div className="flex min-h-screen flex-col bg-post-surface text-post-black">
+        {/* Фирменная шапка Почты России (POST DIGITAL BLUE #1928DC) */}
         <header className="z-30 bg-post-blue text-white shadow-md sm:sticky sm:top-0">
           <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3 lg:px-6">
             <div className="flex min-w-0 items-center gap-2 sm:gap-3">
@@ -233,7 +233,7 @@ export function AppLayout() {
               <X className="h-5 w-5" />
             </button>
 
-            <div className="mb-4 rounded-xl border border-amber-200/60 bg-post-warm p-3">
+            <div className="mb-4 rounded-xl border border-post-craftDark/50 bg-post-warm p-3">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-post-navy">
                 {user ? 'Вы вошли' : 'Демо-режим'}
               </div>
