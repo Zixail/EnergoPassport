@@ -80,10 +80,10 @@ export const CLIMATE_DESCRIPTIONS: Record<string, string> = {
 };
 
 export const TASK_TYPE_LABELS: Record<string, string> = {
-  cleaning: 'Уборка',
+  repair: 'Ремонт',
   maintenance: 'Плановое ТО',
   verification: 'Поверка счётчика',
-  repair: 'Ремонт',
+  cleaning: 'Уборка',
 };
 
 export const TASK_STATUS_LABELS: Record<string, string> = {
@@ -137,6 +137,12 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   seed_initialized: 'Загружены демонстрационные данные',
   antifraud_reading_tampering: 'Антифрод: подозрительная правка показаний',
   antifraud_fast_closure: 'Антифрод: слишком быстрое закрытие работы',
+  anomaly_status_updated: 'Изменён статус аномалии',
+  anomaly_act_exported: 'Выгружен Акт по аномалии',
+  tariff_created: 'Добавлен тариф',
+  tariff_changed: 'Изменён тариф',
+  verification_reminder_created: 'Создано напоминание о поверке',
+  verification_reminder_overdue: 'Поверка просрочена',
 };
 
 export const AUDIT_ENTITY_LABELS: Record<string, string> = {
@@ -147,7 +153,20 @@ export const AUDIT_ENTITY_LABELS: Record<string, string> = {
   dictionary: 'справочник',
   resource_type: 'вид ресурса',
   custom_field_def: 'поле',
+  anomaly: 'аномалия',
+  tariff: 'тариф',
   user: 'пользователь',
+};
+
+export const OWNERSHIP_LABELS: Record<string, string> = {
+  own_building: 'Собственное здание',
+  rented_mkd: 'Аренда / жилой МКД',
+};
+
+/** Пользовательские поля из демо-данных, для которых нет определения в справочнике. */
+export const KNOWN_CUSTOM_FIELD_LABELS: Record<string, string> = {
+  has_accessible_ramp: 'Пандус для маломобильных посетителей',
+  tso_contract_number: 'Номер договора с ТСО',
 };
 
 export const READING_SOURCE_LABELS: Record<string, string> = {
@@ -186,3 +205,22 @@ export const CLASS_COLORS: Record<EfficiencyClass, string> = {
   D: '#ef4444',
   E: '#be123c',
 };
+
+/** Коды, которые бэкенд вставляет в готовые тексты (когорта близнецов, ответы ИИ). */
+const CODES_IN_TEXT: Record<string, string> = Object.fromEntries(
+  Object.entries({
+    ...OFFICE_TYPE_LABELS,
+    ...WALL_MATERIAL_LABELS,
+    ...WINDOW_TYPE_LABELS,
+    ...HEATING_SOURCE_LABELS,
+    ...RESOURCE_LABELS,
+    ...OWNERSHIP_LABELS,
+  }).map(([code, label]) => [code, label.toLowerCase()]),
+);
+
+const CODE_PATTERN = new RegExp(`\\b(${Object.keys(CODES_IN_TEXT).join('|')})\\b`, 'g');
+
+/** `urban_standard (стены: brick)` → `городское стандартное (стены: кирпич)` */
+export function humanizeCodes(text: string): string {
+  return text.replace(CODE_PATTERN, (code) => CODES_IN_TEXT[code] ?? code);
+}

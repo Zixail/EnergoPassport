@@ -11,7 +11,7 @@ import {
 } from '../api/client';
 import type { RoleCode, UserProfile } from '../api/types';
 import { useToast } from '../components/ui/Toast';
-import { can as canRole, type Action } from './permissions';
+import { can as canRole, isOfficeInScope, type Action } from './permissions';
 
 interface RoleContextValue {
   role: RoleCode;
@@ -21,6 +21,8 @@ interface RoleContextValue {
   login: (username: string, password: string) => Promise<UserProfile>;
   logout: () => void;
   can: (action: Action) => boolean;
+  /** Входит ли отделение в зону ответственности вошедшего пользователя. */
+  inScope: (office: { id: number; region_id: number }) => boolean;
 }
 
 const RoleContext = createContext<RoleContextValue | null>(null);
@@ -86,7 +88,15 @@ export function RoleProvider({ children }: { children: ReactNode }) {
 
   const role = user?.role ?? demoRole;
   const value = useMemo<RoleContextValue>(
-    () => ({ role, user, setRole, login, logout, can: (action) => canRole(role, action) }),
+    () => ({
+      role,
+      user,
+      setRole,
+      login,
+      logout,
+      can: (action) => canRole(role, action),
+      inScope: (office) => isOfficeInScope(user, office),
+    }),
     [role, user, setRole, login, logout],
   );
 
