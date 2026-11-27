@@ -144,27 +144,27 @@ export function AiAssistantDrawer({
         onMouseDown={(event) => event.stopPropagation()}
         className="flex h-full w-full max-w-lg flex-col bg-white shadow-2xl"
       >
-        <div className="flex items-center justify-between bg-post-blue px-5 py-4 text-white">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/15">
+        <div className="flex items-center justify-between border-b border-post-border bg-white px-5 py-4 text-post-black">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-post-light text-post-blue">
               <Bot className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold">ИИ-помощник энергоменеджера</h2>
-              <p className="text-xs text-blue-100">Локальный контур и российские модели</p>
+              <h2 className="text-sm font-bold text-post-black">ИИ-помощник энергоменеджера</h2>
+              <p className="text-xs text-post-metal">Локальный контур и российские модели</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-blue-100 transition hover:bg-white/15 hover:text-white"
+            className="rounded-lg p-1.5 text-post-metal transition hover:bg-post-surface hover:text-post-black"
             aria-label="Закрыть панель ИИ-помощника"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-3 overflow-y-auto bg-post-surface p-4">
+        <div className="flex-1 space-y-3 overflow-y-auto bg-post-canvas p-4">
           {messages.map((msg, index) => (
             <div
               key={msg.id}

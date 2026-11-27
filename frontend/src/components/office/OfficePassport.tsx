@@ -145,16 +145,16 @@ export function OfficePassport({ officeId }: { officeId: number }) {
         </p>
       )}
 
-      <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-3">
+      <div className="flex flex-wrap gap-1 border-b border-post-border pb-2">
         {TABS.map(([key, label]) => (
           <button
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+            className={`rounded-[10px] px-3 py-1.5 text-xs font-medium transition ${
               tab === key
-                ? 'bg-post-blue text-white'
-                : 'bg-post-surface text-slate-600 hover:bg-post-light hover:text-post-navy'
+                ? 'bg-post-light font-bold text-post-navy'
+                : 'text-post-metal hover:bg-post-surface hover:text-post-black'
             }`}
           >
             {label}

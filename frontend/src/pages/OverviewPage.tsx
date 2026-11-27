@@ -66,21 +66,21 @@ export function OverviewPage() {
         <ErrorState message={errorMessage(overview.error)} onRetry={() => void overview.refetch()} />
       )}
 
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Контур ресурсов">
+      <div className="inline-flex flex-wrap gap-1.5 rounded-2xl bg-post-surface p-1.5" role="group" aria-label="Контур ресурсов">
         {CONTOUR_TABS.map((tab) => (
           <button
             key={tab.key}
             type="button"
             aria-pressed={contour === tab.key}
             onClick={() => setContour(tab.key)}
-            className={`rounded-xl border px-4 py-2 text-left transition ${
+            className={`rounded-xl px-4 py-2 text-left transition ${
               contour === tab.key
-                ? 'border-post-blue bg-post-blue text-white shadow-sm'
-                : 'border-slate-200 bg-white text-slate-700 hover:border-post-blue'
+                ? 'bg-white text-post-navy shadow-sm'
+                : 'text-post-metal hover:text-post-black'
             }`}
           >
-            <span className="block text-sm font-semibold">{tab.label}</span>
-            <span className={`block text-[11px] ${contour === tab.key ? 'text-blue-100' : 'text-slate-500'}`}>
+            <span className="block text-sm font-bold">{tab.label}</span>
+            <span className="block text-[11px] text-post-metal">
               {tab.hint}
             </span>
           </button>
@@ -218,7 +218,7 @@ export function OverviewPage() {
                   <Tooltip formatter={(val: number) => [formatRub(val), 'Затраты']} />
                   <Bar dataKey="cost_rub" radius={[6, 6, 0, 0]} maxBarSize={96}>
                     {costRows.map((row) => (
-                      <Cell key={row.resource_code} fill="#1928DC" />
+                      <Cell key={row.resource_code} fill="#1937FF" />
                     ))}
                   </Bar>
                 </BarChart>

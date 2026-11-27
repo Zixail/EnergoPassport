@@ -130,7 +130,7 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
                 type="linear"
                 dataKey="fact"
                 name="Факт"
-                stroke="#1928DC"
+                stroke="#1937FF"
                 strokeWidth={2.5}
                 dot={{ r: 3 }}
               />

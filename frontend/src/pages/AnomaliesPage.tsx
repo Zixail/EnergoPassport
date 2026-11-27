@@ -57,15 +57,15 @@ export function AnomaliesPage() {
     <div className="space-y-5">
       <PageHeader onRefresh={() => void anomalies.refetch()} refreshing={anomalies.isFetching} />
 
-      <div className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+      <div className="inline-flex flex-wrap gap-1 rounded-2xl bg-post-surface p-1.5">
         <button
           type="button"
           onClick={() => setPageTab('incidents')}
           aria-pressed={pageTab === 'incidents'}
-          className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+          className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
             pageTab === 'incidents'
-              ? 'bg-post-blue text-white shadow-sm'
-              : 'text-slate-600 hover:bg-post-surface hover:text-post-navy'
+              ? 'bg-white text-post-navy shadow-sm'
+              : 'text-post-metal hover:text-post-black'
           }`}
         >
           Инциденты и Акты ({list.length})
@@ -74,10 +74,10 @@ export function AnomaliesPage() {
           type="button"
           onClick={() => setPageTab('whatif')}
           aria-pressed={pageTab === 'whatif'}
-          className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+          className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
             pageTab === 'whatif'
-              ? 'bg-post-blue text-white shadow-sm'
-              : 'text-slate-600 hover:bg-post-surface hover:text-post-navy'
+              ? 'bg-white text-post-navy shadow-sm'
+              : 'text-post-metal hover:text-post-black'
           }`}
         >
           Симулятор окупаемости («Что если»)

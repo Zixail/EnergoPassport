@@ -5,7 +5,16 @@
 @layer base {
   body {
     font-family: 'Golos Text', 'Golos', system-ui, -apple-system, sans-serif;
-    background-color: #F6F7F9;
-    color: #2B2D34;
+    background-color: #F6F6FC;
+    color: #252630;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.02em;
+    color: #252630;
   }
 }
