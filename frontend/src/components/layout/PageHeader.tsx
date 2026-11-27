@@ -18,8 +18,10 @@ export function PageHeader({ onRefresh, refreshing = false, actions }: PageHeade
   return (
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">{item?.title}</h1>
-        <p className="text-sm text-slate-500">{item?.subtitle}</p>
+        <h1 className="text-2xl font-bold tracking-[-0.025em] text-post-black sm:text-[28px] sm:leading-[34px]">
+          {item?.title}
+        </h1>
+        <p className="mt-0.5 text-sm text-post-metal">{item?.subtitle}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {actions}
