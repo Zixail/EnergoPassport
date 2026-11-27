@@ -10,14 +10,6 @@ const CARD_TONES: Record<CardTone, string> = {
   amber: 'border-amber-200/70 bg-amber-50/50',
 };
 
-const LABEL_TONES: Record<CardTone, string> = {
-  default: 'text-post-metal',
-  blue: 'text-post-navy',
-  green: 'text-emerald-800',
-  red: 'text-rose-800',
-  amber: 'text-amber-900',
-};
-
 const VALUE_TONES: Record<CardTone, string> = {
   default: 'text-post-black',
   blue: 'text-post-navy',
@@ -71,11 +63,11 @@ interface StatCardProps {
   tone?: CardTone;
 }
 
-/** Плитка КПЭ в духе pochta.ru/business: воздух, крупная цифра Golos Bold и спокойная подпись. */
+/** Плитка КПЭ в духе pochta.ru/business: чистая белая поверхность, крупная цифра Golos Bold и спокойная подпись. */
 export function StatCard({ label, value, hint, tone = 'default' }: StatCardProps) {
   return (
-    <Card tone={tone} padding="sm" className="flex flex-col justify-between">
-      <div className={`text-xs font-medium ${LABEL_TONES[tone]}`}>{label}</div>
+    <Card tone="default" padding="sm" className="flex flex-col justify-between">
+      <div className="text-xs font-medium text-post-metal">{label}</div>
       <div className={`mt-1.5 text-[26px] font-bold leading-tight tracking-[-0.025em] tabular-nums ${VALUE_TONES[tone]}`}>
         {value}
       </div>

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Bot, ClipboardPlus, FileDown, ShieldAlert } from 'lucide-react';
+import { ClipboardPlus, FileDown, MessageSquareText, ShieldAlert } from 'lucide-react';
 import { useAskAi } from '../ai/AiContext';
 import { Link } from 'react-router-dom';
 import { downloadAnomalyAct } from '../../api/client';
@@ -194,7 +194,7 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
           <Button
             variant="ghost"
             size="sm"
-            icon={<Bot className="h-3.5 w-3.5" />}
+            icon={<MessageSquareText className="h-3.5 w-3.5" />}
             onClick={() =>
               askAi(
                 `Почему в ОПС ${item.postal_code} выявлено «${labelOf(ANOMALY_CODE_LABELS, item.anomaly_code)}» и что делать?`,
@@ -202,7 +202,7 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
               )
             }
           >
-            Спросить ИИ
+            Разбор
           </Button>
         </div>
       </div>

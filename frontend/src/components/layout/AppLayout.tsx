@@ -1,9 +1,8 @@
 import { Suspense, useCallback, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useMatch } from 'react-router-dom';
-import { Bot, Download, LogIn, LogOut, Menu, UserCheck, X } from 'lucide-react';
+import { Download, LogIn, LogOut, Menu, MessageSquareText, X } from 'lucide-react';
 import { downloadReadingsExport } from '../../api/client';
 import { DEMO_ROLES, type RoleCode } from '../../api/types';
-import { useHealth } from '../../hooks/queries';
 import { cleanDisplayText } from '../../lib/format';
 import { useRole } from '../../lib/role';
 import { AiAssistantDrawer } from '../AiAssistantDrawer';
@@ -17,13 +16,12 @@ import { MobileTabBar } from './MobileTabBar';
 import { NAV_ITEMS, type NavItem } from './nav';
 
 const HEADER_BUTTON =
-  'inline-flex items-center gap-1.5 rounded-[8px] bg-post-surface px-3 py-2 text-xs font-medium text-post-black transition hover:bg-[#E4E6F5]';
+  'inline-flex min-h-[36px] items-center gap-1.5 rounded-[8px] bg-post-surface px-3 py-1.5 text-xs font-medium text-post-black transition hover:bg-[#E4E6F5]';
 
-/** Общий каркас: фирменная шапка, навигация, рабочая область и панель ИИ-помощника. */
+/** Общий каркас в эстетике портала pochta.ru: чистая белая шапка, лаконичное меню и рабочая область. */
 export function AppLayout() {
   const { role, user, setRole, logout, can } = useRole();
   const toast = useToast();
-  const health = useHealth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [aiRequest, setAiRequest] = useState<AiAskRequest | null>(null);
@@ -44,19 +42,7 @@ export function AppLayout() {
   const closeAi = useCallback(() => setAiDrawerOpen(false), []);
 
   const activeRoleMeta = DEMO_ROLES.find((r) => r.code === role) ?? DEMO_ROLES[3];
-  const apiOk = health.data?.status === 'ok';
   const canExport = can('export:readings');
-  const llmContourLabel = useMemo(() => {
-    const p = health.data?.llm_provider ?? '';
-    if (!p || p === 'local_fallback' || p === 'local_analytics_fallback') {
-      return 'Автономный контур';
-    }
-    if (p === 'gigachat') return 'GigaChat';
-    if (p === 'yandexgpt') return 'YandexGPT';
-    if (p === 'deepseek') return 'DeepSeek';
-    if (p === 'ollama') return 'Ollama';
-    return p;
-  }, [health.data?.llm_provider]);
 
   const handleExport = () => {
     downloadReadingsExport({ format: 'xlsx' }).catch((err: unknown) =>
@@ -73,24 +59,17 @@ export function AppLayout() {
         end={item.end}
         onClick={() => setMobileMenuOpen(false)}
         className={({ isActive }) =>
-          `flex w-full items-start gap-3 rounded-2xl px-3.5 py-2.5 text-left transition ${
+          `flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition ${
             isActive
-              ? 'bg-post-light text-post-navy'
-              : 'text-post-black hover:bg-post-surface'
+              ? 'bg-post-light font-semibold text-post-navy'
+              : 'font-medium text-post-black hover:bg-post-surface'
           }`
         }
       >
         {({ isActive }) => (
           <>
-            <Icon className={`mt-0.5 h-5 w-5 shrink-0 ${isActive ? 'text-post-blue' : 'text-post-metal'}`} />
-            <div>
-              <div className={`text-sm leading-snug ${isActive ? 'font-bold text-post-navy' : 'font-medium text-post-black'}`}>
-                {item.title}
-              </div>
-              <div className="text-xs text-post-metal">
-                {item.subtitle}
-              </div>
-            </div>
+            <Icon className={`h-[18px] w-[18px] shrink-0 ${isActive ? 'text-post-blue' : 'text-post-metal'}`} />
+            <span className="truncate">{item.title}</span>
           </>
         )}
       </NavLink>
@@ -100,7 +79,6 @@ export function AppLayout() {
   return (
     <AiContext.Provider value={aiValue}>
       <div className="flex min-h-screen flex-col bg-post-canvas text-post-black">
-        {/* Светлая фирменная шапка в стиле pochta.ru и pochta.ru/business */}
         <header className="z-30 bg-white text-post-black shadow-header sm:sticky sm:top-0">
           <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-4 sm:py-3.5 lg:px-6">
             <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
@@ -115,32 +93,16 @@ export function AppLayout() {
 
               <Logo />
               <span aria-hidden="true" className="h-5 w-px shrink-0 bg-post-inputBorder" />
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-[16px] font-bold tracking-[-0.02em] text-post-black sm:text-[18px]">
-                    ЭнергоПаспорт
-                  </span>
-                  <span className="hidden rounded-full bg-post-light px-2.5 py-0.5 text-[11px] font-medium text-post-navy md:inline-block">
-                    261-ФЗ • ИСО 50001
-                  </span>
-                </div>
-              </div>
+              <span className="truncate text-[16px] font-bold tracking-[-0.02em] text-post-black sm:text-[18px]">
+                ЭнергоПаспорт
+              </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {/* Индикатор связи с API */}
-              <div
-                className="hidden items-center gap-1.5 rounded-[8px] bg-post-surface px-2.5 py-2 text-xs text-post-metal xl:flex"
-                title="Статус сервера и контура ИИ (/api/v1/health)"
-              >
-                <span className={`h-2 w-2 rounded-full ${apiOk ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                <span>{apiOk ? `Онлайн • ${llmContourLabel}` : 'Сервер недоступен'}</span>
-              </div>
-
               {user ? (
                 <>
                   <span
-                    className="hidden max-w-[220px] truncate rounded-[8px] bg-post-surface px-3 py-2 text-xs text-post-black md:inline"
+                    className="hidden max-w-[240px] truncate rounded-[8px] bg-post-surface px-3 py-2 text-xs text-post-black md:inline"
                     title={cleanDisplayText(user.full_name)}
                   >
                     <b>{cleanDisplayText(user.full_name) || user.username}</b> · {activeRoleMeta.label}
@@ -152,15 +114,13 @@ export function AppLayout() {
                 </>
               ) : (
                 <>
-                  {/* Переключатель 5 ролей (X-Demo-Role) */}
-                  <label className="flex items-center gap-1.5 rounded-[8px] bg-post-surface px-2.5 py-1.5 text-xs">
-                    <UserCheck className="h-4 w-4 shrink-0 text-post-navy" />
+                  <label className="flex min-h-[36px] items-center gap-1.5 rounded-[8px] bg-post-surface px-2.5 py-1 text-xs">
                     <span className="hidden text-post-metal md:inline">Роль:</span>
                     <select
                       aria-label="Демо-роль"
                       value={role}
                       onChange={(e) => setRole(e.target.value as RoleCode)}
-                      className="max-w-[150px] rounded-[6px] bg-white px-2 py-1 text-xs font-medium text-post-black shadow-sm focus:outline-none sm:max-w-none"
+                      className="max-w-[160px] rounded-[6px] bg-transparent py-1 pr-1 text-xs font-medium text-post-black focus:outline-none sm:max-w-none"
                     >
                       {DEMO_ROLES.map((item) => (
                         <option key={item.code} value={item.code}>
@@ -181,7 +141,6 @@ export function AppLayout() {
                 </>
               )}
 
-              {/* Выгрузка для 1С */}
               <Button
                 variant="secondary"
                 size="sm"
@@ -193,25 +152,24 @@ export function AppLayout() {
                     : 'Выгрузка недоступна для выбранной роли'
                 }
                 icon={<Download className="h-4 w-4" />}
-                className="hidden sm:inline-flex"
+                className="hidden min-h-[36px] sm:inline-flex"
               >
-                Excel / 1С
+                Выгрузка 1С
               </Button>
 
               <button
                 type="button"
                 onClick={() => setAiDrawerOpen(true)}
-                aria-label="ИИ-помощник"
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[8px] bg-post-blue px-3.5 py-2 text-xs font-medium text-white transition hover:bg-post-navy active:bg-post-active"
+                aria-label="Ассистент"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[8px] bg-post-blue px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-post-navy active:bg-post-active"
               >
-                <Bot className="h-4 w-4" />
-                <span className="hidden sm:inline">ИИ-помощник</span>
+                <MessageSquareText className="h-4 w-4" />
+                <span className="hidden sm:inline">Помощник</span>
               </button>
             </div>
           </div>
         </header>
 
-        {/* Основной каркас: боковая панель + рабочая область */}
         <div className="mx-auto flex w-full max-w-[1440px] flex-1">
           {mobileMenuOpen && (
             <div
@@ -222,7 +180,7 @@ export function AppLayout() {
           <aside
             className={`${
               mobileMenuOpen ? 'block' : 'hidden'
-            } fixed inset-y-0 left-0 z-40 w-72 overflow-y-auto border-r border-post-border bg-white p-4 shadow-lg lg:static lg:z-auto lg:block lg:w-72 lg:shrink-0 lg:overflow-visible lg:shadow-none`}
+            } fixed inset-y-0 left-0 z-40 w-64 overflow-y-auto border-r border-post-border bg-white px-3 py-4 shadow-lg lg:static lg:z-auto lg:block lg:w-60 lg:shrink-0 lg:overflow-visible lg:shadow-none`}
           >
             <button
               type="button"
@@ -233,37 +191,25 @@ export function AppLayout() {
               <X className="h-5 w-5" />
             </button>
 
-            <div className="mb-4 rounded-2xl bg-post-surface p-3.5">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-post-navy">
-                {user ? 'Вы вошли' : 'Демо-режим'}
-              </div>
-              <div className="mt-0.5 text-sm font-bold text-post-black">
-                {user ? cleanDisplayText(user.full_name) : activeRoleMeta.label}
-              </div>
-              <p className="mt-1 text-xs text-post-metal">
-                {user ? activeRoleMeta.label : activeRoleMeta.shortHint}
-              </p>
-            </div>
-
             <nav aria-label="Разделы системы">
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 {NAV_ITEMS.filter((item) => item.group === 'main').map(renderNavLink)}
               </div>
-              <div className="mb-1.5 mt-4 border-t border-post-border pt-3 px-1 text-[11px] font-semibold uppercase tracking-wider text-post-metal">
-                Служебное
+              <div className="mb-1.5 mt-5 border-t border-post-border px-3 pt-4 text-[11px] font-medium text-post-metal">
+                Эксплуатация и учёт
               </div>
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 {NAV_ITEMS.filter((item) => item.group === 'service').map(renderNavLink)}
               </div>
             </nav>
           </aside>
 
-          <main className="min-w-0 flex-1 p-3 pb-24 sm:p-6 sm:pb-24 lg:pb-6">
+          <main className="min-w-0 flex-1 p-3 pb-24 sm:p-6 sm:pb-24 lg:pb-8">
             <Suspense fallback={<Skeleton className="h-64" />}>
               <Outlet />
             </Suspense>
-            <footer className="mt-8 border-t border-slate-200/80 pt-3 text-[11px] text-slate-400">
-              Демонстрационный стенд АО «Почта России» (PostCode Challenge 2.0) • Все адреса, ФИО и договорные реквизиты синтетические
+            <footer className="mt-10 border-t border-post-border pt-3 text-[11px] text-post-metal">
+              АО «Почта России» · Демонстрационный стенд (адреса, ФИО и договорные реквизиты синтетические)
             </footer>
           </main>
         </div>
