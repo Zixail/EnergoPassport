@@ -5,12 +5,16 @@ import { errorMessage } from '../../lib/errors';
 import { formatNumber, formatPeriod, formatRub } from '../../lib/format';
 import { Card, CardTitle } from '../ui/Card';
 import { OptionSelect } from '../ui/Controls';
+import { Input } from '../ui/Field';
 import { ErrorState, Skeleton } from '../ui/States';
 
 const MODES: Array<{ key: CompareMode; label: string }> = [
   { key: 'mom', label: 'Месяц к месяцу' },
   { key: 'yoy', label: 'Год к году' },
 ];
+
+/** Ниже этой доли от базовых затрат считаем, что за месяц внесены не все показания. */
+const PARTIAL_SHARE = 0.5;
 
 /** Тепло — главный контур, поэтому в таблице оно идёт первым. */
 const ORDER = ['heat', 'gas', 'electricity', 'cold_water', 'hot_water'];
@@ -32,13 +36,19 @@ function Delta({ value }: { value?: number | null }) {
 export function PeriodsPanel() {
   const [mode, setMode] = useState<CompareMode>('mom');
   const [regionId, setRegionId] = useState('');
+  const [period, setPeriod] = useState('');
   const regions = useRegions();
   const comparison = usePeriodComparison({
     compare_mode: mode,
+    period: period || undefined,
     region_id: regionId ? Number(regionId) : undefined,
   });
   const data = comparison.data;
   const noBaseline = data !== undefined && data.baseline_total_cost_rub === 0;
+  const partial =
+    data !== undefined &&
+    !noBaseline &&
+    data.current_total_cost_rub < data.baseline_total_cost_rub * PARTIAL_SHARE;
   const rows = [...(data?.by_resource ?? [])].sort(
     (a, b) => ORDER.indexOf(a.resource_code) - ORDER.indexOf(b.resource_code),
   );
@@ -62,6 +72,13 @@ export function PeriodsPanel() {
                 {m.label}
               </button>
             ))}
+            <Input
+              type="month"
+              aria-label="Месяц сравнения"
+              value={period || data?.current_period || ''}
+              onChange={(e) => setPeriod(e.target.value)}
+              className="!w-44 !py-1.5 text-xs"
+            />
             <div className="w-56">
               <OptionSelect
                 aria-label="Регион сравнения периодов"
@@ -93,6 +110,12 @@ export function PeriodsPanel() {
 
       {data && !noBaseline && (
         <>
+          {partial && (
+            <p role="status" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+              За {formatPeriod(data.current_period)} внесена только часть показаний, поэтому сравнение
+              неполное. Выберите предыдущий месяц.
+            </p>
+          )}
           <p className="text-sm text-slate-700">
             Затраты за {formatPeriod(data.current_period)}: <b>{formatRub(data.current_total_cost_rub)}</b>{' '}
             против {formatRub(data.baseline_total_cost_rub)} за {formatPeriod(data.baseline_period)}{' '}

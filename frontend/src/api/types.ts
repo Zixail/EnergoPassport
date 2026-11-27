@@ -586,6 +586,8 @@ export interface PeriodComparisonResponse {
 
 export interface PeriodComparisonParams {
   compare_mode: CompareMode;
+  /** Месяц `YYYY-MM`; без него сервер берёт последний с показаниями. */
+  period?: string;
   region_id?: number;
   office_id?: number;
 }
