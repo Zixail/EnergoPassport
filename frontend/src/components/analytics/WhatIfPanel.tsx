@@ -139,7 +139,7 @@ export function WhatIfPanel() {
           </div>
           <div>
             <div className="text-xs text-slate-500">Окупаемость</div>
-            <div className="text-base font-bold">{result.payback_months.toFixed(1)} мес.</div>
+            <div className="text-base font-bold">{formatNumber(result.payback_months, 1)} мес.</div>
           </div>
           <div>
             <div className="text-xs text-slate-500">
