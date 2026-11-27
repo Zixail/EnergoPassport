@@ -46,6 +46,9 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
   const hasHeat = (office.meters ?? []).some((m) => m.resource_code === 'heat');
   const trendUnit = hasHeat ? 'Гкал' : 'кВт·ч';
   const trendTitle = hasHeat ? 'теплу' : 'электроэнергии';
+  const hasOffSeasonZeros =
+    hasHeat && benchmark.weather_normalized_trend.some((p) => (p.raw_consumption ?? 0) === 0);
+  const isElectricHeating = !hasHeat && office.heating_source === 'electric_heating';
 
   const data = useMemo(
     () =>
@@ -102,9 +105,19 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
       </div>
 
       <div>
-        <div className="mb-1 text-sm font-semibold text-slate-900">
+        <div className="mb-0.5 text-sm font-semibold text-post-black">
           Расход по {trendTitle}: факт, погодная норма и близнецы ({trendUnit})
         </div>
+        {hasOffSeasonZeros && (
+          <p className="mb-2 text-[11px] text-post-metal">
+            Нулевой расход в тёплые месяцы (май — сентябрь) соответствует межотопительному сезону, когда подача тепла от ТСО отключена.
+          </p>
+        )}
+        {isElectricHeating && (
+          <p className="mb-2 text-[11px] text-post-metal">
+            Отделение на электроотоплении (без узла ТСО) — сезонный профиль и норма близнецов рассчитаны по электроэнергии с учётом ГСОП.
+          </p>
+        )}
         <div className="h-72">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={data} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>

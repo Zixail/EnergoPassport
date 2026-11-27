@@ -826,21 +826,61 @@ def build_twin_benchmark(db: Session, office_id: int) -> TwinBenchmarkResponse:
         )
     )
 
-    # Медианная удельная норма близнецов
+    # Медианная удельная норма близнецов (с учётом сезонности и межотопительного периода)
     peer_unit_norms: list[float] = []
+    peer_elec_by_period: dict[str, list[float]] = {}
+    warm_elec_rates: list[float] = []
+
     for p in peers:
+        p_base_t = p.region.base_indoor_temp_c if p.region else 20.0
         for pr in p.readings:
-            if res_code_by_id.get(pr.resource_type_id) == trend_source_code and pr.consumption > 0:
+            rcode_pr = res_code_by_id.get(pr.resource_type_id)
+            if rcode_pr == trend_source_code and pr.consumption > 0:
                 if trend_source_code == "heat":
-                    hdd_p = compute_hdd_month(
-                        pr.outdoor_temp_c,
-                        p.region.base_indoor_temp_c if p.region else 20.0,
-                    )
+                    hdd_p = compute_hdd_month(pr.outdoor_temp_c, p_base_t)
                     peer_unit_norms.append(pr.consumption / (max(1.0, p.area_sqm) * hdd_p))
                 else:
-                    peer_unit_norms.append(pr.consumption / max(1.0, p.area_sqm))
+                    rate_sqm = pr.consumption / max(1.0, p.area_sqm)
+                    peer_elec_by_period.setdefault(pr.period, []).append(rate_sqm)
+                    if pr.outdoor_temp_c is not None and pr.outdoor_temp_c >= 12.0:
+                        warm_elec_rates.append(rate_sqm)
 
-    median_norm = float(median(peer_unit_norms)) if peer_unit_norms else (0.000045 if trend_source_code == "heat" else 10.5)
+    median_norm = (
+        float(median(peer_unit_norms))
+        if peer_unit_norms
+        else (0.000045 if trend_source_code == "heat" else 10.5)
+    )
+
+    # Для ОПС на электроотоплении оцениваем базовую летнюю нагрузку и погодный наклон обогрева по наблюдаемым данным
+    base_elec_sqm = float(median(warm_elec_rates)) if warm_elec_rates else median_norm * 0.65
+    elec_heat_slopes: list[float] = []
+    if trend_source_code == "electricity" and target.heating_source == "electric_heating":
+        ref_offices = [
+            o for o in all_offices if o.id != target.id and o.heating_source == "electric_heating"
+        ] or [target]
+        for eo in ref_offices:
+            eo_base_t = eo.region.base_indoor_temp_c if eo.region else 20.0
+            eo_warm = [
+                r.consumption / max(1.0, eo.area_sqm)
+                for r in eo.readings
+                if res_code_by_id.get(r.resource_type_id) == "electricity"
+                and r.outdoor_temp_c is not None
+                and r.outdoor_temp_c >= 12.0
+                and r.consumption > 0
+            ]
+            eo_base_sqm = float(median(eo_warm)) if eo_warm else base_elec_sqm
+            for r in eo.readings:
+                if (
+                    res_code_by_id.get(r.resource_type_id) == "electricity"
+                    and r.outdoor_temp_c is not None
+                    and r.outdoor_temp_c < 10.0
+                    and r.consumption > 0
+                ):
+                    hdd_eo = compute_hdd_month(r.outdoor_temp_c, eo_base_t)
+                    excess_sqm = max(0.0, (r.consumption / max(1.0, eo.area_sqm)) - eo_base_sqm)
+                    if excess_sqm > 0:
+                        elec_heat_slopes.append(excess_sqm / hdd_eo)
+    elec_heat_slope = float(median(elec_heat_slopes)) if elec_heat_slopes else 0.028
 
     weather_trend: list[WeatherNormalizedPoint] = []
     base_temp = target.region.base_indoor_temp_c if target.region else 20.0
@@ -849,13 +889,34 @@ def build_twin_benchmark(db: Session, office_id: int) -> TwinBenchmarkResponse:
     for tr in trend_readings[-12:]:
         out_t = float(tr.outdoor_temp_c if tr.outdoor_temp_c is not None else 2.0)
         raw_c = round(float(tr.consumption), 3)
+        month_num = int(tr.period.split("-")[1]) if "-" in tr.period and tr.period.split("-")[1].isdigit() else 1
+
         if trend_source_code == "heat":
-            hdd = compute_hdd_month(out_t, base_temp)
-            norm_c = round(raw_c * (std_hdd / hdd), 3)
-            expected_c = round(median_norm * target.area_sqm * hdd, 3)
+            # В летний межотопительный период (T_нар >= +8 °C и нулевой расход ТСО) эталон тоже равен 0 Гкал
+            if raw_c <= 0.0 and out_t >= 8.0:
+                norm_c = 0.0
+                expected_c = 0.0
+            else:
+                hdd = compute_hdd_month(out_t, base_temp)
+                norm_c = round(raw_c * (std_hdd / hdd), 3)
+                expected_c = round(median_norm * target.area_sqm * hdd, 3)
+        elif target.heating_source == "electric_heating":
+            light_k = 1.05 if month_num in (11, 12, 1, 2) else 0.97
+            base_kwh = base_elec_sqm * target.area_sqm * light_k
+            if out_t < 12.0:
+                hdd = compute_hdd_month(out_t, base_temp)
+                expected_c = round(base_kwh + elec_heat_slope * target.area_sqm * hdd, 3)
+                heat_part = max(0.0, raw_c - base_kwh)
+                norm_c = round(base_kwh + heat_part * (std_hdd / hdd), 3)
+            else:
+                ac_kwh = max(0.0, out_t - 20.0) * target.area_sqm * 0.55
+                expected_c = round(base_kwh + ac_kwh, 3)
+                norm_c = raw_c
         else:
+            period_rates = peer_elec_by_period.get(tr.period)
+            period_med = float(median(period_rates)) if period_rates else median_norm
+            expected_c = round(period_med * target.area_sqm, 3)
             norm_c = raw_c
-            expected_c = round(median_norm * target.area_sqm, 3)
 
         weather_trend.append(
             WeatherNormalizedPoint(
