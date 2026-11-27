@@ -1,5 +1,5 @@
 import { useDictionaries } from '../../hooks/queries';
-import { formatDate } from '../../lib/format';
+import { cleanDisplayText, formatDate } from '../../lib/format';
 import { KNOWN_CUSTOM_FIELD_LABELS } from '../../lib/labels';
 
 /** Значения пользовательских полей отделения с понятными названиями. */
@@ -19,7 +19,7 @@ export function CustomFieldsView({ values }: { values: Record<string, unknown> }
       return value ? 'Да' : 'Нет';
     }
     const isDate = definitions.find((d) => d.field_key === key)?.field_type === 'date';
-    return isDate ? formatDate(String(value)) : String(value);
+    return isDate ? formatDate(String(value)) : cleanDisplayText(String(value));
   };
 
   return (

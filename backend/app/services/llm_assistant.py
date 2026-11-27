@@ -603,6 +603,14 @@ def build_energy_context(
             "monthly_visitors": target_office.monthly_visitors,
             "internal_heat_gain_kw": compute_internal_heat_gain_kw(target_office),
             "efficiency_class": metrics["efficiency_class"],
+            "efficiency_score": metrics["efficiency_score"],
+            "heat_efficiency_score": metrics["heat_efficiency_score"],
+            "other_resources_efficiency_score": metrics["other_resources_efficiency_score"],
+            "passport_completeness_pct": metrics["passport_completeness_pct"],
+            "low_data_reliability": metrics["low_data_reliability"],
+            "ownership_type": target_office.ownership_type,
+            "tso_name": target_office.tso_name,
+            "tso_temp_schedule": target_office.tso_temp_schedule,
             "specific_kwh_per_sqm": metrics["specific_kwh_per_sqm"],
             "specific_gcal_per_sqm_hdd": metrics["specific_gcal_per_sqm_hdd"],
             "total_cost_month_rub": metrics["total_cost_month_rub"],
@@ -694,16 +702,40 @@ def generate_local_analytics_reply(message: str, context: dict[str, Any]) -> str
         fast_measures: list[dict[str, Any]] = saving_summary.get("fast_payback_under_12m") or []
         bundle = saving_summary.get("what_if_bundle") or {}
 
+        wall_ru = {
+            "brick": "кирпич",
+            "panel": "ж/б панель",
+            "monolith": "монолит / газобетон",
+            "wood": "деревянный брус",
+        }.get(str(focus.get("wall_material", "")), str(focus.get("wall_material", "")))
+        win_ru = {
+            "pvc_energy": "энергосберегающий ПВХ",
+            "pvc_single": "однокамерный ПВХ",
+            "wood_old": "старые деревянные рамы",
+        }.get(str(focus.get("window_type", "")), str(focus.get("window_type", "")))
+        own_ru = "аренда / жилой МКД" if focus.get("ownership_type") == "rented_mkd" else "собственное здание"
+        tso_part = (
+            f", ТСО: `{focus['tso_name']}` ({focus.get('tso_temp_schedule') or 'без графика'})"
+            if focus.get("tso_name")
+            else ""
+        )
+
         lines = [
-            f"### Энергоаудит {focus['name']} (индекс `{focus['postal_code']}`, класс `{focus['efficiency_class']}`)",
             (
-                f"- **Паспорт здания:** площадь `{focus['area_sqm']} м²`, стены `{focus['wall_material']}`, "
-                f"окна `{focus['window_type']}`, ПЗА: `{'установлена' if focus['has_weather_automation'] else 'нет'}`, "
+                f"### Энергоаудит {focus['name']} (индекс `{focus['postal_code']}`, "
+                f"класс `{focus['efficiency_class']}`, рейтинг `{focus.get('efficiency_score', '—')}/100`)"
+            ),
+            (
+                f"- **Паспорт здания (полнота `{focus.get('passport_completeness_pct', 100)}%`):** "
+                f"{own_ru}, площадь `{focus['area_sqm']} м²`, стены `{wall_ru}`, "
+                f"окна `{win_ru}`, ПЗА: `{'установлена' if focus['has_weather_automation'] else 'нет'}`{tso_part}, "
                 f"персонал `{focus.get('staff_count', 0)}` чел., график `{focus.get('work_hours_per_week', 0)} ч/нед`, "
                 f"внутренние теплопритоки от техники и людей: `{focus['internal_heat_gain_kw']} кВт`."
             ),
             (
-                f"- **Текущая нагрузка:** затраты за последний месяц — `{_fmt_rub(float(focus['total_cost_month_rub']))} ₽`, "
+                f"- **Текущая нагрузка и контуры:** затраты за последний месяц — `{_fmt_rub(float(focus['total_cost_month_rub']))} ₽`, "
+                f"индекс теплового контура — `{focus.get('heat_efficiency_score', '—')}/100`, "
+                f"прочих ресурсов — `{focus.get('other_resources_efficiency_score', '—')}/100`, "
                 f"удельный расход ЭЭ — `{focus['specific_kwh_per_sqm']} кВт·ч/м²`, "
                 f"тепла (ГСОП) — `{focus.get('specific_gcal_per_sqm_hdd', 0.0)} ккал/(м²·ГСОП)`."
             ),
@@ -767,10 +799,17 @@ def generate_local_analytics_reply(message: str, context: dict[str, Any]) -> str
         # 1c. Стандартный детальный аудит ОПС
         if twin.get("cohort_description"):
             cmp_summary = ", ".join(
-                f"{mc['resource_code']}: `{mc['diff_pct']:+.1f}%`" for mc in metrics_cmp
+                f"{RESOURCE_LABELS_RU.get(mc['resource_code'], mc['resource_code'])}: `{mc['diff_pct']:+.1f}%`"
+                for mc in metrics_cmp
+            )
+            clean_cohort = re.sub(
+                r"^когорта близнецов:\s*",
+                "",
+                str(twin["cohort_description"]),
+                flags=re.IGNORECASE,
             )
             lines.append(
-                f"- **Когорта близнецов:** {twin['cohort_description']}"
+                f"- **Когорта близнецов:** {clean_cohort}"
                 + (f" (отклонения: {cmp_summary})." if cmp_summary else ".")
             )
 

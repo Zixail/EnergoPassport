@@ -7,7 +7,7 @@ import type { AnomalyRecommendation, AnomalyStatusCode, MaintenanceTaskType } fr
 import { useOffices } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
 import { humanizeReasons, isAntifraud } from '../../lib/antifraud';
-import { formatNumber, formatPeriod, formatRub } from '../../lib/format';
+import { formatNumber, formatPeriod, formatRub, formatRuProse } from '../../lib/format';
 import {
   ANOMALY_CODE_LABELS,
   DEPARTMENT_LABELS,
@@ -61,14 +61,15 @@ function Metrics({ item }: { item: AnomalyRecommendation }) {
       </>
     );
   }
+  const valDigits = item.resource_code === 'heat' ? 2 : 1;
   return (
     <>
-      <Metric label="Факт" value={item.actual_value} tone="text-rose-700" />
-      <Metric label="Эталон близнецов" value={item.expected_twin_value} tone="text-emerald-700" />
+      <Metric label="Факт" value={formatNumber(item.actual_value, valDigits)} tone="text-rose-700" />
+      <Metric label="Эталон близнецов" value={formatNumber(item.expected_twin_value, valDigits)} tone="text-emerald-700" />
       <Metric label="Потери в месяц" value={formatRub(item.potential_saving_rub_month)} />
       <Metric
-        label="Затраты / окупаемость"
-        value={`${formatRub(item.est_capex_rub ?? 0)}${item.payback_months ? ` / ${item.payback_months} мес.` : ''}`}
+        label="Вложения / окупаемость"
+        value={`${formatRub(item.est_capex_rub ?? 0)}${item.payback_months ? ` / ${formatNumber(item.payback_months, 1)} мес.` : ''}`}
       />
     </>
   );
@@ -109,8 +110,7 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
             <>• {labelOf(ANOMALY_CODE_LABELS, item.anomaly_code)}</>
           ) : (
             <>
-              • +{item.overconsumption_pct}% по ресурсу{' '}
-              {labelOf(RESOURCE_LABELS, item.resource_code).toLowerCase()}
+              • {labelOf(RESOURCE_LABELS, item.resource_code)}: +{formatNumber(item.overconsumption_pct, 1)}% к эталону
             </>
           )}
         </div>
@@ -139,66 +139,72 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
         <Metrics item={item} />
       </div>
 
-      <p className="mt-3 break-words text-sm text-slate-700">{humanizeReasons(item.explanation_ru)}</p>
+      <p className="mt-3 break-words text-sm text-slate-700">
+        {formatRuProse(humanizeReasons(item.explanation_ru))}
+      </p>
       <p className="mt-1 text-xs font-medium text-post-blue">
-        Рекомендация ({DEPARTMENT_LABELS[item.target_department]}): {item.recommended_action_ru}
+        Рекомендация ({DEPARTMENT_LABELS[item.target_department]}): {formatRuProse(item.recommended_action_ru)}
       </p>
 
-      <div className="mt-3 flex flex-wrap gap-2">
-        {manageable && item.status === 'open' && (
-          <Button size="sm" onClick={() => setTarget('in_progress')}>
-            Взять в работу
-          </Button>
-        )}
-        {manageable && (
-          <>
-            <Button variant="success" size="sm" onClick={() => setTarget('resolved')}>
-              Устранена
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {manageable && item.status === 'open' && (
+            <Button size="sm" onClick={() => setTarget('in_progress')}>
+              Взять в работу
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setTarget('false_positive')}>
-              Ложное срабатывание
-            </Button>
-          </>
-        )}
-        {!antifraud && (
-          <>
+          )}
+          {manageable && (
+            <>
+              <Button variant="success" size="sm" onClick={() => setTarget('resolved')}>
+                Устранена
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setTarget('false_positive')}>
+                Ложное срабатывание
+              </Button>
+            </>
+          )}
+          {!manageable && active && can('maintenance:create') && (!office || inScope(office)) && (
             <Button
               variant="secondary"
               size="sm"
-              icon={<FileDown className="h-3.5 w-3.5" />}
-              onClick={() => downloadAct('html')}
-              title="Печатный Акт осмотра или претензии в ТСО / УК"
+              icon={<ClipboardPlus className="h-3.5 w-3.5" />}
+              onClick={() => setTaskOpen(true)}
             >
-              Скачать Акт
+              Создать задачу в журнале
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => downloadAct('xlsx')}>
-              Акт в Excel
-            </Button>
-          </>
-        )}
-        {!manageable && active && can('maintenance:create') && (!office || inScope(office)) && (
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {!antifraud && (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<FileDown className="h-3.5 w-3.5" />}
+                onClick={() => downloadAct('html')}
+                title="Печатный Акт осмотра или претензии в ТСО / УК"
+              >
+                Акт (HTML)
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => downloadAct('xlsx')}>
+                Акт (Excel)
+              </Button>
+            </>
+          )}
           <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
-            icon={<ClipboardPlus className="h-3.5 w-3.5" />}
-            onClick={() => setTaskOpen(true)}
+            icon={<Bot className="h-3.5 w-3.5" />}
+            onClick={() =>
+              askAi(
+                `Почему в ОПС ${item.postal_code} выявлено «${labelOf(ANOMALY_CODE_LABELS, item.anomaly_code)}» и что делать?`,
+                item.office_id,
+              )
+            }
           >
-            Создать задачу в журнале
+            Спросить ИИ
           </Button>
-        )}
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={<Bot className="h-3.5 w-3.5" />}
-          onClick={() =>
-            askAi(
-              `Почему в ОПС ${item.postal_code} выявлено «${labelOf(ANOMALY_CODE_LABELS, item.anomaly_code)}» и что делать?`,
-              item.office_id,
-            )
-          }
-        >
-          Спросить ИИ
-        </Button>
+        </div>
       </div>
 
       {target && (

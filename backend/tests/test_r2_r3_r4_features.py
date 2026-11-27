@@ -88,18 +88,22 @@ def _login(client: TestClient, username: str) -> dict[str, str]:
 def test_r2_passport_completeness_hierarchy_and_four_level_dual_scoring(isolated_env):
     client, TestSession = isolated_env
 
-    # 1. Seeded offices should be >= 90% complete with low_data_reliability=False
+    # 1. Seeded offices include complete hero offices (>=90%) and partial 1C-imported offices (<90%)
     offices = client.get("/api/v1/offices").json()
     assert len(offices) >= 4
+    complete_seeded = [o for o in offices if o["passport_completeness_pct"] >= 90.0]
+    assert len(complete_seeded) >= 4
     for o in offices:
         assert 0.0 <= o["passport_completeness_pct"] <= 100.0
-        assert o["passport_completeness_pct"] >= 90.0
-        assert o["low_data_reliability"] is False
+        assert o["low_data_reliability"] is (o["passport_completeness_pct"] < 90.0)
         assert 0.0 <= o["efficiency_score"] <= 100.0
         assert 0.0 <= o["heat_efficiency_score"] <= 100.0
         assert 0.0 <= o["other_resources_efficiency_score"] <= 100.0
         assert o["macroregion"]
         assert o["ufps_name"]
+    if len(offices) >= 20:
+        partial_seeded = [o for o in offices if o["passport_completeness_pct"] < 90.0]
+        assert len(partial_seeded) >= 4
 
     # 2. Create a partial minimal office -> completeness < 90%, low_data_reliability=True
     regions = client.get("/api/v1/regions").json()

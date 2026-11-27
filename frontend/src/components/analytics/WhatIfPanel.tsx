@@ -130,7 +130,7 @@ export function WhatIfPanel() {
       {result && (
         <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-post-warm p-4 sm:grid-cols-4">
           <div>
-            <div className="text-xs text-slate-500">CAPEX выборки</div>
+            <div className="text-xs text-slate-500">Вложения (CAPEX)</div>
             <div className="text-base font-bold">{formatRub(result.total_capex_rub)}</div>
           </div>
           <div>
@@ -153,10 +153,16 @@ export function WhatIfPanel() {
         </div>
       )}
 
+      {!result && !whatIf.isError && (
+        <p className="mt-4 rounded-xl border border-dashed border-slate-300 bg-post-surface px-4 py-3 text-xs text-slate-600">
+          Отметьте нужные энергосервисные мероприятия выше и нажмите <b>«Рассчитать эффект»</b>, чтобы увидеть объём вложений, срок окупаемости и пересчёт на масштаб сети Почты России.
+        </p>
+      )}
+
       {result && (
         <div className="mt-3">
           <CheckboxField
-            label={`Быстрые победы: окупаемость не дольше ${QUICK_WIN_MONTHS} месяцев`}
+            label={`Фильтр таблицы: только меры с окупаемостью ≤ ${QUICK_WIN_MONTHS} мес.`}
             checked={quickOnly}
             onChange={(e) => setQuickOnly(e.target.checked)}
           />

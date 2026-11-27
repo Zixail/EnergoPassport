@@ -46,6 +46,20 @@ REGION_TSO_DEFAULTS: dict[str, tuple[str, str]] = {
     "RU-KDA": ("МУП «Сочитеплоэнерго»", "90/70"),
 }
 
+# Негероические ОПС с частично заполненными карточками после первичного импорта из 1С (~75% полноты)
+PARTIAL_1C_POSTAL_CODES: set[str] = {
+    "183010",
+    "183025",
+    "183032",
+    "196105",
+    "197198",
+    "101001",
+    "101005",
+    "354001",
+    "354002",
+    "354004",
+}
+
 BASE_RESOURCE_TYPES = [
     ("electricity", "Электроэнергия", "кВт·ч"),
     ("heat", "Тепловая энергия", "Гкал"),
@@ -556,26 +570,40 @@ def _load_dataset_into_db(
         o_type = str(o_raw.get("office_type", "urban_standard"))
         h_src = str(o_raw.get("heating_source", "central_tso"))
         cf_raw = dict(o_raw.get("custom_fields") or {})
-        own_type = o_raw.get("ownership_type") or (
-            "rented_mkd" if o_type == "mkd_builtin" else "own_building"
+        pcode_str = str(o_raw["postal_code"])
+        is_partial_1c = pcode_str in PARTIAL_1C_POSTAL_CODES
+        own_type = None if is_partial_1c else (
+            o_raw.get("ownership_type") or (
+                "rented_mkd" if o_type == "mkd_builtin" else "own_building"
+            )
         )
         default_tso_name, default_tso_sched = REGION_TSO_DEFAULTS.get(
             reg.code, ("Региональная ТСО", "95/70")
         )
-        tso_name = o_raw.get("tso_name") or (default_tso_name if h_src == "central_tso" else None)
-        tso_contract = o_raw.get("tso_contract_number") or cf_raw.get("tso_contract_number") or (
-            f"ТСО-{o_raw['postal_code']}/26" if h_src == "central_tso" else None
-        )
-        tso_sched = o_raw.get("tso_temp_schedule") or (default_tso_sched if h_src == "central_tso" else None)
-        floor_plan = o_raw.get("floor_plan_json") or {
-            "zones": [
-                {"code": "client_hall", "title": "Клиентский зал", "area_sqm": round(float(o_raw.get("area_sqm", 120.0)) * 0.6, 1)},
-                {"code": "tech", "title": "Узел ввода и подсобная зона", "area_sqm": round(float(o_raw.get("area_sqm", 120.0)) * 0.4, 1)},
-            ]
-        }
+        resp_phone = str(o_raw.get("responsible_phone", "+7 (900) 000-00-00"))
+        if is_partial_1c:
+            tso_name = None
+            tso_contract = None
+            tso_sched = None
+            floor_plan = None
+            cf_raw.pop("tso_contract_number", None)
+        else:
+            tso_name = o_raw.get("tso_name") or (default_tso_name if h_src == "central_tso" else None)
+            tso_contract = o_raw.get("tso_contract_number") or cf_raw.get("tso_contract_number") or (
+                f"ТСО-{pcode_str}/26" if h_src == "central_tso" else None
+            )
+            tso_sched = o_raw.get("tso_temp_schedule") or (default_tso_sched if h_src == "central_tso" else None)
+            floor_plan = o_raw.get("floor_plan_json") or {
+                "zones": [
+                    {"code": "client_hall", "title": "Клиентский зал", "area_sqm": round(float(o_raw.get("area_sqm", 120.0)) * 0.6, 1)},
+                    {"code": "tech", "title": "Узел ввода и подсобная зона", "area_sqm": round(float(o_raw.get("area_sqm", 120.0)) * 0.4, 1)},
+                ]
+            }
+            cf_raw.setdefault("uk_company_name", tso_name or default_tso_name)
+            cf_raw.setdefault("has_night_security_alarm", True)
 
         off = PostOffice(
-            postal_code=str(o_raw["postal_code"]),
+            postal_code=pcode_str,
             name=str(o_raw["name"]),
             region_id=reg.id,
             office_type=o_type,
@@ -583,7 +611,7 @@ def _load_dataset_into_db(
             tso_name=tso_name,
             tso_contract_number=tso_contract,
             tso_temp_schedule=tso_sched,
-            address=str(o_raw.get("address", f"ОПС {o_raw['postal_code']} (синтетика)")),
+            address=str(o_raw.get("address", f"ОПС {pcode_str} (синтетика)")),
             lat=float(o_raw["lat"]) if o_raw.get("lat") is not None else None,
             lon=float(o_raw["lon"]) if o_raw.get("lon") is not None else None,
             area_sqm=float(o_raw.get("area_sqm", 120.0)),
@@ -599,7 +627,7 @@ def _load_dataset_into_db(
             staff_count=int(o_raw.get("staff_count", 5)),
             monthly_visitors=int(o_raw.get("monthly_visitors", 3500)),
             responsible_name=o_raw.get("responsible_name", "Иванов И.И. (тестовые данные)"),
-            responsible_phone=o_raw.get("responsible_phone", "+7 (900) 000-00-00"),
+            responsible_phone=resp_phone,
             photo_url=o_raw.get("photo_url"),
             floor_plan_json=floor_plan,
             custom_fields=cf_raw,
@@ -930,10 +958,10 @@ def _backfill_hierarchy_and_tso(db: Session) -> None:
     for off in db.scalars(select(PostOffice)).all():
         reg = reg_by_id.get(off.region_id)
         reg_code = reg.code if reg else ""
-        if not off.ownership_type:
+        if not off.ownership_type and off.postal_code not in PARTIAL_1C_POSTAL_CODES:
             off.ownership_type = "rented_mkd" if off.office_type == "mkd_builtin" else "own_building"
             changed = True
-        if off.heating_source == "central_tso":
+        if off.heating_source == "central_tso" and off.postal_code not in PARTIAL_1C_POSTAL_CODES:
             default_tso_name, default_tso_sched = REGION_TSO_DEFAULTS.get(
                 reg_code, ("Региональная ТСО", "95/70")
             )

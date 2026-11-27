@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bot, Loader2, Send, Sparkles, X } from 'lucide-react';
 import { ApiError, sendAiChatMessage } from '../api/client';
 import type { AiAskRequest } from './ai/AiContext';
+import { cleanDisplayText, formatRuProse } from '../lib/format';
 import { humanizeCodes } from '../lib/labels';
 import { Markdown } from './ai/Markdown';
 
@@ -178,7 +179,7 @@ export function AiAssistantDrawer({
                 }`}
               >
                 {msg.sender === 'assistant' ? (
-                  <Markdown source={humanizeCodes(msg.text)} />
+                  <Markdown source={formatRuProse(cleanDisplayText(humanizeCodes(msg.text)))} />
                 ) : (
                   <p className="whitespace-pre-line">{msg.text}</p>
                 )}
@@ -204,14 +205,14 @@ export function AiAssistantDrawer({
             <Sparkles className="h-3.5 w-3.5 text-post-blue" />
             Быстрые вопросы:
           </div>
-          <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
-            {suggestions.map((q) => (
+          <div className="flex flex-wrap gap-1.5">
+            {suggestions.slice(0, 3).map((q) => (
               <button
                 key={q}
                 type="button"
                 onClick={() => handleSend(q)}
                 disabled={loading}
-                className="rounded-full border border-blue-200 bg-white px-2.5 py-1 text-left text-xs text-post-navy transition hover:border-post-blue hover:bg-post-light disabled:opacity-50"
+                className="rounded-xl border border-blue-200 bg-white px-2.5 py-1 text-left text-xs leading-snug text-post-navy transition hover:border-post-blue hover:bg-post-light disabled:opacity-50"
               >
                 {q}
               </button>

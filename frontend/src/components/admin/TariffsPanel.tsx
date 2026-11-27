@@ -241,12 +241,12 @@ export function TariffsPanel() {
                   <tr key={t.id}>
                     <td className="py-2 pr-3 font-medium">{t.resource_name}</td>
                     <td className="whitespace-nowrap py-2 pr-3 font-semibold">
-                      {formatNumber(t.price_per_unit_rub, 2)} ₽/{t.unit}
+                      {formatNumber(t.price_per_unit_rub, 2)}{'\u00A0'}₽/{t.unit}
                     </td>
                     <td className="whitespace-nowrap py-2 pr-3">
-                      {t.night_price_rub == null ? '—' : `${formatNumber(t.night_price_rub, 2)} ₽`}
+                      {t.night_price_rub == null ? '—' : `${formatNumber(t.night_price_rub, 2)}\u00A0₽/${t.unit}`}
                     </td>
-                    <td className="py-2 pr-3">
+                    <td className="whitespace-nowrap py-2 pr-3">
                       {formatDate(t.valid_from)}
                       {currentIds.has(t.id) && (
                         <Badge tone="green" className="ml-1.5">

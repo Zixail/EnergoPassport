@@ -136,7 +136,7 @@ export function AnomalyStatusModal({
                 <Field label="Плановая дата" required>
                   <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
                 </Field>
-                <Field label="Подрядчик" hint="Пусто — собственная служба">
+                <Field label="Подрядчик" hint="Необязательно (по умолчанию — служба АХД)">
                   <Input maxLength={160} value={contractor} onChange={(e) => setContractor(e.target.value)} />
                 </Field>
               </div>

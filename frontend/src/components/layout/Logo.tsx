@@ -16,7 +16,7 @@ export function Logo() {
       <img
         src={OFFICIAL_LOGO}
         alt="Почта России"
-        className="h-9 w-auto shrink-0 rounded-lg bg-white p-1 sm:h-10"
+        className="h-9 w-auto shrink-0 rounded-xl bg-white px-2 py-1 shadow-sm sm:h-10"
       />
     );
   }

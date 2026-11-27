@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 44" fill="none" role="img" aria-label="Почта России">
+  <rect width="44" height="44" rx="10" fill="#0055A5"/>
+  <!-- Стилизованный почтовый конверт и крыло-рожок в фирменном синем #0055A5 -->
+  <path d="M9.5 14.5C9.5 13.3954 10.3954 12.5 11.5 12.5H32.5C33.6046 12.5 34.5 13.3954 34.5 14.5V29.5C34.5 30.6046 33.6046 31.5 32.5 31.5H11.5C10.3954 31.5 9.5 30.6046 9.5 29.5V14.5Z" stroke="#FFFFFF" stroke-width="2.3"/>
+  <path d="M10.5 14L22 22.8L33.5 14" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M15.5 27.5H28.5" stroke="#FBBF24" stroke-width="2.3" stroke-linecap="round"/>
+  <text x="53" y="20" fill="#0055A5" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="14.5" font-weight="800" letter-spacing="0.02em">ПОЧТА</text>
+  <text x="53" y="34.5" fill="#19376D" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="12.5" font-weight="700" letter-spacing="0.06em">РОССИИ</text>
+</svg>

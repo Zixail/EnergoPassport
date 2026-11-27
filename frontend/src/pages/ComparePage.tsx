@@ -6,6 +6,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Legend,
   Line,
   LineChart,
@@ -68,25 +69,33 @@ function MetricBars({
   title,
   data,
   suffix,
+  digits = 2,
 }: {
   title: string;
   data: Array<{ name: string; value: number; color: string }>;
   suffix: string;
+  digits?: number;
 }) {
   return (
     <div>
       <div className="mb-1 text-xs font-semibold text-slate-700">{title}</div>
       <div className="h-44">
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} layout="vertical" margin={{ top: 0, right: 12, left: 0, bottom: 0 }}>
+          <BarChart data={data} layout="vertical" margin={{ top: 0, right: 56, left: 0, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
-            <XAxis type="number" tick={{ fontSize: 11 }} />
+            <XAxis type="number" domain={[0, 'auto']} tick={{ fontSize: 11 }} />
             <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={56} />
-            <Tooltip formatter={(val: number) => [`${formatNumber(val, 2)} ${suffix}`, title]} />
+            <Tooltip formatter={(val: number) => [`${formatNumber(val, digits)} ${suffix}`, title]} />
             <Bar dataKey="value" radius={[0, 6, 6, 0]} barSize={18}>
               {data.map((entry) => (
                 <Cell key={entry.name} fill={entry.color} />
               ))}
+              <LabelList
+                dataKey="value"
+                position="right"
+                formatter={(val: number) => formatNumber(val, digits)}
+                style={{ fontSize: 11, fontWeight: 600, fill: '#334155' }}
+              />
             </Bar>
           </BarChart>
         </ResponsiveContainer>
@@ -243,21 +252,25 @@ export function ComparePage() {
               <MetricBars
                 title="Индекс по теплу, 0–100 (больше — лучше)"
                 suffix="из 100"
+                digits={0}
                 data={bars((o) => o.heat_efficiency_score ?? 0)}
               />
               <MetricBars
-                title="Тепло, Гкал на м² на градусо-сутки"
-                suffix="Гкал/м²·ГСОП"
+                title="Тепло, ккал на м² на градусо-сутки"
+                suffix="ккал/м²·ГСОП"
+                digits={3}
                 data={bars((o) => o.specific_gcal_per_sqm_hdd)}
               />
               <MetricBars
                 title="Электроэнергия, кВт·ч на м²"
                 suffix="кВт·ч/м²"
+                digits={1}
                 data={bars((o) => o.specific_kwh_per_sqm)}
               />
               <MetricBars
                 title="Затраты на одного посетителя, ₽"
                 suffix="₽"
+                digits={1}
                 data={bars((o) => o.cost_per_visitor_rub)}
               />
             </div>
@@ -296,7 +309,7 @@ export function ComparePage() {
 
           <Card>
             <CardTitle
-              hint="Расход на м² по месяцам, чтобы отделения разной площади были сопоставимы"
+              hint={`Удельный расход по месяцам${unit ? ` (${unit}/м²)` : ''}, чтобы отделения разной площади были сопоставимы`}
               actions={
                 <div className="w-44">
                   <OptionSelect
@@ -324,8 +337,8 @@ export function ComparePage() {
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} width={48} />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={14} />
+                    <YAxis domain={[0, 'auto']} tick={{ fontSize: 11 }} width={52} />
                     <Tooltip
                       formatter={(val: number, name: string) => [`${formatNumber(val, 3)} ${unit}/м²`, name]}
                     />
@@ -333,7 +346,7 @@ export function ComparePage() {
                     {selected.map((o) => (
                       <Line
                         key={o.id}
-                        type="monotone"
+                        type="linear"
                         dataKey={`o${o.id}`}
                         name={shortName(o)}
                         stroke={colorOf(o.id)}

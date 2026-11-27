@@ -14,7 +14,7 @@ import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { useDebounced } from '../hooks/useDebounced';
 import { useOffices } from '../hooks/queries';
 import { errorMessage } from '../lib/errors';
-import { formatNumber, formatRub } from '../lib/format';
+import { cleanDisplayText, formatNumber, formatRub } from '../lib/format';
 import { OWNERSHIP_LABELS, labelOf } from '../lib/labels';
 import { COMPLETENESS_MIN } from '../lib/score';
 
@@ -87,11 +87,11 @@ export function RegistryPage() {
                     : 'border-slate-200 bg-white hover:border-blue-300'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-post-navy">{office.name}</span>
+                <div className="flex items-start justify-between gap-2">
+                  <span className="font-bold leading-snug text-post-navy">{office.name}</span>
                   <EfficiencyBadge value={office.efficiency_class} />
                 </div>
-                <p className="mt-1 text-xs text-slate-500">{office.address}</p>
+                <p className="mt-1 text-xs text-slate-500">{cleanDisplayText(office.address)}</p>
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   {office.ownership_type && (
                     <Badge>{labelOf(OWNERSHIP_LABELS, office.ownership_type)}</Badge>

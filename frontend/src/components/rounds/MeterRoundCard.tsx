@@ -94,12 +94,14 @@ export function MeterRoundCard({ meter, latest }: MeterRoundCardProps) {
           <div className="text-xs text-slate-500">№ {meter.serial_number}</div>
         </div>
         {monthDone ? (
-          <Badge tone="green">
-            <CheckCircle2 className="mr-1 h-3 w-3" />
+          <Badge tone="green" className="shrink-0 whitespace-nowrap">
+            <CheckCircle2 className="mr-1 h-3 w-3 shrink-0" />
             {formatPeriod(month)} внесён
           </Badge>
         ) : (
-          <Badge tone="amber">нужно показание</Badge>
+          <Badge tone="amber" className="shrink-0 whitespace-nowrap">
+            нужно показание
+          </Badge>
         )}
       </div>
 

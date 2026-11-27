@@ -742,9 +742,27 @@ def build_twin_benchmark(db: Session, office_id: int) -> TwinBenchmarkResponse:
 
     min_area = int(min(o.area_sqm for o in cohort_all))
     max_area = int(max(o.area_sqm for o in cohort_all))
+    office_type_ru = {
+        "urban_standard": "городские стандартные ОПС",
+        "mkd_builtin": "встроенные в МКД ОПС",
+        "standalone": "отдельно стоящие здания ОПС",
+        "rural": "сельские ОПС",
+        "sorting_hub": "узлы сортировки / МСЦ",
+    }.get(target.office_type, target.office_type)
+    wall_ru = {
+        "brick": "кирпич",
+        "panel": "ж/б панель",
+        "monolith": "монолит / газобетон",
+        "wood": "деревянный брус",
+    }.get(target.wall_material, target.wall_material)
+    heating_ru = {
+        "central_tso": "центральное ТСО",
+        "own_gas_boiler": "собственная газовая котельная",
+        "electric_heating": "электроотопление",
+    }.get(target.heating_source, target.heating_source)
     cohort_description = (
-        f"Когорта близнецов: {target.office_type} ({min_area}–{max_area} м², "
-        f"стены: {target.wall_material}, теплоснабжение: {target.heating_source})"
+        f"Когорта близнецов: {office_type_ru} ({min_area}–{max_area} м², "
+        f"стены: {wall_ru}, теплоснабжение: {heating_ru})"
     )
 
     latest_period = _latest_period_for_office(target)
