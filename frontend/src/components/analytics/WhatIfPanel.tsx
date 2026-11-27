@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import type { WhatIfMeasureCode } from '../../api/types';
-import { useWhatIf } from '../../hooks/queries';
+import { useRegions, useWhatIf } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
-import { formatRub } from '../../lib/format';
+import { formatNumber, formatRub } from '../../lib/format';
+import { isQuickWin, QUICK_WIN_MONTHS } from '../../lib/payback';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
+import { CheckboxField } from '../ui/Controls';
 import { Select } from '../ui/Field';
 import { ErrorState } from '../ui/States';
+import { MergeCandidates } from './MergeCandidates';
 
 const WHAT_IF_MEASURES: Array<{ code: WhatIfMeasureCode; label: string }> = [
   { code: 'led_upgrade', label: 'Переход на LED-освещение и датчики зон' },
@@ -24,7 +27,13 @@ export function WhatIfPanel() {
     'weather_automation',
   ]);
   const [scaleSize, setScaleSize] = useState<number | undefined>(30000);
+  const [regionId, setRegionId] = useState(0);
+  const [quickOnly, setQuickOnly] = useState(false);
+  const regions = useRegions();
   const result = whatIf.data;
+  const breakdown = (result?.breakdown ?? []).filter(
+    (row) => !quickOnly || isQuickWin(row.capex_rub, row.payback_months),
+  );
 
   const toggle = (code: WhatIfMeasureCode) =>
     setSelectedMeasures((prev) =>
@@ -35,7 +44,11 @@ export function WhatIfPanel() {
     if (selectedMeasures.length === 0) {
       return;
     }
-    whatIf.mutate({ measure_codes: selectedMeasures, scale_to_network_size: scaleSize });
+    whatIf.mutate({
+      measure_codes: selectedMeasures,
+      region_id: regionId || undefined,
+      scale_to_network_size: scaleSize,
+    });
   };
 
   return (
@@ -49,8 +62,22 @@ export function WhatIfPanel() {
             Расчёт CAPEX, срока окупаемости и годовой экономии в рублях
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Select
+            aria-label="Какие отделения считать"
+            value={regionId}
+            onChange={(e) => setRegionId(Number(e.target.value))}
+            className="!w-auto !py-1.5 text-xs font-medium"
+          >
+            <option value={0}>Все отделения стенда</option>
+            {(regions.data ?? []).map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </Select>
+          <Select
+            aria-label="Масштаб пересчёта"
             value={scaleSize ?? 0}
             onChange={(e) => {
               const v = Number(e.target.value);
@@ -58,7 +85,7 @@ export function WhatIfPanel() {
             }}
             className="!w-auto !py-1.5 text-xs font-medium"
           >
-            <option value={0}>Текущая выборка стенда</option>
+            <option value={0}>Без пересчёта на сеть</option>
             <option value={1000}>Макрорегион (1 000 ОПС)</option>
             <option value={30000}>Вся сеть Почты России (30 000 ОПС)</option>
           </Select>
@@ -116,7 +143,8 @@ export function WhatIfPanel() {
           </div>
           <div>
             <div className="text-xs text-slate-500">
-              Экстраполяция ({result.scaled_network_size ?? 'сеть'} ОПС)
+              Экстраполяция (
+              {result.scaled_network_size ? formatNumber(result.scaled_network_size) : 'сеть'} ОПС)
             </div>
             <div className="text-base font-bold text-post-blue">
               {formatRub(result.scaled_annual_saving_rub)}/год
@@ -124,6 +152,50 @@ export function WhatIfPanel() {
           </div>
         </div>
       )}
+
+      {result && (
+        <div className="mt-3">
+          <CheckboxField
+            label={`Быстрые победы: окупаемость не дольше ${QUICK_WIN_MONTHS} месяцев`}
+            checked={quickOnly}
+            onChange={(e) => setQuickOnly(e.target.checked)}
+          />
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 uppercase text-slate-500">
+                <tr>
+                  <th className="py-2 pr-3">Мера</th>
+                  <th className="py-2 pr-3">Затраты</th>
+                  <th className="py-2 pr-3">Экономия в год</th>
+                  <th className="py-2">Окупаемость</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {breakdown.map((row) => {
+                  const quick = isQuickWin(row.capex_rub, row.payback_months);
+                  return (
+                    <tr key={row.measure_code} className={quick ? 'bg-emerald-50' : ''}>
+                      <td className="py-2 pr-3 font-medium">{row.measure_title}</td>
+                      <td className="py-2 pr-3">{formatRub(row.capex_rub)}</td>
+                      <td className="py-2 pr-3 font-semibold text-emerald-700">
+                        {formatRub(row.annual_saving_rub)}
+                      </td>
+                      <td className="py-2">{formatNumber(row.payback_months, 1)} мес.</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {breakdown.length === 0 && (
+            <p className="mt-2 text-xs text-slate-500">
+              Среди выбранных мер нет окупающихся за {QUICK_WIN_MONTHS} месяцев на этой выборке.
+            </p>
+          )}
+        </div>
+      )}
+
+      <MergeCandidates />
     </Card>
   );
 }

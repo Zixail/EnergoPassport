@@ -1,8 +1,11 @@
 import { useState, type ReactNode } from 'react';
-import { Bot, ClipboardPlus, ShieldAlert } from 'lucide-react';
+import { Bot, ClipboardPlus, FileDown, ShieldAlert } from 'lucide-react';
 import { useAskAi } from '../ai/AiContext';
 import { Link } from 'react-router-dom';
-import type { AnomalyRecommendation, MaintenanceTaskType } from '../../api/types';
+import { downloadAnomalyAct } from '../../api/client';
+import type { AnomalyRecommendation, AnomalyStatusCode, MaintenanceTaskType } from '../../api/types';
+import { useOffices } from '../../hooks/queries';
+import { errorMessage } from '../../lib/errors';
 import { humanizeReasons, isAntifraud } from '../../lib/antifraud';
 import { formatNumber, formatPeriod, formatRub } from '../../lib/format';
 import {
@@ -15,6 +18,8 @@ import { useRole } from '../../lib/role';
 import { TaskFormModal } from '../forms/TaskFormModal';
 import { AnomalyStatusBadge, SeverityBadge } from '../ui/Badges';
 import { Button } from '../ui/Button';
+import { useToast } from '../ui/Toast';
+import { AnomalyStatusModal } from './AnomalyStatusModal';
 
 /** Какой вид работы предлагать по аномалии: проверка узла учёта, ремонт или ТО. */
 function suggestedTaskType(item: AnomalyRecommendation): MaintenanceTaskType {
@@ -71,10 +76,23 @@ function Metrics({ item }: { item: AnomalyRecommendation }) {
 
 /** Карточка аномалии: что случилось, почему, что делать и сколько это стоит в рублях. */
 export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
-  const { can } = useRole();
+  const { can, inScope } = useRole();
   const askAi = useAskAi();
+  const toast = useToast();
+  const offices = useOffices();
   const [taskOpen, setTaskOpen] = useState(false);
+  const [target, setTarget] = useState<AnomalyStatusCode | null>(null);
   const antifraud = isAntifraud(item.anomaly_code);
+
+  const office = offices.data?.find((o) => o.id === item.office_id);
+  const active = item.status === 'open' || item.status === 'in_progress';
+  const manageable = active && can('anomaly:manage') && (!office || inScope(office));
+
+  const downloadAct = (format: 'html' | 'xlsx') => {
+    downloadAnomalyAct(item.id, format).catch((err: unknown) =>
+      toast.error(errorMessage(err, 'Не удалось скачать Акт')),
+    );
+  };
 
   return (
     <div
@@ -127,7 +145,38 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
       </p>
 
       <div className="mt-3 flex flex-wrap gap-2">
-        {can('maintenance:create') && (
+        {manageable && item.status === 'open' && (
+          <Button size="sm" onClick={() => setTarget('in_progress')}>
+            Взять в работу
+          </Button>
+        )}
+        {manageable && (
+          <>
+            <Button variant="success" size="sm" onClick={() => setTarget('resolved')}>
+              Устранена
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setTarget('false_positive')}>
+              Ложное срабатывание
+            </Button>
+          </>
+        )}
+        {!antifraud && (
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<FileDown className="h-3.5 w-3.5" />}
+              onClick={() => downloadAct('html')}
+              title="Печатный Акт осмотра или претензии в ТСО / УК"
+            >
+              Скачать Акт
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => downloadAct('xlsx')}>
+              Акт в Excel
+            </Button>
+          </>
+        )}
+        {!manageable && active && can('maintenance:create') && (!office || inScope(office)) && (
           <Button
             variant="secondary"
             size="sm"
@@ -151,6 +200,15 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
           Спросить ИИ
         </Button>
       </div>
+
+      {target && (
+        <AnomalyStatusModal
+          item={item}
+          target={target}
+          suggestedTaskType={suggestedTaskType(item)}
+          onClose={() => setTarget(null)}
+        />
+      )}
 
       {taskOpen && (
         <TaskFormModal
