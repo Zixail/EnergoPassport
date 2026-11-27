@@ -3,9 +3,14 @@
 @tailwind utilities;
 
 @layer base {
+  html,
+  body {
+    background-color: #FFFFFF;
+    overscroll-behavior-y: none;
+  }
+
   body {
     font-family: 'Golos Text', 'Golos', system-ui, -apple-system, sans-serif;
-    background-color: #FFFFFF;
     color: #252630;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
