@@ -4,8 +4,8 @@
 
 @layer base {
   body {
-    font-family: 'Golos Text', 'Inter', system-ui, -apple-system, sans-serif;
-    background-color: #f8fafc;
-    color: #0f172a;
+    font-family: 'Golos Text', 'Golos', system-ui, -apple-system, sans-serif;
+    background-color: #F6F7F9;
+    color: #2B2D34;
   }
 }

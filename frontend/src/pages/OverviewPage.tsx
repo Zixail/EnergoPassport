@@ -218,7 +218,7 @@ export function OverviewPage() {
                   <Tooltip formatter={(val: number) => [formatRub(val), 'Затраты']} />
                   <Bar dataKey="cost_rub" radius={[6, 6, 0, 0]} maxBarSize={96}>
                     {costRows.map((row) => (
-                      <Cell key={row.resource_code} fill="#0055A5" />
+                      <Cell key={row.resource_code} fill="#1928DC" />
                     ))}
                   </Bar>
                 </BarChart>
