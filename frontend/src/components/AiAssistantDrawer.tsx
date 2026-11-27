@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, Loader2, Send, Sparkles, X } from 'lucide-react';
+import { Loader2, MessageSquareText, Send, X } from 'lucide-react';
 import { ApiError, sendAiChatMessage } from '../api/client';
 import type { AiAskRequest } from './ai/AiContext';
 import { cleanDisplayText, formatRuProse } from '../lib/format';
@@ -147,11 +147,11 @@ export function AiAssistantDrawer({
         <div className="flex items-center justify-between border-b border-post-border bg-white px-5 py-4 text-post-black">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-post-light text-post-blue">
-              <Bot className="h-5 w-5" />
+              <MessageSquareText className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-post-black">ИИ-помощник энергоменеджера</h2>
-              <p className="text-xs text-post-metal">Локальный контур и российские модели</p>
+              <h2 className="text-sm font-bold text-post-black">Аналитический помощник</h2>
+              <p className="text-xs text-post-metal">Расчёты по показаниям и паспортам ОПС</p>
             </div>
           </div>
           <button
@@ -200,10 +200,9 @@ export function AiAssistantDrawer({
           )}
         </div>
 
-        <div className="border-t border-slate-200 bg-post-warm/60 px-4 py-2.5">
-          <div className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-slate-600">
-            <Sparkles className="h-3.5 w-3.5 text-post-blue" />
-            Быстрые вопросы:
+        <div className="border-t border-post-border bg-post-surface/70 px-4 py-2.5">
+          <div className="mb-1.5 text-[11px] font-medium text-post-metal">
+            Частые запросы:
           </div>
           <div className="flex flex-wrap gap-1.5">
             {suggestions.slice(0, 3).map((q) => (

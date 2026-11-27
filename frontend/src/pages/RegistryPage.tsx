@@ -15,7 +15,6 @@ import { useDebounced } from '../hooks/useDebounced';
 import { useOffices } from '../hooks/queries';
 import { errorMessage } from '../lib/errors';
 import { cleanDisplayText, formatNumber, formatRub } from '../lib/format';
-import { OWNERSHIP_LABELS, labelOf } from '../lib/labels';
 import { COMPLETENESS_MIN } from '../lib/score';
 
 export function RegistryPage() {
@@ -60,66 +59,81 @@ export function RegistryPage() {
       )}
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        <Card padding="sm" className="xl:col-span-5">
-          <div className="relative mb-3">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <Input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Поиск по индексу ОПС или адресу..."
-              className="pl-9"
-            />
-          </div>
+        {/* На xl-экране карточка списка растягивается строго вровень с высотой паспорта справа без пустого хвоста */}
+        <Card padding="none" className="xl:relative xl:col-span-5 xl:min-h-[640px]">
+          <div className="flex max-h-[520px] flex-col p-4 xl:absolute xl:inset-0 xl:max-h-none">
+            <div className="relative mb-3 shrink-0">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-post-metal" />
+              <Input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Индекс ОПС или адрес..."
+                className="pl-9"
+              />
+            </div>
 
-          <div className="max-h-[580px] space-y-2.5 overflow-y-auto pr-1">
-            {offices.isLoading &&
-              Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-24" />)}
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+              {offices.isLoading &&
+                Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-20" />)}
 
-            {list.map((office) => (
-              <button
-                key={office.id}
-                type="button"
-                onClick={() => navigate(`/offices/${office.id}`)}
-                className={`w-full rounded-xl border p-3.5 text-left transition ${
-                  selectedId === office.id
-                    ? 'border-post-blue bg-post-light/60'
-                    : 'border-slate-200 bg-white hover:border-blue-300'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="font-bold leading-snug text-post-navy">{office.name}</span>
-                  <EfficiencyBadge value={office.efficiency_class} />
-                </div>
-                <p className="mt-1 text-xs text-slate-500">{cleanDisplayText(office.address)}</p>
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {office.ownership_type && (
-                    <Badge>{labelOf(OWNERSHIP_LABELS, office.ownership_type)}</Badge>
-                  )}
-                  {office.passport_completeness_pct !== undefined &&
-                    office.passport_completeness_pct < COMPLETENESS_MIN && (
-                      <Badge tone="amber">
-                        Паспорт {formatNumber(office.passport_completeness_pct, 0)}%
-                      </Badge>
-                    )}
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-700">
-                  <span className="inline-flex items-center gap-1">
-                    Индекс <ScoreValue score={office.efficiency_score} />
-                  </span>
-                  <span>Площадь: {office.area_sqm} м²</span>
-                  <span>{formatNumber(office.specific_kwh_per_sqm, 1)} кВт·ч/м²</span>
-                  <span>{formatNumber(office.cost_per_visitor_rub, 1)} ₽/посет.</span>
-                  <span className="font-semibold text-post-blue">
-                    {formatRub(office.total_cost_month_rub)}/мес
-                  </span>
-                </div>
-              </button>
-            ))}
+              {list.map((office) => {
+                const active = selectedId === office.id;
+                const lowCompleteness =
+                  office.passport_completeness_pct !== undefined &&
+                  office.passport_completeness_pct < COMPLETENESS_MIN;
 
-            {!offices.isLoading && list.length === 0 && (
-              <EmptyState title="Карточки отделений не найдены" description="Измените запрос поиска." />
-            )}
+                return (
+                  <button
+                    key={office.id}
+                    type="button"
+                    onClick={() => navigate(`/offices/${office.id}`)}
+                    className={`w-full rounded-xl border p-3 text-left transition ${
+                      active
+                        ? 'border-post-blue/40 bg-post-light/80'
+                        : 'border-post-border bg-white hover:bg-post-surface/60'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span
+                        className={`text-sm leading-snug ${
+                          active ? 'font-bold text-post-navy' : 'font-semibold text-post-black'
+                        }`}
+                      >
+                        {office.name}
+                      </span>
+                      <EfficiencyBadge value={office.efficiency_class} />
+                    </div>
+
+                    <p className="mt-0.5 truncate text-xs text-post-metal">
+                      {cleanDisplayText(office.address)}
+                    </p>
+
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-post-metal">
+                      <span className="inline-flex items-center gap-2 tabular-nums">
+                        <ScoreValue score={office.efficiency_score} />
+                        <span>· {office.area_sqm} м²</span>
+                        <span>· {formatNumber(office.specific_kwh_per_sqm, 1)} кВт·ч/м²</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        {lowCompleteness && (
+                          <Badge tone="amber">
+                            Паспорт {formatNumber(office.passport_completeness_pct, 0)}%
+                          </Badge>
+                        )}
+                        <span className="font-semibold tabular-nums text-post-black">
+                          {formatRub(office.total_cost_month_rub)}/мес
+                        </span>
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+
+              {!offices.isLoading && list.length === 0 && (
+                <EmptyState title="Карточки отделений не найдены" description="Измените запрос поиска." />
+              )}
+            </div>
           </div>
         </Card>
 
@@ -128,7 +142,7 @@ export function RegistryPage() {
             <OfficePassport officeId={selectedId} />
           ) : (
             <Card>
-              <EmptyState title="Выберите отделение слева для просмотра Цифрового паспорта" />
+              <EmptyState title="Выберите отделение слева для просмотра паспорта" />
             </Card>
           )}
         </div>

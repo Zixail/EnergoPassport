@@ -14,7 +14,7 @@ import {
 import { Badge, EfficiencyBadge } from '../ui/Badges';
 import { Card } from '../ui/Card';
 import { ErrorState, Skeleton } from '../ui/States';
-import { Bot, Pencil, Plus } from 'lucide-react';
+import { MessageSquareText, Pencil, Plus } from 'lucide-react';
 import { useAskAi } from '../ai/AiContext';
 import { FloorPlan } from './FloorPlan';
 import { TwinAnalytics } from './TwinAnalytics';
@@ -40,16 +40,16 @@ const TABS: ReadonlyArray<readonly [TabKey, string]> = [
   ['custom', 'Доп. поля'],
 ];
 
-function InfoTile({ label, children }: { label: string; children: ReactNode }) {
+function SpecRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="rounded-xl bg-post-warm p-3">
-      <div className="text-[11px] text-slate-500">{label}</div>
-      <div className="mt-0.5 text-sm font-semibold">{children}</div>
+    <div className="flex items-baseline justify-between gap-3 py-2.5 text-xs">
+      <dt className="text-post-metal">{label}</dt>
+      <dd className="text-right font-semibold text-post-black">{children}</dd>
     </div>
   );
 }
 
-/** Цифровой паспорт отделения: здание, оборудование, счётчики, сравнение с «близнецами». */
+/** Паспорт отделения: характеристики здания и ТСО, оборудование, счётчики, сравнение с «близнецами». */
 export function OfficePassport({ officeId }: { officeId: number }) {
   const [tab, setTab] = useState<TabKey>('building');
   const officeQuery = useOffice(officeId);
@@ -87,22 +87,22 @@ export function OfficePassport({ officeId }: { officeId: number }) {
 
   return (
     <Card className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
-        <div>
-          <span className="text-xs font-semibold uppercase tracking-wide text-post-blue">
-            Цифровой энергопаспорт объекта
-          </span>
-          <h2 className="text-lg font-bold text-slate-900">{office.name}</h2>
-          <p className="text-xs text-slate-500">
-            {office.ufps_name ?? office.region_name} • {cleanDisplayText(office.address)}
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-post-border pb-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-bold tracking-[-0.02em] text-post-black">{office.name}</h2>
+            <EfficiencyBadge value={office.efficiency_class} />
+          </div>
+          <p className="mt-0.5 text-xs text-post-metal">
+            {office.ufps_name ?? office.region_name} · {cleanDisplayText(office.address)}
           </p>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
             {office.ownership_type && (
-              <Badge tone="blue">{labelOf(OWNERSHIP_LABELS, office.ownership_type)}</Badge>
+              <Badge>{labelOf(OWNERSHIP_LABELS, office.ownership_type)}</Badge>
             )}
             {completeness !== undefined && (
               <Badge tone={lowCompleteness ? 'amber' : 'green'}>
-                Паспорт заполнен на {formatNumber(completeness, 0)}%
+                Полнота паспорта: {formatNumber(completeness, 0)}%
               </Badge>
             )}
             {office.efficiency_score !== undefined && (
@@ -115,14 +115,14 @@ export function OfficePassport({ officeId }: { officeId: number }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
-            icon={<Bot className="h-3.5 w-3.5" />}
+            icon={<MessageSquareText className="h-3.5 w-3.5" />}
             onClick={() =>
               askAi(`Проанализируй ОПС ${office.postal_code}: где перерасход и какие меры нужны?`, office.id)
             }
           >
-            Спросить ИИ
+            Разбор с помощником
           </Button>
           {can('office:edit') && editable && (
             <Button
@@ -134,14 +134,13 @@ export function OfficePassport({ officeId }: { officeId: number }) {
               Редактировать
             </Button>
           )}
-          <EfficiencyBadge value={office.efficiency_class} prefix="Энергокласс" large />
         </div>
       </div>
 
       {lowCompleteness && (
-        <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-          Паспорт заполнен меньше чем на {COMPLETENESS_MIN}%: норма расхода рассчитывается менее
-          достоверно. Дозаполните карточку.
+        <p className="rounded-xl border border-amber-300/80 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950">
+          Паспорт заполнен меньше чем на {COMPLETENESS_MIN}%: норма расхода рассчитывается со сниженной
+          достоверностью. Дозаполните недостающие реквизиты ТСО и размещения.
         </p>
       )}
 
@@ -153,7 +152,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
             onClick={() => setTab(key)}
             className={`rounded-[10px] px-3 py-1.5 text-xs font-medium transition ${
               tab === key
-                ? 'bg-post-light font-bold text-post-navy'
+                ? 'bg-post-light font-semibold text-post-navy'
                 : 'text-post-metal hover:bg-post-surface hover:text-post-black'
             }`}
           >
@@ -164,64 +163,87 @@ export function OfficePassport({ officeId }: { officeId: number }) {
 
       {tab === 'building' && (
         <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <InfoTile label="Стены и окна">
-            {labelOf(WALL_MATERIAL_LABELS, office.wall_material)} •{' '}
-            {labelOf(WINDOW_TYPE_LABELS, office.window_type)}
-          </InfoTile>
-          <InfoTile label="Площадь / потолки">
-            {office.area_sqm} м² • {office.ceiling_height_m ?? 3} м
-          </InfoTile>
-          <InfoTile label="Источник тепла">
-            {labelOf(HEATING_SOURCE_LABELS, office.heating_source)}
-          </InfoTile>
-          <InfoTile label="Погодоавтоматика">
-            {office.has_weather_automation ? 'Установлена' : 'Нет'}
-          </InfoTile>
-          <InfoTile label="Посетителей / мес">{formatNumber(office.monthly_visitors)}</InfoTile>
-          <InfoTile label="Ответственный">
-            {cleanDisplayText(office.responsible_name) || 'Не указан'}
-          </InfoTile>
-          <InfoTile label="Размещение">
-            {labelOf(OWNERSHIP_LABELS, office.ownership_type, 'Не указано')}
-          </InfoTile>
-          <InfoTile label="Поставщик тепла (ТСО)">{office.tso_name || 'Не указан'}</InfoTile>
-          <InfoTile label="Договор ТСО">{office.tso_contract_number || 'Не указан'}</InfoTile>
-          <InfoTile label="График подачи / обратки">
-            {office.tso_temp_schedule ? `${office.tso_temp_schedule} °C` : 'Не указан'}
-          </InfoTile>
-        </div>
-        <EfficiencyLevels office={office} />
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="rounded-2xl border border-post-border bg-post-surface/45 px-4 py-3">
+              <h3 className="mb-1 text-xs font-bold text-post-black">Здание и режим эксплуатации</h3>
+              <dl className="divide-y divide-post-border">
+                <SpecRow label="Площадь и потолки">
+                  {office.area_sqm} м² · {office.ceiling_height_m ?? 3} м
+                </SpecRow>
+                <SpecRow label="Стены и остекление">
+                  {labelOf(WALL_MATERIAL_LABELS, office.wall_material)} ·{' '}
+                  {labelOf(WINDOW_TYPE_LABELS, office.window_type)}
+                </SpecRow>
+                <SpecRow label="Форма размещения">
+                  {labelOf(OWNERSHIP_LABELS, office.ownership_type, 'Не указана')}
+                </SpecRow>
+                <SpecRow label="Поток посетителей">
+                  {formatNumber(office.monthly_visitors)} чел./мес
+                </SpecRow>
+                <SpecRow label="Ответственный">
+                  {cleanDisplayText(office.responsible_name) || 'Не указан'}
+                </SpecRow>
+              </dl>
+            </div>
+
+            <div className="rounded-2xl border border-post-border bg-post-surface/45 px-4 py-3">
+              <h3 className="mb-1 text-xs font-bold text-post-black">Теплоснабжение и договор ТСО</h3>
+              <dl className="divide-y divide-post-border">
+                <SpecRow label="Источник тепла">
+                  {labelOf(HEATING_SOURCE_LABELS, office.heating_source)}
+                </SpecRow>
+                <SpecRow label="Погодоавтоматика (ПЗА)">
+                  {office.has_weather_automation ? 'Установлена' : 'Нет'}
+                </SpecRow>
+                <SpecRow label="Поставщик тепла (ТСО)">
+                  {office.tso_name || <span className="font-normal text-post-metal">Не указан</span>}
+                </SpecRow>
+                <SpecRow label="Номер договора ТСО">
+                  {office.tso_contract_number || <span className="font-normal text-post-metal">Не указан</span>}
+                </SpecRow>
+                <SpecRow label="Температурный график">
+                  {office.tso_temp_schedule ? (
+                    `${office.tso_temp_schedule} °C`
+                  ) : (
+                    <span className="font-normal text-post-metal">Не указан</span>
+                  )}
+                </SpecRow>
+              </dl>
+            </div>
+          </div>
+          <EfficiencyLevels office={office} />
         </div>
       )}
 
       {tab === 'plan' && <FloorPlan office={office} />}
 
       {tab === 'equipment' && (
-        <div className="rounded-xl border border-slate-200 p-3.5">
+        <div className="rounded-2xl border border-post-border p-4">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold uppercase text-slate-500">
-              Оборудование ({office.equipment?.length ?? 0})
+            <span className="font-bold text-post-black">
+              Перечень оборудования ({office.equipment?.length ?? 0})
             </span>
-            <span className="font-semibold text-post-blue">
-              Суммарная теплоотдача: {office.internal_heat_gain_kw ?? 0} кВт
+            <span className="font-medium text-post-metal">
+              Внутренние теплопритоки: <b className="text-post-black">{office.internal_heat_gain_kw ?? 0} кВт</b>
             </span>
           </div>
-          <ul className="divide-y divide-slate-100 text-xs">
+          <ul className="divide-y divide-post-border text-xs">
             {(office.equipment ?? []).map((eq) => (
-              <li key={eq.id} className="flex flex-wrap justify-between gap-x-3 py-2">
+              <li key={eq.id} className="flex flex-wrap justify-between gap-x-3 py-2.5">
                 <span>
-                  <b>{eq.name}</b> ({labelOf(EQUIPMENT_CATEGORY_LABELS, eq.category)}) ×{' '}
-                  {eq.quantity} шт.
+                  <b className="text-post-black">{eq.name}</b>{' '}
+                  <span className="text-post-metal">
+                    ({labelOf(EQUIPMENT_CATEGORY_LABELS, eq.category)}) × {eq.quantity} шт.
+                  </span>
                 </span>
-                <span className="font-mono text-slate-600">
-                  {eq.power_kw} кВт • {labelOf(EQUIPMENT_CONDITION_LABELS, eq.condition_status ?? 'ok')}
+                <span className="tabular-nums text-post-metal">
+                  {eq.power_kw} кВт · {labelOf(EQUIPMENT_CONDITION_LABELS, eq.condition_status ?? 'ok')}
                 </span>
               </li>
             ))}
           </ul>
           {(office.equipment ?? []).length === 0 && (
-            <p className="py-3 text-center text-slate-400">Оборудование в паспорте не указано</p>
+            <p className="py-3 text-center text-post-metal">Оборудование в паспорте не указано</p>
           )}
           {can('equipment:add') && editable && (
             <div className="mt-3">
@@ -239,17 +261,17 @@ export function OfficePassport({ officeId }: { officeId: number }) {
       )}
 
       {tab === 'meters' && (
-        <div className="rounded-xl border border-slate-200 p-3.5">
-          <h3 className="text-xs font-semibold uppercase text-slate-500">
+        <div className="rounded-2xl border border-post-border p-4">
+          <h3 className="text-xs font-bold text-post-black">
             Приборы учёта ({office.meters?.length ?? 0})
           </h3>
-          <ul className="mt-2 divide-y divide-slate-100 text-xs">
+          <ul className="mt-2 divide-y divide-post-border text-xs">
             {(office.meters ?? []).map((m) => (
-              <li key={m.id} className="flex flex-wrap justify-between gap-x-3 py-2">
+              <li key={m.id} className="flex flex-wrap justify-between gap-x-3 py-2.5">
                 <span>
-                  <b>{m.resource_name}</b> • № {m.serial_number}
+                  <b className="text-post-black">{m.resource_name}</b> · № {m.serial_number}
                 </span>
-                <span className="text-slate-600">
+                <span className="tabular-nums text-post-metal">
                   поверка до: {formatDate(m.next_verification_date)}
                 </span>
               </li>
@@ -259,11 +281,11 @@ export function OfficePassport({ officeId }: { officeId: number }) {
       )}
 
       {tab === 'twins' && (
-        <div className="rounded-xl border border-slate-200 p-3.5">
+        <div className="rounded-2xl border border-post-border p-4">
           {benchmark ? (
             <TwinAnalytics office={office} benchmark={benchmark} />
           ) : (
-            <div className="py-4 text-center text-xs text-slate-400">
+            <div className="py-4 text-center text-xs text-post-metal">
               {benchmarkQuery.isLoading
                 ? 'Загрузка когортного сравнения…'
                 : 'Данные когортного сравнения недоступны'}
