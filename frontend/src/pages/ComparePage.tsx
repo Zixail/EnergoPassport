@@ -16,6 +16,7 @@ import {
 } from 'recharts';
 import { getReadings } from '../api/client';
 import type { PostOfficeSummary } from '../api/types';
+import { PeriodsPanel } from '../components/analytics/PeriodsPanel';
 import { PageHeader } from '../components/layout/PageHeader';
 import { EfficiencyBadge } from '../components/ui/Badges';
 import { Card, CardTitle } from '../components/ui/Card';
@@ -28,13 +29,32 @@ import { RESOURCE_LABELS, labelOf } from '../lib/labels';
 
 const MAX_OFFICES = 4;
 const SERIES_COLORS = ['#0055A5', '#10b981', '#f59e0b', '#be123c'];
-const RESOURCES = ['electricity', 'heat', 'cold_water', 'hot_water', 'gas'];
+const RESOURCES = ['heat', 'electricity', 'cold_water', 'hot_water', 'gas'];
 
 /** `ОПС № 101001 Москва (Чистые пруды)` → `101001 Чистые пруды` */
 function shortName(office: PostOfficeSummary): string {
   const rest = office.name.replace(/^(ОПС|МСП)\s*№\s*\d+\s*/, '').trim();
   const inBrackets = rest.match(/\((.+)\)/)?.[1];
   return `${office.postal_code} ${inBrackets ?? rest}`.trim();
+}
+
+/**
+ * По умолчанию сравниваем контрастные климаты: самое слабое по теплу отделение
+ * самого северного региона и отделения самого южного.
+ */
+function contrastingOffices(offices: PostOfficeSummary[]): number[] {
+  const located = offices.filter((o) => typeof o.lat === 'number');
+  if (located.length < 2) {
+    return offices.slice(0, 3).map((o) => o.id);
+  }
+  const byLatitude = [...located].sort((a, b) => (b.lat as number) - (a.lat as number));
+  const weakest = (regionId: number) =>
+    located
+      .filter((o) => o.region_id === regionId)
+      .sort((a, b) => (a.heat_efficiency_score ?? 100) - (b.heat_efficiency_score ?? 100))[0];
+  const north = weakest(byLatitude[0].region_id);
+  const south = weakest(byLatitude[byLatitude.length - 1].region_id);
+  return [...new Set([north.id, south.id])];
 }
 
 /** Тот же месяц на год раньше: `2026-11` → `2025-11`. */
@@ -78,10 +98,10 @@ export function ComparePage() {
   const officesQuery = useOffices();
   const offices = useMemo(() => officesQuery.data ?? [], [officesQuery.data]);
   const [picked, setPicked] = useState<number[] | null>(null);
-  const [resource, setResource] = useState('electricity');
+  const [resource, setResource] = useState('heat');
 
-  // Пока пользователь ничего не выбрал, показываем три первых отделения
-  const selectedIds = picked ?? offices.slice(0, 3).map((o) => o.id);
+  // Пока пользователь ничего не выбрал, показываем контрастную пару север — юг
+  const selectedIds = picked ?? contrastingOffices(offices);
   const selected = selectedIds
     .map((id) => offices.find((o) => o.id === id))
     .filter((o): o is PostOfficeSummary => o !== undefined);
@@ -164,6 +184,8 @@ export function ComparePage() {
         <ErrorState message={errorMessage(officesQuery.error)} onRetry={() => void officesQuery.refetch()} />
       )}
 
+      <PeriodsPanel />
+
       <Card>
         <CardTitle hint={`До ${MAX_OFFICES} отделений: сравнение по удельным показателям и динамике`}>
           Что сравниваем
@@ -218,9 +240,9 @@ export function ComparePage() {
             </CardTitle>
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <MetricBars
-                title="Электроэнергия, кВт·ч на м²"
-                suffix="кВт·ч/м²"
-                data={bars((o) => o.specific_kwh_per_sqm)}
+                title="Индекс по теплу, 0–100 (больше — лучше)"
+                suffix="из 100"
+                data={bars((o) => o.heat_efficiency_score ?? 0)}
               />
               <MetricBars
                 title="Тепло, Гкал на м² на градусо-сутки"
@@ -228,14 +250,14 @@ export function ComparePage() {
                 data={bars((o) => o.specific_gcal_per_sqm_hdd)}
               />
               <MetricBars
+                title="Электроэнергия, кВт·ч на м²"
+                suffix="кВт·ч/м²"
+                data={bars((o) => o.specific_kwh_per_sqm)}
+              />
+              <MetricBars
                 title="Затраты на одного посетителя, ₽"
                 suffix="₽"
                 data={bars((o) => o.cost_per_visitor_rub)}
-              />
-              <MetricBars
-                title="Затраты на ресурсы в месяц, ₽"
-                suffix="₽"
-                data={bars((o) => o.total_cost_month_rub)}
               />
             </div>
 

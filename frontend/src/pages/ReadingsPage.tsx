@@ -1,6 +1,7 @@
 import { useMemo, useState, type ChangeEvent } from 'react';
 import { ScanLine } from 'lucide-react';
 import type { OcrResult } from '../api/types';
+import { ExportPanel } from '../components/forms/ExportPanel';
 import { ImportPanel } from '../components/forms/ImportPanel';
 import { ReadingForm } from '../components/forms/ReadingForm';
 import { PageHeader } from '../components/layout/PageHeader';
@@ -9,7 +10,7 @@ import { Button } from '../components/ui/Button';
 import { Card, CardTitle } from '../components/ui/Card';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { useToast } from '../components/ui/Toast';
-import { useOcr, useReadings } from '../hooks/queries';
+import { useOcr, useOffices, useReadings } from '../hooks/queries';
 import { errorMessage } from '../lib/errors';
 import { formatNumber, formatPeriod, formatRub } from '../lib/format';
 import { READING_SOURCE_LABELS, RESOURCE_LABELS, labelOf } from '../lib/labels';
@@ -22,6 +23,8 @@ export function ReadingsPage() {
   const { can } = useRole();
   const toast = useToast();
   const readings = useReadings();
+  const offices = useOffices();
+  const postalById = new Map((offices.data ?? []).map((o) => [o.id, o.postal_code]));
   const ocr = useOcr();
   const [ocrResult, setOcrResult] = useState<OcrResult | null>(null);
   const [prefill, setPrefill] = useState<OcrResult | null>(null);
@@ -114,6 +117,7 @@ export function ReadingsPage() {
           </Card>
 
           <ImportPanel />
+          <ExportPanel />
         </div>
       </div>
 
@@ -135,7 +139,7 @@ export function ReadingsPage() {
             <tbody className="divide-y divide-slate-100">
               {rows.slice(0, 25).map((r) => (
                 <tr key={r.id}>
-                  <td className="py-2 pr-3 font-mono text-xs">#{r.office_id}</td>
+                  <td className="py-2 pr-3 font-mono text-xs">{postalById.get(r.office_id) ?? `#${r.office_id}`}</td>
                   <td className="py-2 pr-3 font-medium">{labelOf(RESOURCE_LABELS, r.resource_code)}</td>
                   <td className="py-2 pr-3">{formatPeriod(r.period)}</td>
                   <td className="py-2 pr-3">{formatNumber(r.reading_value, 1)}</td>

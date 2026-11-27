@@ -293,10 +293,6 @@ export function recognizeMeterOcr(file: File): Promise<OcrResult> {
   });
 }
 
-export function getReadingsExportUrl(params?: ExportReadingsParams): string {
-  return `${API_BASE_URL}/export/readings${buildQueryString(params)}`;
-}
-
 /** Скачивает файл с API с теми же заголовками роли и входа, что и обычные запросы. */
 async function downloadFile(path: string, query: object | undefined, fileName: string): Promise<void> {
   const token = getAuthToken();
@@ -472,7 +468,6 @@ export const apiClient = {
   createReading,
   importReadingsFile,
   recognizeMeterOcr,
-  getReadingsExportUrl,
   downloadReadingsExport,
   downloadImportTemplate,
   downloadAnomalyAct,

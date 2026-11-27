@@ -1,50 +1,28 @@
 import { useState, type ChangeEvent } from 'react';
 import { Download, FileSpreadsheet } from 'lucide-react';
+import { downloadImportTemplate } from '../../api/client';
 import type { ReadingsImportResult } from '../../api/types';
-import { useImportReadings, useOffices } from '../../hooks/queries';
+import { useImportReadings } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
-import { currentPeriod, nextPeriod } from '../../lib/periods';
 import { useRole } from '../../lib/role';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { useToast } from '../ui/Toast';
 
-/** Колонки, которые понимает бэкенд (POST /readings/import). */
-const TEMPLATE_COLUMNS = [
-  'postal_code',
-  'resource_code',
-  'period',
-  'reading_value',
-  'night_share_pct',
-  'outdoor_temp_c',
-];
-
-function downloadTemplate(postalCode: string) {
-  const period = nextPeriod(currentPeriod());
-  const rows = ['electricity', 'heat', 'cold_water'].map((resource) =>
-    [postalCode, resource, period, '', resource === 'electricity' ? '20' : '', ''].join(';'),
-  );
-  // BOM, чтобы Excel открыл файл в UTF-8; разделитель «;» принят в русской локали
-  const csv = `﻿${[TEMPLATE_COLUMNS.join(';'), ...rows].join('\r\n')}\r\n`;
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'shablon_pokazaniy.csv';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
-
 /** Пакетный импорт показаний с шаблоном и построчным отчётом об ошибках. */
 export function ImportPanel() {
   const { can } = useRole();
   const toast = useToast();
-  const offices = useOffices();
   const importer = useImportReadings();
   const [result, setResult] = useState<ReadingsImportResult | null>(null);
   const [fileName, setFileName] = useState('');
   const canImport = can('reading:import');
+
+  const getTemplate = (format: 'xlsx' | 'csv') => {
+    downloadImportTemplate(format).catch((err: unknown) =>
+      toast.error(errorMessage(err, 'Не удалось скачать шаблон')),
+    );
+  };
 
   const handleImport = (event: ChangeEvent<HTMLInputElement>) => {
     const input = event.target;
@@ -75,8 +53,8 @@ export function ImportPanel() {
         <h2 className="text-base font-semibold">Пакетный импорт CSV / Excel</h2>
       </div>
       <p className="mt-1 text-xs text-slate-500">
-        Стоимость считается по тарифам региона. Счётчик находится по индексу ОПС и ресурсу или по
-        серийному номеру (колонка serial_number).
+        Стоимость считается по тарифам региона. Шаблон заполнен действующими счётчиками: впишите
+        показания и загрузите файл.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <label
@@ -97,10 +75,14 @@ export function ImportPanel() {
         <Button
           variant="ghost"
           size="sm"
+          disabled={!canImport}
           icon={<Download className="h-3.5 w-3.5" />}
-          onClick={() => downloadTemplate(offices.data?.[0]?.postal_code ?? '101001')}
+          onClick={() => getTemplate('xlsx')}
         >
-          Скачать шаблон
+          Шаблон .xlsx
+        </Button>
+        <Button variant="ghost" size="sm" disabled={!canImport} onClick={() => getTemplate('csv')}>
+          Шаблон .csv
         </Button>
       </div>
 
