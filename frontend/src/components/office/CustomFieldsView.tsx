@@ -22,21 +22,25 @@ export function CustomFieldsView({ values }: { values: Record<string, unknown> }
     return isDate ? formatDate(String(value)) : cleanDisplayText(String(value));
   };
 
+  if (keys.length === 0) {
+    return null;
+  }
+
   return (
-    <div className="rounded-xl border border-slate-200 p-3.5 text-xs">
-      <dl className="divide-y divide-slate-100">
+    <div className="rounded-2xl border border-post-border bg-post-surface/45 px-4 py-3 text-xs">
+      <h3 className="mb-1 text-xs font-bold text-post-black">Дополнительные реквизиты объекта</h3>
+      <dl className="divide-y divide-post-border">
         {keys.map((key) => (
           <div key={key} className="flex flex-wrap justify-between gap-x-4 gap-y-0.5 py-2">
-            <dt className="text-slate-500">
+            <dt className="text-post-metal">
               {definitions.find((d) => d.field_key === key)?.field_label ??
                 KNOWN_CUSTOM_FIELD_LABELS[key] ??
                 key}
             </dt>
-            <dd className="font-semibold text-slate-800">{render(key)}</dd>
+            <dd className="font-semibold text-post-black">{render(key)}</dd>
           </div>
         ))}
       </dl>
-      {keys.length === 0 && <p className="py-3 text-center text-slate-400">Дополнительных полей нет</p>}
     </div>
   );
 }

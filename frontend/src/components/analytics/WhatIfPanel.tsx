@@ -9,7 +9,6 @@ import { Card } from '../ui/Card';
 import { CheckboxField } from '../ui/Controls';
 import { Select } from '../ui/Field';
 import { ErrorState } from '../ui/States';
-import { MergeCandidates } from './MergeCandidates';
 
 const WHAT_IF_MEASURES: Array<{ code: WhatIfMeasureCode; label: string }> = [
   { code: 'led_upgrade', label: 'Переход на LED-освещение и датчики зон' },
@@ -200,8 +199,6 @@ export function WhatIfPanel() {
           )}
         </div>
       )}
-
-      <MergeCandidates />
     </Card>
   );
 }
