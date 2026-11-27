@@ -1,33 +1,27 @@
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { TargetDepartment } from '../api/types';
+import { CompletenessPanel } from '../components/analytics/CompletenessPanel';
+import { RatingsPanel } from '../components/analytics/RatingsPanel';
+import { RegionsPanel } from '../components/analytics/RegionsPanel';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Card, CardTitle, StatCard } from '../components/ui/Card';
+import { LightDot } from '../components/ui/Score';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
-import { Link, useNavigate } from 'react-router-dom';
-import { Cell } from 'recharts';
-import { RegionsPanel } from '../components/analytics/RegionsPanel';
 import { useAnomalies, useOffices, useOverview, useRegions } from '../hooks/queries';
 import { isAntifraud } from '../lib/antifraud';
+import { contourScore, CONTOUR_RESOURCES, CONTOUR_TITLES, type Contour } from '../lib/contour';
 import { errorMessage } from '../lib/errors';
-import { formatRub } from '../lib/format';
-import {
-  ANOMALY_CODE_LABELS,
-  CLASS_COLORS,
-  CLIMATE_ZONE_LABELS,
-  DEPARTMENT_LABELS,
-  EFFICIENCY_CLASSES,
-  labelOf,
-} from '../lib/labels';
+import { formatNumber, formatRub } from '../lib/format';
+import { ANOMALY_CODE_LABELS, DEPARTMENT_LABELS, RESOURCE_LABELS, labelOf } from '../lib/labels';
 
 const DEPARTMENTS: TargetDepartment[] = ['maintenance', 'security', 'it', 'hr'];
+
+const CONTOUR_TABS: Array<{ key: Contour; label: string; hint: string }> = [
+  { key: 'heat', label: 'Теплоснабжение', hint: 'главный контур' },
+  { key: 'other', label: 'Электроэнергия и вода', hint: 'дополнительные контуры' },
+];
 
 export function OverviewPage() {
   const overview = useOverview();
@@ -35,16 +29,27 @@ export function OverviewPage() {
   const offices = useOffices();
   const anomalies = useAnomalies();
   const navigate = useNavigate();
+  const [contour, setContour] = useState<Contour>('heat');
   const data = overview.data;
+  const resources = CONTOUR_RESOURCES[contour];
+  const openOffice = (id: number) => navigate(`/offices/${id}`);
 
-  const classCounts = EFFICIENCY_CLASSES.map((cls) => ({
-    cls,
-    count: (offices.data ?? []).filter((o) => o.efficiency_class === cls).length,
-  }));
-  // Нарушения порядка работы (антифрод) — не потери ресурсов, в топ экономии не включаем
-  const topAnomalies = (anomalies.data ?? [])
-    .filter((a) => (a.status === 'open' || a.status === 'in_progress') && !isAntifraud(a.anomaly_code))
-    .slice(0, 5);
+  // Нарушения порядка работы (антифрод) — не потери ресурсов, в эффект не включаем
+  const contourAnomalies = (anomalies.data ?? [])
+    .filter(
+      (a) =>
+        (a.status === 'open' || a.status === 'in_progress') &&
+        !isAntifraud(a.anomaly_code) &&
+        resources.includes(a.resource_code),
+    )
+    .sort((a, b) => b.potential_saving_rub_year - a.potential_saving_rub_year);
+  const flagged = new Set(contourAnomalies.map((a) => a.office_id));
+  const saving = contourAnomalies.reduce((sum, a) => sum + a.potential_saving_rub_year, 0);
+  const costRows = (data?.cost_by_resource ?? [])
+    .filter((row) => resources.includes(row.resource_code ?? ''))
+    .map((row) => ({ ...row, label: labelOf(RESOURCE_LABELS, row.resource_code) }));
+  const contourCost = costRows.reduce((sum, row) => sum + (row.cost_rub ?? 0), 0);
+  const score = data ? contourScore(contour, data) : undefined;
 
   const refresh = () => {
     void overview.refetch();
@@ -61,33 +66,62 @@ export function OverviewPage() {
         <ErrorState message={errorMessage(overview.error)} onRetry={() => void overview.refetch()} />
       )}
 
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Контур ресурсов">
+        {CONTOUR_TABS.map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            aria-pressed={contour === tab.key}
+            onClick={() => setContour(tab.key)}
+            className={`rounded-xl border px-4 py-2 text-left transition ${
+              contour === tab.key
+                ? 'border-post-blue bg-post-blue text-white shadow-sm'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-post-blue'
+            }`}
+          >
+            <span className="block text-sm font-semibold">{tab.label}</span>
+            <span className={`block text-[11px] ${contour === tab.key ? 'text-blue-100' : 'text-slate-500'}`}>
+              {tab.hint}
+            </span>
+          </button>
+        ))}
+      </div>
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {overview.isLoading ? (
           Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-28" />)
         ) : (
           <>
             <StatCard
-              label="Отделений в контуре"
-              value={data?.offices_count ?? '—'}
-              hint={`Затраты/мес: ${formatRub(data?.total_cost_month_rub)}`}
+              tone="blue"
+              label={`Индекс сети: ${CONTOUR_TITLES[contour].toLowerCase()}`}
+              value={
+                score === undefined ? '—' : (
+                  <span className="inline-flex items-center gap-2">
+                    <LightDot score={score} className="h-4 w-4" />
+                    {formatNumber(score, 0)}
+                    <span className="text-sm font-medium text-slate-500">из 100</span>
+                  </span>
+                )
+              }
+              hint={`Отделений: ${data?.offices_count ?? '—'} · общий индекс ${formatNumber(data?.efficiency_score, 0)}`}
+            />
+            <StatCard
+              label="Затраты контура в месяц"
+              value={formatRub(contourCost)}
+              hint={`Все ресурсы: ${formatRub(data?.total_cost_month_rub)}`}
             />
             <StatCard
               tone="green"
-              label="Потенциал экономии в год"
-              value={formatRub(data?.potential_saving_year_rub)}
-              hint={`Масштаб 30 000 ОПС: ${formatRub(data?.scaled_30k_saving_year_rub)}`}
+              label="Потенциал экономии контура в год"
+              value={formatRub(saving)}
+              hint={`Вся сеть: ${formatRub(data?.potential_saving_year_rub)} · на 30 000 ОПС: ${formatRub(data?.scaled_30k_saving_year_rub)}`}
             />
             <StatCard
               tone="red"
-              label="Активные аномалии"
-              value={data?.active_anomalies_count ?? '—'}
-              hint="Требуют реакции АХД / СБ / ИТ / HR"
-            />
-            <StatCard
-              tone="amber"
-              label="Просроченные ТО и поверки"
-              value={data?.overdue_tasks_count ?? '—'}
-              hint="Контроль приборов учёта и подрядчиков"
+              label="Активные аномалии контура"
+              value={anomalies.isLoading ? '—' : contourAnomalies.length}
+              hint={`Всего по сети: ${data?.active_anomalies_count ?? '—'} · просрочено работ: ${data?.overdue_tasks_count ?? '—'}`}
             />
           </>
         )}
@@ -95,7 +129,7 @@ export function OverviewPage() {
 
       <Card>
         <CardTitle hint="Регионы идут с севера на юг. Нажмите на отделение, чтобы открыть его паспорт">
-          Сеть по регионам
+          «Светофор» сети
         </CardTitle>
         {offices.isLoading ? (
           <Skeleton className="h-[380px]" />
@@ -105,76 +139,36 @@ export function OverviewPage() {
           <RegionsPanel
             offices={offices.data}
             regions={regions.data ?? []}
-            onSelect={(id) => navigate(`/offices/${id}`)}
+            contour={contour}
+            flagged={flagged}
+            onSelect={openOffice}
           />
         ) : (
           <EmptyState title="Отделений пока нет" description="Запустите заполнение базы на бэкенде." />
         )}
       </Card>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardTitle>Структура затрат сети по видам ресурсов (₽/мес)</CardTitle>
-          <div className="mt-4 h-64">
-            {data?.cost_by_resource?.length ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data.cost_by_resource}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="resource_name" tick={{ fontSize: 12 }} />
-                  <YAxis tick={{ fontSize: 12 }} />
-                  <Tooltip formatter={(val: number) => [formatRub(val), 'Затраты']} />
-                  <Bar dataKey="cost_rub" fill="#0055A5" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="flex h-full items-center justify-center rounded-xl bg-slate-50 text-sm text-slate-400">
-                {overview.isLoading ? 'Загрузка данных…' : 'Нет данных о затратах'}
-              </div>
-            )}
-          </div>
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-3">
+        <Card className="xl:col-span-2">
+          <CardTitle hint="Погода и площадь уже учтены: регионы можно сравнивать между собой">
+            Рейтинг: РФ → макрорегион → УФПС → отделение
+          </CardTitle>
+          {data && offices.data ? (
+            <RatingsPanel overview={data} offices={offices.data} contour={contour} onSelectOffice={openOffice} />
+          ) : (
+            <Skeleton className="h-48" />
+          )}
         </Card>
-
         <Card>
-          <CardTitle>Срез инцидентов по 4 службам</CardTitle>
-          <div className="mt-4 space-y-3">
-            {DEPARTMENTS.map((dept) => (
-              <div
-                key={dept}
-                className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-post-surface px-3.5 py-2.5"
-              >
-                <span className="text-sm font-medium text-slate-700">{DEPARTMENT_LABELS[dept]}</span>
-                <span className="rounded-full bg-post-light px-2.5 py-0.5 text-sm font-bold text-post-blue">
-                  {data?.alerts_by_department?.[dept] ?? 0}
-                </span>
-              </div>
-            ))}
-          </div>
+          <CardTitle>Полнота паспортов</CardTitle>
+          {data ? <CompletenessPanel overview={data} /> : <Skeleton className="h-48" />}
         </Card>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card>
-          <CardTitle hint="Сколько отделений в каждом классе A–E">Классы энергоэффективности сети</CardTitle>
-          <div className="mt-2 h-52">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={classCounts} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis dataKey="cls" tick={{ fontSize: 13, fontWeight: 600 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
-                <Tooltip formatter={(val: number) => [`${val} ОПС`, 'Отделений']} />
-                <Bar dataKey="count" radius={[6, 6, 0, 0]}>
-                  {classCounts.map((entry) => (
-                    <Cell key={entry.cls} fill={CLASS_COLORS[entry.cls]} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
         <Card>
           <CardTitle
-            hint="Открытые аномалии с наибольшим эффектом в год"
+            hint={`Контур «${CONTOUR_TITLES[contour]}», эффект в год`}
             actions={
               <Link to="/anomalies" className="text-xs font-semibold text-post-blue hover:underline">
                 Все аномалии
@@ -184,13 +178,11 @@ export function OverviewPage() {
             Где теряем больше всего
           </CardTitle>
           <ul className="divide-y divide-slate-100">
-            {topAnomalies.map((a) => (
+            {contourAnomalies.slice(0, 5).map((a) => (
               <li key={a.id} className="flex items-center justify-between gap-3 py-2 text-xs">
                 <Link to={`/offices/${a.office_id}`} className="min-w-0 hover:underline">
                   <span className="font-semibold text-post-navy">ОПС {a.postal_code}</span>
-                  <span className="ml-1.5 text-slate-500">
-                    {labelOf(ANOMALY_CODE_LABELS, a.anomaly_code)}
-                  </span>
+                  <span className="ml-1.5 text-slate-500">{labelOf(ANOMALY_CODE_LABELS, a.anomaly_code)}</span>
                 </Link>
                 <span className="shrink-0 font-bold text-emerald-700">
                   {formatRub(a.potential_saving_rub_year)}/год
@@ -198,44 +190,47 @@ export function OverviewPage() {
               </li>
             ))}
           </ul>
-          {!anomalies.isLoading && topAnomalies.length === 0 && (
-            <EmptyState title="Открытых аномалий нет" />
+          {!anomalies.isLoading && contourAnomalies.length === 0 && (
+            <EmptyState title="Открытых аномалий этого контура нет" />
           )}
+          <div className="mt-4 border-t border-slate-100 pt-3">
+            <div className="mb-2 text-xs font-semibold text-slate-600">Инциденты сети по службам</div>
+            <div className="grid grid-cols-2 gap-2">
+              {DEPARTMENTS.map((dept) => (
+                <div key={dept} className="flex items-center justify-between gap-2 rounded-lg bg-post-surface px-3 py-1.5 text-xs">
+                  <span className="text-slate-700">{DEPARTMENT_LABELS[dept]}</span>
+                  <b className="text-post-blue">{data?.alerts_by_department?.[dept] ?? 0}</b>
+                </div>
+              ))}
+            </div>
+          </div>
+        </Card>
+
+        <Card>
+          <CardTitle>Затраты контура по ресурсам, ₽ в месяц</CardTitle>
+          <div className="mt-4 h-64">
+            {costRows.length ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={costRows}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis dataKey="label" interval={0} tick={{ fontSize: 12 }} />
+                  <YAxis tick={{ fontSize: 12 }} tickFormatter={(v: number) => formatNumber(v)} width={72} />
+                  <Tooltip formatter={(val: number) => [formatRub(val), 'Затраты']} />
+                  <Bar dataKey="cost_rub" radius={[6, 6, 0, 0]} maxBarSize={96}>
+                    {costRows.map((row) => (
+                      <Cell key={row.resource_code} fill="#0055A5" />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="flex h-full items-center justify-center rounded-xl bg-slate-50 text-sm text-slate-400">
+                {overview.isLoading ? 'Загрузка данных…' : 'Нет данных о затратах'}
+              </div>
+            )}
+          </div>
         </Card>
       </div>
-
-      <Card>
-        <CardTitle>Климатические регионы и отопительный сезон (ГСОП)</CardTitle>
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
-              <tr>
-                <th className="py-2 pr-4">Код</th>
-                <th className="py-2 pr-4">Филиал / Регион</th>
-                <th className="py-2 pr-4">Климатическая зона</th>
-                <th className="py-2 pr-4">Норма t° внутри</th>
-                <th className="py-2">Отопительный сезон (сут.)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {(regions.data ?? []).map((reg) => (
-                <tr key={reg.id}>
-                  <td className="py-2.5 pr-4 font-mono text-xs text-post-blue">{reg.code}</td>
-                  <td className="py-2.5 pr-4 font-medium">{reg.name}</td>
-                  <td className="py-2.5 pr-4 text-slate-600">
-                    {labelOf(CLIMATE_ZONE_LABELS, reg.climate_zone)}
-                  </td>
-                  <td className="py-2.5 pr-4">{reg.base_indoor_temp_c ?? 20} °C</td>
-                  <td className="py-2.5 font-semibold">{reg.heating_season_days} дн.</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!regions.isLoading && (regions.data ?? []).length === 0 && (
-            <EmptyState title="Список регионов пока пуст" description="Запустите заполнение базы на бэкенде." />
-          )}
-        </div>
-      </Card>
     </div>
   );
 }

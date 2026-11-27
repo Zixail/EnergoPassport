@@ -2,7 +2,7 @@
  * Русские подписи для кодов из API и справочников.
  * Неизвестный код (например, добавленный администратором) показывается как есть.
  */
-import type { EfficiencyClass, TargetDepartment } from '../api/types';
+import type { TargetDepartment } from '../api/types';
 
 export function labelOf(
   map: Record<string, string>,
@@ -196,15 +196,6 @@ export const CUSTOM_FIELD_TYPE_LABELS: Record<string, string> = {
   boolean: 'да/нет',
 };
 
-export const EFFICIENCY_CLASSES: EfficiencyClass[] = ['A', 'B', 'C', 'D', 'E'];
-
-export const CLASS_COLORS: Record<EfficiencyClass, string> = {
-  A: '#10b981',
-  B: '#84cc16',
-  C: '#f59e0b',
-  D: '#ef4444',
-  E: '#be123c',
-};
 
 /** Коды, которые бэкенд вставляет в готовые тексты (когорта близнецов, ответы ИИ). */
 const CODES_IN_TEXT: Record<string, string> = Object.fromEntries(
