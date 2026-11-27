@@ -2,7 +2,9 @@ import type {
   AiChatRequest,
   AiChatResponse,
   AnomaliesFilterParams,
+  AnomalyLifecycleResponse,
   AnomalyRecommendation,
+  AnomalyStatusUpdate,
   AuditLogEntry,
   AuthRolesResponse,
   CustomFieldDef,
@@ -23,6 +25,8 @@ import type {
   OcrResult,
   OfficesFilterParams,
   OverviewFilterParams,
+  PeriodComparisonParams,
+  PeriodComparisonResponse,
   PostOfficeCreate,
   PostOfficeDetail,
   PostOfficeSummary,
@@ -31,7 +35,11 @@ import type {
   ReadingsImportResult,
   Region,
   RoleCode,
+  Tariff,
+  TariffCreate,
+  TariffUpdate,
   TwinBenchmarkResponse,
+  VerificationCheckResult,
   WhatIfRequest,
   WhatIfResponse,
   TokenResponse,
@@ -289,11 +297,10 @@ export function getReadingsExportUrl(params?: ExportReadingsParams): string {
   return `${API_BASE_URL}/export/readings${buildQueryString(params)}`;
 }
 
-export async function downloadReadingsExport(params?: ExportReadingsParams): Promise<void> {
-  const format = params?.format ?? 'csv';
-  const url = getReadingsExportUrl({ ...params, format });
+/** Скачивает файл с API с теми же заголовками роли и входа, что и обычные запросы. */
+async function downloadFile(path: string, query: object | undefined, fileName: string): Promise<void> {
   const token = getAuthToken();
-  const response = await fetch(url, {
+  const response = await fetch(`${API_BASE_URL}${path}${buildQueryString(query)}`, {
     headers: {
       'X-Demo-Role': activeDemoRole,
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -301,18 +308,39 @@ export async function downloadReadingsExport(params?: ExportReadingsParams): Pro
   });
 
   if (!response.ok) {
-    throw new ApiError(response.status, `Не удалось выгрузить файл (${response.status})`);
+    let message = `Не удалось скачать файл (${response.status})`;
+    try {
+      const payload = (await response.json()) as { detail?: unknown };
+      if (typeof payload.detail === 'string') {
+        message = payload.detail;
+      }
+    } catch {
+      // тело ошибки не в формате JSON
+    }
+    throw new ApiError(response.status, message);
   }
 
-  const blob = await response.blob();
-  const objectUrl = window.URL.createObjectURL(blob);
+  const objectUrl = window.URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = objectUrl;
-  link.download = `energopassport_readings.${format}`;
+  link.download = fileName;
   document.body.appendChild(link);
   link.click();
   link.remove();
   window.URL.revokeObjectURL(objectUrl);
+}
+
+export function downloadReadingsExport(params?: ExportReadingsParams): Promise<void> {
+  const format = params?.format ?? 'csv';
+  return downloadFile('/export/readings', { ...params, format }, `energopassport_readings.${format}`);
+}
+
+export function downloadImportTemplate(format: 'xlsx' | 'csv'): Promise<void> {
+  return downloadFile('/readings/import/template', { format }, `shablon_pokazaniy.${format}`);
+}
+
+export function downloadAnomalyAct(anomalyId: number, format: 'html' | 'xlsx'): Promise<void> {
+  return downloadFile(`/analytics/anomalies/${anomalyId}/act`, { format }, `akt_${anomalyId}.${format}`);
 }
 
 /* ================= Analytics, Twin Benchmark & What-If ================= */
@@ -327,6 +355,20 @@ export function getOfficeBenchmark(officeId: number): Promise<TwinBenchmarkRespo
 
 export function getAnomalies(filters?: AnomaliesFilterParams): Promise<AnomalyRecommendation[]> {
   return request<AnomalyRecommendation[]>('/analytics/anomalies', { query: filters });
+}
+
+export function updateAnomalyStatus(
+  anomalyId: number,
+  payload: AnomalyStatusUpdate,
+): Promise<AnomalyLifecycleResponse> {
+  return request<AnomalyLifecycleResponse>(`/analytics/anomalies/${anomalyId}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function getPeriodComparison(params: PeriodComparisonParams): Promise<PeriodComparisonResponse> {
+  return request<PeriodComparisonResponse>('/analytics/period-comparison', { query: params });
 }
 
 export function runWhatIfSimulation(payload: WhatIfRequest): Promise<WhatIfResponse> {
@@ -359,6 +401,27 @@ export function updateMaintenanceTask(
     method: 'PATCH',
     body: payload,
   });
+}
+
+export function checkVerifications(daysAhead: number): Promise<VerificationCheckResult> {
+  return request<VerificationCheckResult>('/maintenance/check-verifications', {
+    method: 'POST',
+    query: { days_ahead: daysAhead },
+  });
+}
+
+/* ================= Regional Tariffs ================= */
+
+export function getTariffs(): Promise<Tariff[]> {
+  return request<Tariff[]>('/tariffs');
+}
+
+export function createTariff(payload: TariffCreate): Promise<Tariff> {
+  return request<Tariff>('/tariffs', { method: 'POST', body: payload });
+}
+
+export function updateTariff(tariffId: number, payload: TariffUpdate): Promise<Tariff> {
+  return request<Tariff>(`/tariffs/${tariffId}`, { method: 'PATCH', body: payload });
 }
 
 /* ================= No-Code Dictionaries & Custom Fields ================= */
@@ -411,6 +474,14 @@ export const apiClient = {
   recognizeMeterOcr,
   getReadingsExportUrl,
   downloadReadingsExport,
+  downloadImportTemplate,
+  downloadAnomalyAct,
+  updateAnomalyStatus,
+  getPeriodComparison,
+  checkVerifications,
+  getTariffs,
+  createTariff,
+  updateTariff,
   getNetworkOverview,
   getOfficeBenchmark,
   getAnomalies,
