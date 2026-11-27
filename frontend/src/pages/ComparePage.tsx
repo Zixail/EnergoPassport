@@ -43,7 +43,8 @@ function shortName(office: PostOfficeSummary): string {
  * самого северного региона и отделения самого южного.
  */
 function contrastingOffices(offices: PostOfficeSummary[]): number[] {
-  const located = offices.filter((o) => typeof o.lat === 'number');
+  // Отделения без тепловых показаний для сравнения по теплу не подходят
+  const located = offices.filter((o) => typeof o.lat === 'number' && o.specific_gcal_per_sqm_hdd > 0);
   if (located.length < 2) {
     return offices.slice(0, 3).map((o) => o.id);
   }
@@ -80,7 +81,7 @@ function MetricBars({
           <BarChart data={data} layout="vertical" margin={{ top: 0, right: 12, left: 0, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
             <XAxis type="number" tick={{ fontSize: 11 }} />
-            <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={118} />
+            <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={56} />
             <Tooltip formatter={(val: number) => [`${formatNumber(val, 2)} ${suffix}`, title]} />
             <Bar dataKey="value" radius={[0, 6, 6, 0]} barSize={18}>
               {data.map((entry) => (
@@ -167,7 +168,7 @@ export function ComparePage() {
   }, [selected, readingQueries]);
 
   const bars = (pick: (o: PostOfficeSummary) => number) =>
-    selected.map((o) => ({ name: shortName(o), value: pick(o), color: colorOf(o.id) }));
+    selected.map((o) => ({ name: o.postal_code, value: pick(o), color: colorOf(o.id) }));
 
   const availableOptions = offices
     .filter((o) => !selectedIds.includes(o.id))

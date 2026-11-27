@@ -240,10 +240,10 @@ export function TariffsPanel() {
                 {rows.map((t) => (
                   <tr key={t.id}>
                     <td className="py-2 pr-3 font-medium">{t.resource_name}</td>
-                    <td className="py-2 pr-3 font-semibold">
+                    <td className="whitespace-nowrap py-2 pr-3 font-semibold">
                       {formatNumber(t.price_per_unit_rub, 2)} ₽/{t.unit}
                     </td>
-                    <td className="py-2 pr-3">
+                    <td className="whitespace-nowrap py-2 pr-3">
                       {t.night_price_rub == null ? '—' : `${formatNumber(t.night_price_rub, 2)} ₽`}
                     </td>
                     <td className="py-2 pr-3">

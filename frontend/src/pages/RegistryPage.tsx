@@ -108,8 +108,8 @@ export function RegistryPage() {
                     Индекс <ScoreValue score={office.efficiency_score} />
                   </span>
                   <span>Площадь: {office.area_sqm} м²</span>
-                  <span>{office.specific_kwh_per_sqm.toFixed(1)} кВт·ч/м²</span>
-                  <span>{office.cost_per_visitor_rub.toFixed(1)} ₽/посет.</span>
+                  <span>{formatNumber(office.specific_kwh_per_sqm, 1)} кВт·ч/м²</span>
+                  <span>{formatNumber(office.cost_per_visitor_rub, 1)} ₽/посет.</span>
                   <span className="font-semibold text-post-blue">
                     {formatRub(office.total_cost_month_rub)}/мес
                   </span>

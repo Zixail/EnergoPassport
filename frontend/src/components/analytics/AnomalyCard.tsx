@@ -103,7 +103,7 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="font-semibold text-post-navy">
           <Link to={`/offices/${item.office_id}`} className="hover:underline">
-            ОПС {item.postal_code} ({item.office_name})
+            {item.office_name}
           </Link>{' '}
           {antifraud ? (
             <>• {labelOf(ANOMALY_CODE_LABELS, item.anomaly_code)}</>

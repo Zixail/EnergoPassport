@@ -197,6 +197,11 @@ export const CUSTOM_FIELD_TYPE_LABELS: Record<string, string> = {
 };
 
 
+/** Подпись внутри предложения: с маленькой буквы, но сокращения вроде «ПВХ» не меняются. */
+function inSentence(label: string): string {
+  return /^[А-ЯЁA-Z][а-яёa-z ]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label;
+}
+
 /** Коды, которые бэкенд вставляет в готовые тексты (когорта близнецов, ответы ИИ). */
 const CODES_IN_TEXT: Record<string, string> = Object.fromEntries(
   Object.entries({
@@ -206,7 +211,7 @@ const CODES_IN_TEXT: Record<string, string> = Object.fromEntries(
     ...HEATING_SOURCE_LABELS,
     ...RESOURCE_LABELS,
     ...OWNERSHIP_LABELS,
-  }).map(([code, label]) => [code, label.toLowerCase()]),
+  }).map(([code, label]) => [code, inSentence(label)]),
 );
 
 const CODE_PATTERN = new RegExp(`\\b(${Object.keys(CODES_IN_TEXT).join('|')})\\b`, 'g');
