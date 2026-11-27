@@ -32,7 +32,9 @@ function matchesStatus(item: AnomalyRecommendation, filter: StatusFilter): boole
 
 function chip(selected: boolean): string {
   return `rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-    selected ? 'bg-post-blue text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+    selected
+      ? 'bg-post-black text-white'
+      : 'bg-post-surface text-post-metal hover:bg-[#E4E6F5] hover:text-post-black'
   }`;
 }
 
