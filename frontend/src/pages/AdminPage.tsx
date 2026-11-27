@@ -1,11 +1,11 @@
 import { AuditLogPanel } from '../components/admin/AuditLogPanel';
 import { CustomFieldForm } from '../components/admin/CustomFieldForm';
 import { DictionaryItemForm } from '../components/admin/DictionaryItemForm';
+import { TariffsPanel } from '../components/admin/TariffsPanel';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Badge } from '../components/ui/Badges';
-import { Card } from '../components/ui/Card';
 import { ErrorState, Skeleton } from '../components/ui/States';
-import { useAuditLogs, useDictionaries } from '../hooks/queries';
+import { useAuditLogs, useDictionaries, useTariffs } from '../hooks/queries';
 import { errorMessage } from '../lib/errors';
 import { CUSTOM_FIELD_ENTITY_LABELS, CUSTOM_FIELD_TYPE_LABELS, labelOf } from '../lib/labels';
 import { useRole } from '../lib/role';
@@ -21,12 +21,16 @@ export function AdminPage() {
   const { can } = useRole();
   const dictionaries = useDictionaries();
   const audit = useAuditLogs();
+  const tariffs = useTariffs(can('tariff:read'));
   const dicts = dictionaries.data;
   const canManage = can('dictionary:manage');
 
   const refresh = () => {
     void dictionaries.refetch();
     void audit.refetch();
+    if (can('tariff:read')) {
+      void tariffs.refetch();
+    }
   };
 
   const itemsByGroup = new Map<string, string[]>();
@@ -50,11 +54,18 @@ export function AdminPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card>
-          <h2 className="text-base font-semibold">
-            Конструктор справочников и No-Code полей (без программиста)
-          </h2>
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
+        <TariffsPanel />
+        <AuditLogPanel />
+      </div>
+
+      {/* Конструкторы нужны редко, поэтому свёрнуты и не отвлекают от тарифов и журнала */}
+      <details className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <summary className="cursor-pointer text-sm font-semibold text-post-navy">
+          Дополнительно: справочники и пользовательские поля
+        </summary>
+        <div className="mt-4">
+          <h2 className="text-base font-semibold">Новые значения и поля без программиста</h2>
           <p className="mt-1 text-xs text-slate-500">
             Виды ресурсов ({dicts?.resource_types.length ?? 0}), элементы справочников (
             {dicts?.items.length ?? 0}) и кастомные атрибуты ({dicts?.custom_fields.length ?? 0})
@@ -129,10 +140,8 @@ export function AdminPage() {
               </div>
             ))}
           </div>
-        </Card>
-
-        <AuditLogPanel />
-      </div>
+        </div>
+      </details>
     </div>
   );
 }
