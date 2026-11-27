@@ -249,6 +249,8 @@ export interface MeterReadingCreate {
   night_share_pct?: number;
   outdoor_temp_c?: number;
   indoor_temp_c?: number;
+  supply_temp_c?: number;
+  return_temp_c?: number;
   source?: ReadingSource;
   /** Замена счётчика: разрешает показание меньше предыдущего. */
   is_meter_replacement?: boolean;

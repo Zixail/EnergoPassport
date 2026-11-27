@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bot, Loader2, Send, Sparkles, X } from 'lucide-react';
 import { ApiError, sendAiChatMessage } from '../api/client';
 import type { AiAskRequest } from './ai/AiContext';
+import { humanizeCodes } from '../lib/labels';
 import { Markdown } from './ai/Markdown';
 
 interface ChatMessage {
@@ -177,7 +178,7 @@ export function AiAssistantDrawer({
                 }`}
               >
                 {msg.sender === 'assistant' ? (
-                  <Markdown source={msg.text} />
+                  <Markdown source={humanizeCodes(msg.text)} />
                 ) : (
                   <p className="whitespace-pre-line">{msg.text}</p>
                 )}

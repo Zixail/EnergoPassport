@@ -28,7 +28,7 @@ function readStoredOffice(): number | undefined {
 
 /** Мобильный сценарий сотрудника: обойти счётчики своего отделения и отметить работы. */
 export function RoundsPage() {
-  const { user } = useRole();
+  const { user, inScope } = useRole();
   const offices = useOffices();
   const [officeId, setOfficeId] = useState<number | undefined>(readStoredOffice);
 
@@ -91,7 +91,7 @@ export function RoundsPage() {
             className="mt-1 !py-3 text-base"
             placeholder="Выберите отделение"
             value={officeId === undefined ? '' : String(officeId)}
-            options={(offices.data ?? []).map((o) => ({
+            options={(offices.data ?? []).filter(inScope).map((o) => ({
               value: String(o.id),
               label: `${o.postal_code} — ${o.name}`,
             }))}
