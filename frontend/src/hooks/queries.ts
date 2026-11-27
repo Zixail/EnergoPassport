@@ -145,10 +145,11 @@ export function useDictionaries() {
 }
 
 /** Журнал аудита доступен не всем ролям — ошибку 403 показываем без повторов. */
-export function useAuditLogs() {
+export function useAuditLogs(enabled = true) {
   return useQuery({
     queryKey: queryKeys.auditLogs,
     queryFn: getAuditLogs,
+    enabled,
     retry: false,
   });
 }

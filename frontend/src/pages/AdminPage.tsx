@@ -20,14 +20,16 @@ const DICT_GROUP_LABELS: Record<string, string> = {
 export function AdminPage() {
   const { can } = useRole();
   const dictionaries = useDictionaries();
-  const audit = useAuditLogs();
+  const audit = useAuditLogs(can('audit:read'));
   const tariffs = useTariffs(can('tariff:read'));
   const dicts = dictionaries.data;
   const canManage = can('dictionary:manage');
 
   const refresh = () => {
     void dictionaries.refetch();
-    void audit.refetch();
+    if (can('audit:read')) {
+      void audit.refetch();
+    }
     if (can('tariff:read')) {
       void tariffs.refetch();
     }
