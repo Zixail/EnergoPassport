@@ -1,16 +1,13 @@
 import { Suspense, useCallback, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useMatch } from 'react-router-dom';
-import { Download, LogIn, LogOut, Menu, MessageSquareText, X } from 'lucide-react';
-import { downloadReadingsExport } from '../../api/client';
+import { LogIn, LogOut, Menu, MessageSquareText, X } from 'lucide-react';
 import { DEMO_ROLES, type RoleCode } from '../../api/types';
 import { cleanDisplayText } from '../../lib/format';
 import { useRole } from '../../lib/role';
 import { AiAssistantDrawer } from '../AiAssistantDrawer';
 import { AiContext, type AiAskRequest } from '../ai/AiContext';
 import { LoginModal } from '../auth/LoginModal';
-import { Button } from '../ui/Button';
 import { Skeleton } from '../ui/States';
-import { useToast } from '../ui/Toast';
 import { Logo } from './Logo';
 import { MobileTabBar } from './MobileTabBar';
 import { NAV_ITEMS, type NavItem } from './nav';
@@ -20,8 +17,7 @@ const HEADER_BUTTON =
 
 /** Общий каркас в эстетике портала pochta.ru: чистая белая шапка, лаконичное меню и рабочая область. */
 export function AppLayout() {
-  const { role, user, setRole, logout, can } = useRole();
-  const toast = useToast();
+  const { role, user, setRole, logout } = useRole();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [aiRequest, setAiRequest] = useState<AiAskRequest | null>(null);
@@ -42,13 +38,6 @@ export function AppLayout() {
   const closeAi = useCallback(() => setAiDrawerOpen(false), []);
 
   const activeRoleMeta = DEMO_ROLES.find((r) => r.code === role) ?? DEMO_ROLES[3];
-  const canExport = can('export:readings');
-
-  const handleExport = () => {
-    downloadReadingsExport({ format: 'xlsx' }).catch((err: unknown) =>
-      toast.error(err instanceof Error ? err.message : 'Ошибка выгрузки для 1С'),
-    );
-  };
 
   const renderNavLink = (item: NavItem) => {
     const Icon = item.icon;
@@ -140,22 +129,6 @@ export function AppLayout() {
                   </button>
                 </>
               )}
-
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={handleExport}
-                disabled={!canExport}
-                title={
-                  canExport
-                    ? 'Выгрузка в Excel для 1С; CSV и отбор — в разделе «Показания и 1С»'
-                    : 'Выгрузка недоступна для выбранной роли'
-                }
-                icon={<Download className="h-4 w-4" />}
-                className="hidden min-h-[36px] sm:inline-flex"
-              >
-                Выгрузка 1С
-              </Button>
 
               <button
                 type="button"

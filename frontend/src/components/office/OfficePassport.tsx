@@ -28,7 +28,7 @@ import { CustomFieldsView } from './CustomFieldsView';
 import { EfficiencyLevels } from './EfficiencyLevels';
 import { OfficeTasks } from './OfficeTasks';
 
-type TabKey = 'building' | 'plan' | 'equipment' | 'meters' | 'twins' | 'maintenance' | 'custom';
+type TabKey = 'building' | 'plan' | 'equipment' | 'meters' | 'twins' | 'maintenance';
 
 const TABS: ReadonlyArray<readonly [TabKey, string]> = [
   ['building', 'Контур и ТСО'],
@@ -37,7 +37,6 @@ const TABS: ReadonlyArray<readonly [TabKey, string]> = [
   ['meters', 'Счётчики'],
   ['twins', 'Близнецы и ГСОП'],
   ['maintenance', 'Работы АХД'],
-  ['custom', 'Доп. поля'],
 ];
 
 function SpecRow({ label, children }: { label: string; children: ReactNode }) {
@@ -211,6 +210,13 @@ export function OfficePassport({ officeId }: { officeId: number }) {
               </dl>
             </div>
           </div>
+          <CustomFieldsView
+            values={{
+              ...(office.tso_name ? { uk_company_name: office.tso_name } : {}),
+              ...(office.tso_contract_number ? { tso_contract_number: office.tso_contract_number } : {}),
+              ...(office.custom_fields ?? {}),
+            }}
+          />
           <EfficiencyLevels office={office} />
         </div>
       )}
@@ -295,16 +301,6 @@ export function OfficePassport({ officeId }: { officeId: number }) {
       )}
 
       {tab === 'maintenance' && <OfficeTasks officeId={office.id} />}
-
-      {tab === 'custom' && (
-        <CustomFieldsView
-          values={{
-            ...(office.tso_name ? { uk_company_name: office.tso_name } : {}),
-            ...(office.tso_contract_number ? { tso_contract_number: office.tso_contract_number } : {}),
-            ...(office.custom_fields ?? {}),
-          }}
-        />
-      )}
 
       {editOpen && <OfficeFormModal office={office} onClose={() => setEditOpen(false)} />}
       {equipmentOpen && (

@@ -107,6 +107,7 @@ function MetricBars({
 export function ComparePage() {
   const officesQuery = useOffices();
   const offices = useMemo(() => officesQuery.data ?? [], [officesQuery.data]);
+  const [compareTab, setCompareTab] = useState<'offices' | 'periods'>('offices');
   const [picked, setPicked] = useState<number[] | null>(null);
   const [resource, setResource] = useState('heat');
 
@@ -184,7 +185,7 @@ export function ComparePage() {
     .map((o) => ({ value: String(o.id), label: `${o.postal_code} — ${o.name}` }));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         onRefresh={() => void officesQuery.refetch()}
         refreshing={officesQuery.isFetching}
@@ -194,8 +195,37 @@ export function ComparePage() {
         <ErrorState message={errorMessage(officesQuery.error)} onRetry={() => void officesQuery.refetch()} />
       )}
 
-      <PeriodsPanel />
+      <div className="inline-flex flex-wrap gap-1 rounded-2xl bg-post-surface p-1.5">
+        <button
+          type="button"
+          onClick={() => setCompareTab('offices')}
+          aria-pressed={compareTab === 'offices'}
+          className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+            compareTab === 'offices'
+              ? 'bg-white text-post-navy shadow-sm'
+              : 'text-post-metal hover:text-post-black'
+          }`}
+        >
+          Сравнение отделений ({selected.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setCompareTab('periods')}
+          aria-pressed={compareTab === 'periods'}
+          className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+            compareTab === 'periods'
+              ? 'bg-white text-post-navy shadow-sm'
+              : 'text-post-metal hover:text-post-black'
+          }`}
+        >
+          Динамика сети по периодам
+        </button>
+      </div>
 
+      {compareTab === 'periods' ? (
+        <PeriodsPanel />
+      ) : (
+        <>
       <Card>
         <CardTitle hint={`До ${MAX_OFFICES} отделений: сравнение по удельным показателям и динамике`}>
           Что сравниваем
@@ -393,6 +423,8 @@ export function ComparePage() {
               </div>
             )}
           </Card>
+        </>
+      )}
         </>
       )}
     </div>

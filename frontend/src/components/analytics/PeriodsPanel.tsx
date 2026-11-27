@@ -1,16 +1,30 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { CompareMode } from '../../api/types';
-import { usePeriodComparison, useRegions } from '../../hooks/queries';
+import { usePeriodComparison, useReadings, useRegions } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
 import { formatNumber, formatPeriod, formatRub } from '../../lib/format';
 import { Card, CardTitle } from '../ui/Card';
 import { OptionSelect } from '../ui/Controls';
-import { Input } from '../ui/Field';
 import { ErrorState, Skeleton } from '../ui/States';
 
 const MODES: Array<{ key: CompareMode; label: string }> = [
   { key: 'mom', label: 'Месяц к месяцу' },
   { key: 'yoy', label: 'Год к году' },
+];
+
+const FALLBACK_PERIODS = [
+  '2025-12',
+  '2026-01',
+  '2026-02',
+  '2026-03',
+  '2026-04',
+  '2026-05',
+  '2026-06',
+  '2026-07',
+  '2026-08',
+  '2026-09',
+  '2026-10',
+  '2026-11',
 ];
 
 /** Ниже этой доли от базовых затрат считаем, что за месяц внесены не все показания. */
@@ -21,11 +35,11 @@ const ORDER = ['heat', 'gas', 'electricity', 'cold_water', 'hot_water'];
 
 function Delta({ value }: { value?: number | null }) {
   if (value === undefined || value === null) {
-    return <span className="text-slate-400">—</span>;
+    return <span className="text-post-metal">—</span>;
   }
-  const tone = value > 5 ? 'text-rose-700' : value < -5 ? 'text-emerald-700' : 'text-slate-600';
+  const tone = value > 5 ? 'text-rose-700' : value < -5 ? 'text-emerald-700' : 'text-post-metal';
   return (
-    <span className={`font-semibold ${tone}`}>
+    <span className={`font-semibold tabular-nums ${tone}`}>
       {value > 0 ? '+' : ''}
       {formatNumber(value, 1)}%
     </span>
@@ -38,11 +52,24 @@ export function PeriodsPanel() {
   const [regionId, setRegionId] = useState('');
   const [period, setPeriod] = useState('');
   const regions = useRegions();
+  const readings = useReadings();
   const comparison = usePeriodComparison({
     compare_mode: mode,
     period: period || undefined,
     region_id: regionId ? Number(regionId) : undefined,
   });
+
+  const periodOptions = useMemo(() => {
+    const set = new Set<string>(FALLBACK_PERIODS);
+    for (const r of readings.data ?? []) {
+      if (r.period) set.add(r.period);
+    }
+    return [...set]
+      .sort()
+      .reverse()
+      .map((p) => ({ value: p, label: formatPeriod(p) }));
+  }, [readings.data]);
+
   const data = comparison.data;
   const noBaseline = data !== undefined && data.baseline_total_cost_rub === 0;
   const partial =
@@ -65,20 +92,25 @@ export function PeriodsPanel() {
                 type="button"
                 aria-pressed={mode === m.key}
                 onClick={() => setMode(m.key)}
-                className={`rounded-lg px-2.5 py-1.5 text-xs font-medium ${
-                  mode === m.key ? 'bg-post-blue text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                  mode === m.key
+                    ? 'bg-post-black text-white'
+                    : 'bg-post-surface text-post-metal hover:bg-[#E4E6F5] hover:text-post-black'
                 }`}
               >
                 {m.label}
               </button>
             ))}
-            <Input
-              type="month"
-              aria-label="Месяц сравнения"
-              value={period || data?.current_period || ''}
-              onChange={(e) => setPeriod(e.target.value)}
-              className="!w-44 !py-1.5 text-xs"
-            />
+            <div className="w-44">
+              <OptionSelect
+                aria-label="Месяц сравнения"
+                placeholder="Последний месяц"
+                value={period}
+                options={periodOptions}
+                onChange={(e) => setPeriod(e.target.value)}
+                className="!py-1.5 text-xs"
+              />
+            </div>
             <div className="w-56">
               <OptionSelect
                 aria-label="Регион сравнения периодов"
@@ -92,7 +124,7 @@ export function PeriodsPanel() {
           </div>
         }
       >
-        Периоды: расход и затраты
+        Сводная динамика сети по периодам
       </CardTitle>
 
       {comparison.isLoading && <Skeleton className="h-40" />}
@@ -101,7 +133,7 @@ export function PeriodsPanel() {
       )}
 
       {data && noBaseline && (
-        <p className="rounded-lg bg-post-warm px-3 py-2 text-sm text-slate-700">
+        <p className="rounded-xl bg-post-surface px-3.5 py-2.5 text-sm text-post-black">
           За {formatPeriod(data.baseline_period)} показаний нет, поэтому сравнивать{' '}
           {formatPeriod(data.current_period)} не с чем. Сравнение год к году появится, когда накопится
           история длиннее 12 месяцев.
@@ -111,36 +143,36 @@ export function PeriodsPanel() {
       {data && !noBaseline && (
         <>
           {partial && (
-            <p role="status" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+            <p role="status" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
               За {formatPeriod(data.current_period)} внесена только часть показаний, поэтому сравнение
               неполное. Выберите предыдущий месяц.
             </p>
           )}
-          <p className="text-sm text-slate-700">
+          <p className="text-sm text-post-black">
             Затраты за {formatPeriod(data.current_period)}: <b>{formatRub(data.current_total_cost_rub)}</b>{' '}
             против {formatRub(data.baseline_total_cost_rub)} за {formatPeriod(data.baseline_period)}{' '}
             (<Delta value={data.cost_delta_pct} />), отделений: {data.offices_count}.
           </p>
           <div className="mt-3 overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 uppercase text-slate-500">
+              <thead className="border-b border-post-border text-post-metal">
                 <tr>
-                  <th className="py-2 pr-3">Ресурс</th>
-                  <th className="py-2 pr-3">{formatPeriod(data.current_period)}</th>
-                  <th className="py-2 pr-3">{formatPeriod(data.baseline_period)}</th>
-                  <th className="py-2 pr-3">Расход</th>
-                  <th className="py-2 pr-3">С учётом погоды</th>
-                  <th className="py-2">Затраты</th>
+                  <th className="py-2 pr-3 font-medium">Ресурс</th>
+                  <th className="py-2 pr-3 font-medium">{formatPeriod(data.current_period)}</th>
+                  <th className="py-2 pr-3 font-medium">{formatPeriod(data.baseline_period)}</th>
+                  <th className="py-2 pr-3 font-medium">Расход</th>
+                  <th className="py-2 pr-3 font-medium">С учётом погоды</th>
+                  <th className="py-2 font-medium">Затраты</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-post-border">
                 {rows.map((row) => (
                   <tr key={row.resource_code}>
-                    <td className="py-2 pr-3 font-medium">{row.resource_name}</td>
-                    <td className="py-2 pr-3">
+                    <td className="py-2 pr-3 font-medium text-post-black">{row.resource_name}</td>
+                    <td className="py-2 pr-3 tabular-nums">
                       {formatNumber(row.current_consumption, 1)} {row.unit}
                     </td>
-                    <td className="py-2 pr-3">
+                    <td className="py-2 pr-3 tabular-nums">
                       {formatNumber(row.baseline_consumption, 1)} {row.unit}
                     </td>
                     <td className="py-2 pr-3">

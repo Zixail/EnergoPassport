@@ -4,7 +4,6 @@ import type { MaintenanceTaskType } from '../api/types';
 import { TaskFormModal } from '../components/forms/TaskFormModal';
 import { PageHeader } from '../components/layout/PageHeader';
 import { CompleteTaskButton } from '../components/maintenance/CompleteTaskButton';
-import { MonthCalendar } from '../components/maintenance/MonthCalendar';
 import { RemindersPanel, isOverdue } from '../components/maintenance/RemindersPanel';
 import { TaskStatusBadge } from '../components/ui/Badges';
 import { Button } from '../components/ui/Button';
@@ -112,10 +111,8 @@ export function MaintenancePage() {
 
       {tasks.isLoading ? <Skeleton className="h-32" /> : <RemindersPanel tasks={core} />}
 
-      <MonthCalendar tasks={core} />
-
       <Card>
-        <CardTitle hint="Уборка не входит в общий список: выберите её в фильтре видов работ">
+        <CardTitle hint="Уборка вынесена из общего энергожурнала: выберите её при необходимости в фильтре справа">
           План-график ремонтов, планового ТО и поверок
         </CardTitle>
 
@@ -128,8 +125,8 @@ export function MaintenancePage() {
               onClick={() => setStatusFilter(filter.key)}
               className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                 statusFilter === filter.key
-                  ? 'bg-post-blue text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  ? 'bg-post-black text-white'
+                  : 'bg-post-surface text-post-metal hover:bg-[#E4E6F5] hover:text-post-black'
               }`}
             >
               {filter.label}
