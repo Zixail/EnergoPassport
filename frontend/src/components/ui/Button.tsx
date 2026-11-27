@@ -11,7 +11,7 @@ const VARIANTS: Record<Variant, string> = {
   secondary:
     'bg-post-surface text-post-black hover:bg-[#E4E6F5] active:bg-[#D6D8EB] focus-visible:ring-post-blue/25',
   ghost:
-    'bg-transparent text-post-navy hover:bg-post-light active:bg-[#DAE4FF] focus-visible:ring-post-blue/25',
+    'bg-transparent text-post-metal hover:bg-post-surface hover:text-post-black active:bg-[#E4E6F5] focus-visible:ring-post-blue/25',
   success:
     'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 focus-visible:ring-emerald-400/40',
   danger:

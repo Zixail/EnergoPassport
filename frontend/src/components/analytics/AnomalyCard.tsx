@@ -28,11 +28,11 @@ function suggestedTaskType(item: AnomalyRecommendation): MaintenanceTaskType {
   return 'maintenance';
 }
 
-function Metric({ label, value, tone = '' }: { label: string; value: ReactNode; tone?: string }) {
+function Metric({ label, value, tone = 'text-post-black' }: { label: string; value: ReactNode; tone?: string }) {
   return (
-    <div className="rounded-lg bg-white px-2.5 py-1.5">
-      <div className="text-[11px] text-slate-500">{label}</div>
-      <div className={`font-bold ${tone}`}>{value}</div>
+    <div className="rounded-xl bg-post-surface/75 px-3 py-2">
+      <div className="text-[11px] text-post-metal">{label}</div>
+      <div className={`mt-0.5 font-bold tabular-nums ${tone}`}>{value}</div>
     </div>
   );
 }
@@ -97,31 +97,31 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
 
   return (
     <div
-      className={`rounded-xl border p-4 ${
-        antifraud ? 'border-rose-300 bg-rose-50/50' : 'border-slate-200 bg-post-surface'
+      className={`rounded-2xl border p-4 ${
+        antifraud ? 'border-rose-300 bg-rose-50/40' : 'border-post-border bg-white'
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="font-semibold text-post-navy">
-          <Link to={`/offices/${item.office_id}`} className="hover:underline">
+        <div className="text-sm font-semibold text-post-black">
+          <Link to={`/offices/${item.office_id}`} className="hover:text-post-navy hover:underline">
             {item.office_name}
           </Link>{' '}
           {antifraud ? (
-            <>• {labelOf(ANOMALY_CODE_LABELS, item.anomaly_code)}</>
+            <span className="font-medium text-rose-800">· {labelOf(ANOMALY_CODE_LABELS, item.anomaly_code)}</span>
           ) : (
-            <>
-              • {labelOf(RESOURCE_LABELS, item.resource_code)}: +{formatNumber(item.overconsumption_pct, 1)}% к эталону
-            </>
+            <span className="font-normal text-post-metal">
+              · {labelOf(RESOURCE_LABELS, item.resource_code)}: +{formatNumber(item.overconsumption_pct, 1)}% к эталону
+            </span>
           )}
         </div>
         {antifraud ? (
-          <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-xs font-bold text-white">
+          <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-xs font-semibold text-white">
             <ShieldAlert className="h-3.5 w-3.5" />
             Проверка СБ
           </span>
         ) : (
-          <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
-            Эффект: {formatRub(item.potential_saving_rub_year)} / год
+          <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+            Экономия: {formatRub(item.potential_saving_rub_year)}/год
           </span>
         )}
       </div>
@@ -130,23 +130,26 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
         <SeverityBadge value={item.severity} />
         <AnomalyStatusBadge value={item.status} />
         {!antifraud && (
-          <span className="text-slate-500">{labelOf(ANOMALY_CODE_LABELS, item.anomaly_code)}</span>
+          <span className="text-post-metal">{labelOf(ANOMALY_CODE_LABELS, item.anomaly_code)}</span>
         )}
-        <span className="text-slate-400">• {formatPeriod(item.period)}</span>
+        <span className="text-post-metal">· {formatPeriod(item.period)}</span>
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
         <Metrics item={item} />
       </div>
 
-      <p className="mt-3 break-words text-sm text-slate-700">
+      <p className="mt-3 break-words text-sm leading-relaxed text-post-black">
         {formatRuProse(humanizeReasons(item.explanation_ru))}
       </p>
-      <p className="mt-1 text-xs font-medium text-post-blue">
-        Рекомендация ({DEPARTMENT_LABELS[item.target_department]}): {formatRuProse(item.recommended_action_ru)}
-      </p>
+      <div className="mt-2.5 border-l-2 border-post-inputBorder pl-3 text-xs leading-relaxed text-post-black">
+        <span className="font-semibold text-post-metal">
+          {DEPARTMENT_LABELS[item.target_department]}:{' '}
+        </span>
+        {formatRuProse(item.recommended_action_ru)}
+      </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-3">
+      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-post-border pt-3">
         <div className="flex flex-wrap items-center gap-2">
           {manageable && item.status === 'open' && (
             <Button size="sm" onClick={() => setTarget('in_progress')}>
