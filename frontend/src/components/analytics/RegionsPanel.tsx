@@ -1,35 +1,32 @@
 import { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import type { PostOfficeSummary, Region } from '../../api/types';
-import { formatRub, pluralRu } from '../../lib/format';
-import { CLASS_COLORS, CLIMATE_DESCRIPTIONS, EFFICIENCY_CLASSES, labelOf } from '../../lib/labels';
+import { contourScore, CONTOUR_TITLES, type Contour } from '../../lib/contour';
+import { formatNumber, formatRub, pluralRu } from '../../lib/format';
+import { CLIMATE_DESCRIPTIONS, labelOf } from '../../lib/labels';
+import { LIGHT_COLORS, scoreLight, type Light } from '../../lib/score';
 import { Badge } from '../ui/Badges';
+import { LightDot, LightLegend } from '../ui/Score';
 
 /** Сколько отделений показывать в карточке региона до раскрытия списка. */
 const TILE_LIMIT = 16;
+const LIGHTS: Light[] = ['red', 'amber', 'green'];
 
 interface RegionSummary {
   id: number;
   name: string;
   region?: Region;
   offices: PostOfficeSummary[];
-  totalCost: number;
+  score: number;
   costPerSqm: number;
-  anomalies: number;
   latitude: number;
 }
 
-/** Сначала отделения с аномалиями, затем с худшим классом, дальше по индексу. */
-function byAttention(a: PostOfficeSummary, b: PostOfficeSummary): number {
-  return (
-    b.active_anomalies_count - a.active_anomalies_count ||
-    b.efficiency_class.localeCompare(a.efficiency_class) ||
-    a.postal_code.localeCompare(b.postal_code)
-  );
-}
+const average = (values: number[]) =>
+  values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
 
 /** Группирует отделения по регионам и располагает регионы с севера на юг. */
-function summarize(offices: PostOfficeSummary[], regions: Region[]): RegionSummary[] {
+function summarize(offices: PostOfficeSummary[], regions: Region[], contour: Contour): RegionSummary[] {
   const groups = new Map<number, PostOfficeSummary[]>();
   for (const office of offices) {
     groups.set(office.region_id, [...(groups.get(office.region_id) ?? []), office]);
@@ -44,75 +41,76 @@ function summarize(offices: PostOfficeSummary[], regions: Region[]): RegionSumma
       id,
       region,
       name: region?.name ?? list[0].region_name,
-      offices: [...list].sort(byAttention),
-      totalCost,
+      // Сначала отделения с худшим индексом
+      offices: [...list].sort(
+        (a, b) =>
+          (contourScore(contour, a) ?? 100) - (contourScore(contour, b) ?? 100) ||
+          a.postal_code.localeCompare(b.postal_code),
+      ),
+      score: average(list.map((o) => contourScore(contour, o) ?? 100)),
       costPerSqm: area > 0 ? totalCost / area : 0,
-      anomalies: list.reduce((sum, o) => sum + o.active_anomalies_count, 0),
       // Регионы без координат уходят в конец списка
-      latitude: latitudes.length
-        ? latitudes.reduce((sum, value) => sum + value, 0) / latitudes.length
-        : -Infinity,
+      latitude: latitudes.length ? average(latitudes) : -Infinity,
     };
   }).sort((a, b) => b.latitude - a.latitude || a.name.localeCompare(b.name, 'ru'));
 }
 
-function ClassDot({ value }: { value: PostOfficeSummary['efficiency_class'] }) {
-  return (
-    <span
-      className="h-2.5 w-2.5 shrink-0 rounded-full"
-      style={{ backgroundColor: CLASS_COLORS[value] }}
-      aria-hidden="true"
-    />
-  );
-}
-
 function OfficeTile({
   office,
+  contour,
+  flagged,
   onSelect,
 }: {
   office: PostOfficeSummary;
+  contour: Contour;
+  flagged: boolean;
   onSelect: (officeId: number) => void;
 }) {
-  const hasAnomaly = office.active_anomalies_count > 0;
+  const score = contourScore(contour, office) ?? 100;
+  const label = `ОПС ${office.postal_code}, индекс ${formatNumber(score, 0)} из 100${
+    flagged ? ', есть активные аномалии' : ''
+  }`;
   return (
     <button
       type="button"
       onClick={() => onSelect(office.id)}
-      title={`${office.name} · ${formatRub(office.total_cost_month_rub)}/мес · аномалий: ${office.active_anomalies_count}`}
-      aria-label={`ОПС ${office.postal_code}, класс ${office.efficiency_class}, активных аномалий: ${office.active_anomalies_count}. Открыть паспорт`}
+      title={`${office.name} · ${formatRub(office.total_cost_month_rub)}/мес`}
+      aria-label={`${label}. Открыть паспорт`}
       className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-post-blue ${
-        hasAnomaly
+        flagged
           ? 'border-rose-300 bg-rose-50 text-rose-800 hover:border-rose-500'
           : 'border-slate-200 bg-white text-slate-700 hover:border-post-blue hover:bg-post-light'
       }`}
     >
-      <ClassDot value={office.efficiency_class} />
+      <LightDot score={score} className="h-2 w-2" />
       <span className="font-semibold tabular-nums">{office.postal_code}</span>
-      <span className={hasAnomaly ? 'text-rose-700' : 'text-slate-500'}>
-        {office.efficiency_class}
+      <span className={`tabular-nums ${flagged ? 'text-rose-700' : 'text-slate-500'}`}>
+        {formatNumber(score, 0)}
       </span>
-      {hasAnomaly && <AlertTriangle className="h-3 w-3" aria-hidden="true" />}
+      {flagged && <AlertTriangle className="h-3 w-3" aria-hidden="true" />}
     </button>
   );
 }
 
 function RegionCard({
   summary,
-  maxCostPerSqm,
+  contour,
+  flagged,
   onSelect,
 }: {
   summary: RegionSummary;
-  maxCostPerSqm: number;
+  contour: Contour;
+  flagged: Set<number>;
   onSelect: (officeId: number) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const { region, offices, anomalies } = summary;
-  const classes = EFFICIENCY_CLASSES.map((cls) => ({
-    cls,
-    count: offices.filter((o) => o.efficiency_class === cls).length,
-  })).filter((item) => item.count > 0);
+  const { region, offices, score } = summary;
+  const lights = LIGHTS.map((light) => ({
+    light,
+    count: offices.filter((o) => scoreLight(contourScore(contour, o) ?? 100) === light).length,
+  }));
   const visible = expanded ? offices : offices.slice(0, TILE_LIMIT);
-  const costShare = maxCostPerSqm > 0 ? (summary.costPerSqm / maxCostPerSqm) * 100 : 0;
+  const problems = offices.filter((o) => flagged.has(o.id)).length;
 
   const facts = [
     `${offices.length} ОПС`,
@@ -125,42 +123,42 @@ function RegionCard({
     <section className="rounded-xl border border-slate-200 bg-white p-4" aria-label={summary.name}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-post-navy">{summary.name}</h3>
+          <h4 className="text-sm font-semibold text-post-navy">{summary.name}</h4>
           <p className="mt-0.5 text-xs text-slate-500">{facts.join(' · ')}</p>
         </div>
-        <Badge tone={anomalies > 0 ? 'red' : 'green'} className="shrink-0">
-          {anomalies > 0
-            ? `${anomalies} ${pluralRu(anomalies, ['аномалия', 'аномалии', 'аномалий'])}`
-            : 'без аномалий'}
+        <Badge tone={problems > 0 ? 'red' : 'green'} className="shrink-0">
+          {problems > 0 ? `с аномалиями: ${problems}` : 'без аномалий'}
         </Badge>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-baseline gap-x-2">
-        <span className="text-2xl font-bold text-post-navy">{formatRub(summary.costPerSqm)}</span>
+      <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <LightDot score={score} className="h-4 w-4" />
+        <span className="text-2xl font-bold tabular-nums text-post-navy">{formatNumber(score, 0)}</span>
         <span className="text-xs text-slate-500">
-          за м² в месяц · всего {formatRub(summary.totalCost)}
+          из 100 · все ресурсы: {formatRub(summary.costPerSqm)} за м² в месяц
         </span>
       </div>
-      {/* Длина полосы — расходы на м² относительно самого дорогого региона */}
-      <div className="mt-1.5 h-1.5 rounded-full bg-slate-100" aria-hidden="true">
-        <div className="h-full rounded-full bg-post-blue" style={{ width: `${costShare}%` }} />
-      </div>
-
-      <div className="mt-3 text-xs text-slate-500">
-        Классы: {classes.map((item) => `${item.cls} — ${item.count}`).join(', ')}
-      </div>
-      <div className="mt-1 flex h-2 gap-0.5 overflow-hidden rounded-full" aria-hidden="true">
-        {classes.map((item) => (
-          <div
-            key={item.cls}
-            style={{ flexGrow: item.count, flexBasis: 0, backgroundColor: CLASS_COLORS[item.cls] }}
-          />
-        ))}
+      {/* Доли отделений по цветам «светофора» */}
+      <div className="mt-2 flex h-2 gap-0.5 overflow-hidden rounded-full" aria-hidden="true">
+        {lights
+          .filter((item) => item.count > 0)
+          .map((item) => (
+            <div
+              key={item.light}
+              style={{ flexGrow: item.count, flexBasis: 0, backgroundColor: LIGHT_COLORS[item.light] }}
+            />
+          ))}
       </div>
 
       <div className="mt-3 flex flex-wrap gap-1.5">
         {visible.map((office) => (
-          <OfficeTile key={office.id} office={office} onSelect={onSelect} />
+          <OfficeTile
+            key={office.id}
+            office={office}
+            contour={contour}
+            flagged={flagged.has(office.id)}
+            onSelect={onSelect}
+          />
         ))}
       </div>
       {offices.length > TILE_LIMIT && (
@@ -180,36 +178,51 @@ function RegionCard({
 interface RegionsPanelProps {
   offices: PostOfficeSummary[];
   regions: Region[];
+  contour: Contour;
+  /** Отделения с активными аномалиями выбранного контура. */
+  flagged: Set<number>;
   onSelect: (officeId: number) => void;
 }
 
-/** Сеть по регионам: расходы на м², классы A–E и отделения, проблемные впереди. */
-export function RegionsPanel({ offices, regions, onSelect }: RegionsPanelProps) {
-  const summaries = summarize(offices, regions);
-  const maxCostPerSqm = Math.max(0, ...summaries.map((s) => s.costPerSqm));
+/** «Светофор» сети: макрорегионы и регионы с севера на юг, отделения цветом по индексу. */
+export function RegionsPanel({ offices, regions, contour, flagged, onSelect }: RegionsPanelProps) {
+  const summaries = summarize(offices, regions, contour);
+  const macroregions = new Map<string, RegionSummary[]>();
+  for (const summary of summaries) {
+    const name = summary.region?.macroregion ?? 'Без макрорегиона';
+    macroregions.set(name, [...(macroregions.get(name) ?? []), summary]);
+  }
 
   return (
-    <div>
-      <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-        {summaries.map((summary) => (
-          <RegionCard
-            key={summary.id}
-            summary={summary}
-            maxCostPerSqm={maxCostPerSqm}
-            onSelect={onSelect}
-          />
-        ))}
-      </div>
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
-        {EFFICIENCY_CLASSES.map((cls) => (
-          <span key={cls} className="inline-flex items-center gap-1">
-            <ClassDot value={cls} />
-            класс {cls}
-          </span>
-        ))}
-        <span className="inline-flex items-center gap-1">
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      {[...macroregions.entries()].map(([name, list]) => (
+        // Макрорегион из одного региона занимает половину строки, остальные — всю
+        <div key={name} className={list.length > 1 ? 'md:col-span-2' : undefined}>
+          <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <LightDot score={average(list.flatMap((s) => s.offices.map((o) => contourScore(contour, o) ?? 100)))} />
+            {name}
+          </h3>
+          <div className={`grid grid-cols-1 items-start gap-3 ${list.length > 1 ? 'md:grid-cols-2' : ''}`}>
+            {list.map((summary) => (
+              <RegionCard
+                key={summary.id}
+                summary={summary}
+                contour={contour}
+                flagged={flagged}
+                onSelect={onSelect}
+              />
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 md:col-span-2">
+        <span className="text-[11px] font-medium text-slate-600">
+          Индекс «{CONTOUR_TITLES[contour]}»:
+        </span>
+        <LightLegend />
+        <span className="inline-flex items-center gap-1 text-[11px] text-slate-600">
           <AlertTriangle className="h-3 w-3 text-rose-700" aria-hidden="true" />
-          красная плитка — есть активные аномалии
+          красная плитка — активная аномалия этого контура
         </span>
       </div>
     </div>
