@@ -15,16 +15,24 @@ interface ListItem {
 type Block =
   | { type: 'heading'; text: string }
   | { type: 'paragraph'; text: string }
-  | { type: 'list'; items: ListItem[] };
+  | { type: 'list'; items: ListItem[] }
+  | { type: 'table'; headers: string[]; rows: string[][] };
 
 const HEADING_RE = /^#{1,4}\s+(.*)$/;
 const ITEM_RE = /^(\s*)([-*•]|\d+[.)])\s+(.*)$/;
+const TABLE_SEP_RE = /^\|?\s*:?-{2,}:?(?:\s*\|\s*:?-{2,}:?)+\s*\|?$/;
 const INLINE_RE = /(\*\*(?:(?!\*\*).)+\*\*|`[^`]+`)/g;
+
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => cell.trim());
+}
 
 function parse(source: string): Block[] {
   const blocks: Block[] = [];
   let paragraph: string[] = [];
   let list: ListItem[] | null = null;
+  const lines = source.replace(/\r/g, '').split('\n');
 
   const flushParagraph = () => {
     if (paragraph.length) {
@@ -39,10 +47,27 @@ function parse(source: string): Block[] {
     }
   };
 
-  for (const line of source.replace(/\r/g, '').split('\n')) {
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
     if (!line.trim() || /^-{3,}$/.test(line.trim())) {
       flushParagraph();
       flushList();
+      continue;
+    }
+    if (line.includes('|') && idx + 1 < lines.length && TABLE_SEP_RE.test(lines[idx + 1].trim())) {
+      flushParagraph();
+      flushList();
+      const headers = splitTableRow(line);
+      const rows: string[][] = [];
+      idx += 2;
+      while (idx < lines.length && lines[idx].includes('|') && lines[idx].trim()) {
+        if (!TABLE_SEP_RE.test(lines[idx].trim())) {
+          rows.push(splitTableRow(lines[idx]));
+        }
+        idx += 1;
+      }
+      idx -= 1;
+      blocks.push({ type: 'table', headers, rows });
       continue;
     }
     const heading = line.match(HEADING_RE);
@@ -126,9 +151,37 @@ export function Markdown({ source }: { source: string }) {
       {parse(source).map((block, index) => {
         if (block.type === 'heading') {
           return (
-            <h3 key={index} className="text-sm font-bold text-post-navy">
+            <h3 key={index} className="text-sm font-bold text-post-black">
               {inline(block.text)}
             </h3>
+          );
+        }
+        if (block.type === 'table') {
+          return (
+            <div key={index} className="overflow-x-auto rounded-lg border border-post-border">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="bg-post-surface text-post-metal">
+                  <tr>
+                    {block.headers.map((header, hIdx) => (
+                      <th key={hIdx} className="border-b border-post-border px-2.5 py-1.5 font-semibold">
+                        {inline(header)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-post-border bg-white">
+                  {block.rows.map((row, rIdx) => (
+                    <tr key={rIdx}>
+                      {row.map((cell, cIdx) => (
+                        <td key={cIdx} className="px-2.5 py-1.5 align-top text-post-black">
+                          {inline(cell)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           );
         }
         if (block.type === 'list') {
