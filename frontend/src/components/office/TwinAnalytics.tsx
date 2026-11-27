@@ -74,16 +74,16 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
     <div className="space-y-5 text-xs">
       <div className="font-semibold text-post-navy">{humanizeCodes(benchmark.cohort_description)}</div>
 
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
         {benchmark.metrics_comparison.map((metric) => {
           const diff = metric.diff_pct ?? 0;
           return (
-            <div key={metric.resource_code} className="rounded-xl border border-slate-200 bg-post-surface p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold uppercase text-slate-600">
+            <div key={metric.resource_code} className="min-w-0 rounded-xl border border-slate-200 bg-post-surface p-3">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-tight text-slate-600">
                   {labelOf(RESOURCE_LABELS, metric.resource_code)}
                 </span>
-                <Badge tone={diffTone(diff)}>
+                <Badge tone={diffTone(diff)} className="shrink-0 whitespace-nowrap">
                   {diff > 0 ? '+' : ''}
                   {formatNumber(diff, 1)}%
                 </Badge>
@@ -102,14 +102,14 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
 
       <div>
         <div className="mb-1 text-sm font-semibold text-slate-900">
-          Расход по {trendTitle}: факт, погодная норма и близнецы
+          Расход по {trendTitle}: факт, погодная норма и близнецы ({trendUnit})
         </div>
         <div className="h-72">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={data} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-              <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-              <YAxis yAxisId="left" tick={{ fontSize: 11 }} width={44} />
+              <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={14} />
+              <YAxis yAxisId="left" domain={[0, 'auto']} tick={{ fontSize: 11 }} width={44} />
               <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11 }} width={34} unit="°" />
               <Tooltip
                 formatter={(value: number, name: string) => [
@@ -127,7 +127,7 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
               />
               <Line
                 yAxisId="left"
-                type="monotone"
+                type="linear"
                 dataKey="fact"
                 name="Факт"
                 stroke="#0055A5"
@@ -136,7 +136,7 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
               />
               <Line
                 yAxisId="left"
-                type="monotone"
+                type="linear"
                 dataKey="expected"
                 name="Медиана близнецов"
                 stroke="#10b981"
@@ -145,7 +145,7 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
               />
               <Line
                 yAxisId="left"
-                type="monotone"
+                type="linear"
                 dataKey="normalized"
                 name="Факт при стандартной погоде (ГСОП 600)"
                 stroke="#19376D"

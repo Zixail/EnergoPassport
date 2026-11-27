@@ -6,7 +6,7 @@ import { ANTIFRAUD_REASON_LABELS, isAntifraud } from '../../lib/antifraud';
 import { errorMessage } from '../../lib/errors';
 import { formatPeriod } from '../../lib/format';
 import { useRole } from '../../lib/role';
-import { AUDIT_ACTION_LABELS, AUDIT_ENTITY_LABELS, labelOf } from '../../lib/labels';
+import { AUDIT_ACTION_LABELS, AUDIT_ENTITY_LABELS, AUDIT_USER_LABELS, labelOf } from '../../lib/labels';
 import { CheckboxField } from '../ui/Controls';
 import { Card } from '../ui/Card';
 import { EmptyState, Skeleton } from '../ui/States';
@@ -106,7 +106,8 @@ export function AuditLogPanel() {
               </div>
               {details && <div className="mt-1 text-rose-900">{details}</div>}
               <div className="mt-0.5 text-[11px] text-slate-500">
-                {new Date(log.timestamp).toLocaleString('ru-RU')} • {log.username}
+                {new Date(log.timestamp).toLocaleString('ru-RU')} •{' '}
+                {AUDIT_USER_LABELS[log.username] ?? log.username}
               </div>
             </div>
           );

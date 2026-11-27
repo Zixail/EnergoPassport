@@ -86,9 +86,15 @@ function inline(text: string): ReactNode {
       return <strong key={index}>{inline(part.slice(2, -2))}</strong>;
     }
     if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      const inner = part.slice(1, -1);
       return (
-        <code key={index} className="rounded bg-slate-100 px-1 py-px text-[0.92em] text-post-navy">
-          {part.slice(1, -1)}
+        <code
+          key={index}
+          className={`rounded bg-slate-100 px-1 py-px text-[0.92em] text-post-navy ${
+            inner.length <= 24 ? 'whitespace-nowrap' : ''
+          }`}
+        >
+          {inner}
         </code>
       );
     }

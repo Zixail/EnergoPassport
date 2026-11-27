@@ -56,9 +56,9 @@ export function ImportPanel() {
         Стоимость считается по тарифам региона. Шаблон заполнен действующими счётчиками: впишите
         показания и загрузите файл.
       </p>
-      <div className="mt-3 flex flex-wrap gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <label
-          className={`inline-flex items-center gap-2 rounded-lg border border-post-blue bg-white px-4 py-2 text-xs font-semibold text-post-blue transition ${
+          className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg border border-post-blue bg-white px-4 py-2 text-xs font-semibold text-post-blue transition ${
             canImport ? 'cursor-pointer hover:bg-post-light' : 'cursor-not-allowed opacity-50'
           }`}
           title={canImport ? undefined : 'Недоступно для выбранной роли'}
@@ -75,13 +75,20 @@ export function ImportPanel() {
         <Button
           variant="ghost"
           size="sm"
+          className="whitespace-nowrap"
           disabled={!canImport}
           icon={<Download className="h-3.5 w-3.5" />}
           onClick={() => getTemplate('xlsx')}
         >
           Шаблон .xlsx
         </Button>
-        <Button variant="ghost" size="sm" disabled={!canImport} onClick={() => getTemplate('csv')}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="whitespace-nowrap"
+          disabled={!canImport}
+          onClick={() => getTemplate('csv')}
+        >
           Шаблон .csv
         </Button>
       </div>

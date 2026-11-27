@@ -4,6 +4,7 @@ import { Bot, Download, LogIn, LogOut, Menu, UserCheck, X } from 'lucide-react';
 import { downloadReadingsExport } from '../../api/client';
 import { DEMO_ROLES, type RoleCode } from '../../api/types';
 import { useHealth } from '../../hooks/queries';
+import { cleanDisplayText } from '../../lib/format';
 import { useRole } from '../../lib/role';
 import { AiAssistantDrawer } from '../AiAssistantDrawer';
 import { AiContext, type AiAskRequest } from '../ai/AiContext';
@@ -45,6 +46,17 @@ export function AppLayout() {
   const activeRoleMeta = DEMO_ROLES.find((r) => r.code === role) ?? DEMO_ROLES[3];
   const apiOk = health.data?.status === 'ok';
   const canExport = can('export:readings');
+  const llmContourLabel = useMemo(() => {
+    const p = health.data?.llm_provider ?? '';
+    if (!p || p === 'local_fallback' || p === 'local_analytics_fallback') {
+      return 'Автономный контур';
+    }
+    if (p === 'gigachat') return 'GigaChat';
+    if (p === 'yandexgpt') return 'YandexGPT';
+    if (p === 'deepseek') return 'DeepSeek';
+    if (p === 'ollama') return 'Ollama';
+    return p;
+  }, [health.data?.llm_provider]);
 
   const handleExport = () => {
     downloadReadingsExport({ format: 'xlsx' }).catch((err: unknown) =>
@@ -119,19 +131,19 @@ export function AppLayout() {
               {/* Индикатор связи с API */}
               <div
                 className="hidden items-center gap-1.5 rounded-lg bg-post-navy/60 px-2.5 py-1.5 text-xs text-blue-100 xl:flex"
-                title="Статус соединения с API (/api/v1/health)"
+                title="Статус сервера и контура ИИ (/api/v1/health)"
               >
                 <span className={`h-2 w-2 rounded-full ${apiOk ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                <span>{apiOk ? `API: ${health.data?.llm_provider}` : 'API недоступен'}</span>
+                <span>{apiOk ? `Онлайн • ${llmContourLabel}` : 'Сервер недоступен'}</span>
               </div>
 
               {user ? (
                 <>
                   <span
                     className="hidden max-w-[220px] truncate rounded-lg bg-white/10 px-2.5 py-2 text-xs md:inline"
-                    title={user.full_name}
+                    title={cleanDisplayText(user.full_name)}
                   >
-                    <b>{user.username}</b> · {activeRoleMeta.label}
+                    <b>{cleanDisplayText(user.full_name) || user.username}</b> · {activeRoleMeta.label}
                   </span>
                   <button type="button" onClick={logout} className={HEADER_BUTTON}>
                     <LogOut className="h-4 w-4" />
@@ -226,7 +238,7 @@ export function AppLayout() {
                 {user ? 'Вы вошли' : 'Демо-режим'}
               </div>
               <div className="mt-0.5 text-sm font-semibold text-slate-900">
-                {user ? user.full_name : activeRoleMeta.label}
+                {user ? cleanDisplayText(user.full_name) : activeRoleMeta.label}
               </div>
               <p className="mt-1 text-xs text-slate-600">
                 {user ? activeRoleMeta.label : activeRoleMeta.shortHint}
@@ -250,6 +262,9 @@ export function AppLayout() {
             <Suspense fallback={<Skeleton className="h-64" />}>
               <Outlet />
             </Suspense>
+            <footer className="mt-8 border-t border-slate-200/80 pt-3 text-[11px] text-slate-400">
+              Демонстрационный стенд АО «Почта России» (PostCode Challenge 2.0) • Все адреса, ФИО и договорные реквизиты синтетические
+            </footer>
           </main>
         </div>
 

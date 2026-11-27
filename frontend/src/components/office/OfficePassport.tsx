@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useBenchmark, useOffice } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
-import { formatDate, formatNumber } from '../../lib/format';
+import { cleanDisplayText, formatDate, formatNumber } from '../../lib/format';
 import {
   EQUIPMENT_CATEGORY_LABELS,
   EQUIPMENT_CONDITION_LABELS,
@@ -31,13 +31,13 @@ import { OfficeTasks } from './OfficeTasks';
 type TabKey = 'building' | 'plan' | 'equipment' | 'meters' | 'twins' | 'maintenance' | 'custom';
 
 const TABS: ReadonlyArray<readonly [TabKey, string]> = [
-  ['building', 'Здание и теплоконтур'],
-  ['plan', 'План помещения'],
-  ['equipment', 'Оборудование и теплоотдача'],
-  ['meters', 'Счётчики и показания'],
-  ['twins', 'Сравнение с «близнецами»'],
-  ['maintenance', 'Работы и поверки'],
-  ['custom', 'Дополнительные поля'],
+  ['building', 'Контур и ТСО'],
+  ['plan', 'План зон'],
+  ['equipment', 'Оборудование'],
+  ['meters', 'Счётчики'],
+  ['twins', 'Близнецы и ГСОП'],
+  ['maintenance', 'Работы АХД'],
+  ['custom', 'Доп. поля'],
 ];
 
 function InfoTile({ label, children }: { label: string; children: ReactNode }) {
@@ -94,7 +94,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
           </span>
           <h2 className="text-lg font-bold text-slate-900">{office.name}</h2>
           <p className="text-xs text-slate-500">
-            {office.ufps_name ?? office.region_name} • {office.address}
+            {office.ufps_name ?? office.region_name} • {cleanDisplayText(office.address)}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {office.ownership_type && (
@@ -179,7 +179,9 @@ export function OfficePassport({ officeId }: { officeId: number }) {
             {office.has_weather_automation ? 'Установлена' : 'Нет'}
           </InfoTile>
           <InfoTile label="Посетителей / мес">{formatNumber(office.monthly_visitors)}</InfoTile>
-          <InfoTile label="Ответственный">{office.responsible_name ?? 'Не указан'}</InfoTile>
+          <InfoTile label="Ответственный">
+            {cleanDisplayText(office.responsible_name) || 'Не указан'}
+          </InfoTile>
           <InfoTile label="Размещение">
             {labelOf(OWNERSHIP_LABELS, office.ownership_type, 'Не указано')}
           </InfoTile>
@@ -272,7 +274,15 @@ export function OfficePassport({ officeId }: { officeId: number }) {
 
       {tab === 'maintenance' && <OfficeTasks officeId={office.id} />}
 
-      {tab === 'custom' && <CustomFieldsView values={office.custom_fields ?? {}} />}
+      {tab === 'custom' && (
+        <CustomFieldsView
+          values={{
+            ...(office.tso_name ? { uk_company_name: office.tso_name } : {}),
+            ...(office.tso_contract_number ? { tso_contract_number: office.tso_contract_number } : {}),
+            ...(office.custom_fields ?? {}),
+          }}
+        />
+      )}
 
       {editOpen && <OfficeFormModal office={office} onClose={() => setEditOpen(false)} />}
       {equipmentOpen && (

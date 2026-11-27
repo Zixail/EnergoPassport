@@ -158,6 +158,17 @@ export const AUDIT_ENTITY_LABELS: Record<string, string> = {
   user: 'пользователь',
 };
 
+export const AUDIT_USER_LABELS: Record<string, string> = {
+  sys_admin: 'Администратор системы',
+  sysadmin_postcode: 'Администратор системы',
+  system_bootstrap: 'Система (автозагрузка)',
+  seed_loader: 'Система (импорт 1С)',
+  eng_service: 'Инженер АХД / СБ / ИТ',
+  reg_director_nw: 'Директор макрорегиона',
+  head_190013: 'Руководитель ОПС 190013',
+  operator_190013: 'Оператор ОПС 190013',
+};
+
 export const OWNERSHIP_LABELS: Record<string, string> = {
   own_building: 'Собственное здание',
   rented_mkd: 'Аренда / жилой МКД',

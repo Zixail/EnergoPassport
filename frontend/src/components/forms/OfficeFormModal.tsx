@@ -324,19 +324,21 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
         <section>
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Основное</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Почтовый индекс" required error={err('postal_code')} hint={isEdit ? 'Индекс изменить нельзя' : undefined}>
+            <div className="sm:col-span-2">
+              <Field label="Название" required error={err('name')}>
+                <Input
+                  value={form.name}
+                  placeholder="ОПС № 190000 Центральное"
+                  onChange={(e) => set('name', e.target.value)}
+                />
+              </Field>
+            </div>
+            <Field label="Почтовый индекс" required error={err('postal_code')} hint={isEdit ? 'Индекс зафиксирован в карточке' : undefined}>
               <Input
                 value={form.postal_code}
                 disabled={isEdit}
                 placeholder="190000"
                 onChange={(e) => set('postal_code', e.target.value)}
-              />
-            </Field>
-            <Field label="Название" required error={err('name')}>
-              <Input
-                value={form.name}
-                placeholder="ОПС № 190000 Центральное"
-                onChange={(e) => set('name', e.target.value)}
               />
             </Field>
             <Field label="Регион" required error={err('region_id')}>
@@ -347,13 +349,15 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
                 onChange={(e) => set('region_id', e.target.value)}
               />
             </Field>
-            <Field label="Тип отделения" required>
-              <OptionSelect
-                value={form.office_type}
-                options={officeTypes}
-                onChange={(e) => set('office_type', e.target.value)}
-              />
-            </Field>
+            <div className="sm:col-span-2">
+              <Field label="Тип отделения" required>
+                <OptionSelect
+                  value={form.office_type}
+                  options={officeTypes}
+                  onChange={(e) => set('office_type', e.target.value)}
+                />
+              </Field>
+            </div>
             <div className="sm:col-span-2">
               <Field label="Адрес" required error={err('address')}>
                 <Input
@@ -363,10 +367,10 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
                 />
               </Field>
             </div>
-            <Field label="Широта" hint="Задаёт порядок регионов на сводке">
+            <Field label="Широта" hint="Геокоордината объекта, ° с. ш.">
               <Input type="number" step="any" value={form.lat} onChange={(e) => set('lat', e.target.value)} />
             </Field>
-            <Field label="Долгота" hint="Необязательно">
+            <Field label="Долгота" hint="Геокоордината объекта, ° в. д.">
               <Input type="number" step="any" value={form.lon} onChange={(e) => set('lon', e.target.value)} />
             </Field>
           </div>
@@ -432,7 +436,7 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
                 onChange={(e) => set('ownership_type', e.target.value)}
               />
             </Field>
-            <Field label="Поставщик тепла (ТСО)" hint="Только вымышленные названия">
+            <Field label="Поставщик тепла (ТСО)" hint="Теплоснабжающая организация по договору">
               <Input maxLength={200} value={form.tso_name} onChange={(e) => set('tso_name', e.target.value)} />
             </Field>
             <Field label="Номер договора ТСО">
@@ -457,7 +461,7 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
               <Input type="number" min={0} value={form.monthly_visitors} onChange={(e) => set('monthly_visitors', e.target.value)} />
             </Field>
             <div className="sm:col-span-2">
-              <Field label="Ответственный" hint="Только вымышленные данные">
+              <Field label="Ответственный" hint="ФИО куратора объекта / руководителя ОПС">
                 <Input value={form.responsible_name} onChange={(e) => set('responsible_name', e.target.value)} />
               </Field>
             </div>

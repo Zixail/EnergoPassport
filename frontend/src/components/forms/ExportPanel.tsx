@@ -1,25 +1,52 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { FileDown } from 'lucide-react';
 import { downloadReadingsExport } from '../../api/client';
-import { useRegions } from '../../hooks/queries';
+import { useReadings, useRegions } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
+import { formatPeriod } from '../../lib/format';
 import { useRole } from '../../lib/role';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { OptionSelect } from '../ui/Controls';
-import { Field, Input } from '../ui/Field';
+import { Field } from '../ui/Field';
 import { useToast } from '../ui/Toast';
+
+const FALLBACK_PERIODS = [
+  '2025-12',
+  '2026-01',
+  '2026-02',
+  '2026-03',
+  '2026-04',
+  '2026-05',
+  '2026-06',
+  '2026-07',
+  '2026-08',
+  '2026-09',
+  '2026-10',
+  '2026-11',
+];
 
 /** Выгрузка показаний для 1С: Excel из трёх листов или CSV, с отбором по региону и периоду. */
 export function ExportPanel() {
   const { can } = useRole();
   const toast = useToast();
   const regions = useRegions();
+  const readings = useReadings();
   const [regionId, setRegionId] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const allowed = can('export:readings');
   const wrongRange = Boolean(from && to && from > to);
+
+  const periodOptions = useMemo(() => {
+    const set = new Set<string>(FALLBACK_PERIODS);
+    for (const r of readings.data ?? []) {
+      if (r.period) set.add(r.period);
+    }
+    return [...set]
+      .sort()
+      .map((p) => ({ value: p, label: formatPeriod(p) }));
+  }, [readings.data]);
 
   const download = (format: 'xlsx' | 'csv') => {
     downloadReadingsExport({
@@ -39,8 +66,8 @@ export function ExportPanel() {
       <p className="mt-1 text-xs text-slate-500">
         В Excel три листа: показания, сводка по регионам и аномалии с эффектом.
       </p>
-      <div className="mt-3 grid grid-cols-2 gap-3">
-        <div className="col-span-2">
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="sm:col-span-2">
           <Field label="Регион">
             <OptionSelect
               placeholder="Все регионы"
@@ -51,10 +78,20 @@ export function ExportPanel() {
           </Field>
         </div>
         <Field label="Период с">
-          <Input type="month" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <OptionSelect
+            placeholder="С начала истории"
+            value={from}
+            options={periodOptions}
+            onChange={(e) => setFrom(e.target.value)}
+          />
         </Field>
         <Field label="Период по" error={wrongRange ? 'Раньше начала периода' : null}>
-          <Input type="month" value={to} onChange={(e) => setTo(e.target.value)} />
+          <OptionSelect
+            placeholder="По последний период"
+            value={to}
+            options={periodOptions}
+            onChange={(e) => setTo(e.target.value)}
+          />
         </Field>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">

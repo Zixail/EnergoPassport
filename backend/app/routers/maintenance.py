@@ -337,20 +337,34 @@ def check_expiring_verifications(
         else:
             expiring_cnt += 1
 
-        # Ищем уже открытое напоминание по этому счётчику (защита от дублей)
+        # Ищем уже открытое напоминание по этому счётчику (защита от дублей, включая стартовые записи сида)
         matched_task: MaintenanceTask | None = None
         for t in existing_verif_tasks:
             if t.office_id != meter.office_id:
                 continue
             cf = t.custom_fields or {}
-            if cf.get("meter_id") == meter.id or (
-                meter.serial_number
-                and (
-                    meter.serial_number in (t.title or "")
-                    or meter.serial_number in (t.notes or "")
+            same_month_seed = (
+                not cf.get("meter_id")
+                and bool(t.scheduled_date)
+                and t.scheduled_date[:7] == meter.next_verification_date[:7]
+            )
+            if (
+                cf.get("meter_id") == meter.id
+                or (
+                    meter.serial_number
+                    and (
+                        meter.serial_number in (t.title or "")
+                        or meter.serial_number in (t.notes or "")
+                    )
                 )
+                or same_month_seed
             ):
                 matched_task = t
+                if not cf.get("meter_id"):
+                    updated_cf = dict(cf)
+                    updated_cf["meter_id"] = meter.id
+                    updated_cf["serial_number"] = meter.serial_number
+                    matched_task.custom_fields = updated_cf
                 break
 
         if matched_task is not None:
@@ -376,9 +390,10 @@ def check_expiring_verifications(
 
         rt_name = meter.resource_type.name if meter.resource_type else "Прибор учёта"
         new_status: TaskStatusCode = "overdue" if is_overdue else "planned"
+        verif_date_ru = verif_date.strftime("%d.%m.%Y")
         title = (
             f"Поверка прибора учёта {meter.serial_number} ({rt_name}) — "
-            f"срок до {meter.next_verification_date}"
+            f"срок до {verif_date_ru}"
         )[:200]
         notes = (
             f"Автоконтроль сроков поверки ПУ: серийный номер {meter.serial_number}, "
