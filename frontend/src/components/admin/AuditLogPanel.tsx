@@ -79,34 +79,34 @@ export function AuditLogPanel() {
 
       {audit.isLoading && <Skeleton className="mt-3 h-32" />}
 
-      <div className="mt-3 max-h-[560px] space-y-2 overflow-y-auto">
+      <div className="mt-3 max-h-[560px] divide-y divide-post-border overflow-y-auto pr-1">
         {logs.map((log) => {
           const fraud = isAntifraud(log.action);
           const details = fraudDetails(log);
           return (
             <div
               key={log.id}
-              className={`rounded-lg border p-2.5 text-xs ${
-                fraud ? 'border-rose-300 bg-rose-50' : 'border-slate-200 bg-post-surface'
+              className={`py-2.5 text-xs ${
+                fraud ? 'rounded-lg bg-rose-50/70 px-2.5 my-1' : ''
               }`}
             >
               <div className="flex items-start justify-between gap-2 font-medium">
-                <span className={`flex items-start gap-1.5 ${fraud ? 'text-rose-800' : ''}`}>
+                <span className={`flex items-start gap-1.5 ${fraud ? 'text-rose-800' : 'text-post-black'}`}>
                   {fraud && <ShieldAlert className="mt-px h-3.5 w-3.5 shrink-0" />}
                   <span>
                     {labelOf(AUDIT_ACTION_LABELS, log.action)}
-                    <span className="font-normal text-slate-500">
+                    <span className="font-normal text-post-metal">
                       {' '}
                       · {labelOf(AUDIT_ENTITY_LABELS, log.entity_type)}
                       {log.entity_id ? ` #${log.entity_id}` : ''}
                     </span>
                   </span>
                 </span>
-                <span className="shrink-0 text-right text-slate-500">{roleLabel(log.user_role)}</span>
+                <span className="shrink-0 text-right text-post-metal">{roleLabel(log.user_role)}</span>
               </div>
               {details && <div className="mt-1 text-rose-900">{details}</div>}
-              <div className="mt-0.5 text-[11px] text-slate-500">
-                {new Date(log.timestamp).toLocaleString('ru-RU')} •{' '}
+              <div className="mt-0.5 text-[11px] text-post-metal">
+                {new Date(log.timestamp).toLocaleString('ru-RU')} ·{' '}
                 {AUDIT_USER_LABELS[log.username] ?? log.username}
               </div>
             </div>

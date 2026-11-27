@@ -12,7 +12,6 @@ import {
   labelOf,
 } from '../../lib/labels';
 import { Badge, EfficiencyBadge } from '../ui/Badges';
-import { Card } from '../ui/Card';
 import { ErrorState, Skeleton } from '../ui/States';
 import { MessageSquareText, Pencil, Plus } from 'lucide-react';
 import { useAskAi } from '../ai/AiContext';
@@ -48,7 +47,7 @@ function SpecRow({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** Паспорт отделения: характеристики здания и ТСО, оборудование, счётчики, сравнение с «близнецами». */
+/** Паспорт отделения: чистая таблично-секционная вёрстка без вложенных рамок-карточек. */
 export function OfficePassport({ officeId }: { officeId: number }) {
   const [tab, setTab] = useState<TabKey>('building');
   const officeQuery = useOffice(officeId);
@@ -62,11 +61,11 @@ export function OfficePassport({ officeId }: { officeId: number }) {
 
   if (officeQuery.isLoading) {
     return (
-      <Card className="space-y-4">
+      <div className="space-y-4">
         <Skeleton className="h-14" />
         <Skeleton className="h-8" />
         <Skeleton className="h-40" />
-      </Card>
+      </div>
     );
   }
 
@@ -85,14 +84,14 @@ export function OfficePassport({ officeId }: { officeId: number }) {
   const lowCompleteness = completeness !== undefined && completeness < COMPLETENESS_MIN;
 
   return (
-    <Card className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-post-border pb-4">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-bold tracking-[-0.02em] text-post-black">{office.name}</h2>
+            <h2 className="text-xl font-bold tracking-[-0.02em] text-post-black">{office.name}</h2>
             <EfficiencyBadge value={office.efficiency_class} />
           </div>
-          <p className="mt-0.5 text-xs text-post-metal">
+          <p className="mt-1 text-xs text-post-metal">
             {office.ufps_name ?? office.region_name} · {cleanDisplayText(office.address)}
           </p>
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
@@ -137,22 +136,22 @@ export function OfficePassport({ officeId }: { officeId: number }) {
       </div>
 
       {lowCompleteness && (
-        <p className="rounded-xl border border-amber-300/80 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950">
+        <p className="border-l-2 border-amber-500 bg-amber-50/70 py-2 pl-3 pr-2 text-xs text-amber-950">
           Паспорт заполнен меньше чем на {COMPLETENESS_MIN}%: норма расхода рассчитывается со сниженной
           достоверностью. Дозаполните недостающие реквизиты ТСО и размещения.
         </p>
       )}
 
-      <div className="flex flex-wrap gap-1 border-b border-post-border pb-2">
+      <div className="flex flex-wrap gap-5 border-b border-post-border">
         {TABS.map(([key, label]) => (
           <button
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`rounded-[10px] px-3 py-1.5 text-xs font-medium transition ${
+            className={`-mb-px border-b-2 pb-2.5 text-xs transition ${
               tab === key
-                ? 'bg-post-light font-semibold text-post-navy'
-                : 'text-post-metal hover:bg-post-surface hover:text-post-black'
+                ? 'border-post-blue font-bold text-post-navy'
+                : 'border-transparent font-medium text-post-metal hover:text-post-black'
             }`}
           >
             {label}
@@ -161,9 +160,9 @@ export function OfficePassport({ officeId }: { officeId: number }) {
       </div>
 
       {tab === 'building' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div className="rounded-2xl border border-post-border bg-post-surface/45 px-4 py-3">
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 md:gap-0 md:divide-x md:divide-post-border">
+            <div className="md:pr-6">
               <h3 className="mb-1 text-xs font-bold text-post-black">Здание и режим эксплуатации</h3>
               <dl className="divide-y divide-post-border">
                 <SpecRow label="Площадь и потолки">
@@ -185,7 +184,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
               </dl>
             </div>
 
-            <div className="rounded-2xl border border-post-border bg-post-surface/45 px-4 py-3">
+            <div className="md:pl-6">
               <h3 className="mb-1 text-xs font-bold text-post-black">Теплоснабжение и договор ТСО</h3>
               <dl className="divide-y divide-post-border">
                 <SpecRow label="Источник тепла">
@@ -210,6 +209,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
               </dl>
             </div>
           </div>
+
           <CustomFieldsView
             values={{
               ...(office.tso_name ? { uk_company_name: office.tso_name } : {}),
@@ -217,6 +217,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
               ...(office.custom_fields ?? {}),
             }}
           />
+
           <EfficiencyLevels office={office} />
         </div>
       )}
@@ -224,7 +225,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
       {tab === 'plan' && <FloorPlan office={office} />}
 
       {tab === 'equipment' && (
-        <div className="rounded-2xl border border-post-border p-4">
+        <div>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-bold text-post-black">
               Перечень оборудования ({office.equipment?.length ?? 0})
@@ -252,7 +253,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
             <p className="py-3 text-center text-post-metal">Оборудование в паспорте не указано</p>
           )}
           {can('equipment:add') && editable && (
-            <div className="mt-3">
+            <div className="mt-4">
               <Button
                 variant="secondary"
                 size="sm"
@@ -267,7 +268,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
       )}
 
       {tab === 'meters' && (
-        <div className="rounded-2xl border border-post-border p-4">
+        <div>
           <h3 className="text-xs font-bold text-post-black">
             Приборы учёта ({office.meters?.length ?? 0})
           </h3>
@@ -287,7 +288,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
       )}
 
       {tab === 'twins' && (
-        <div className="rounded-2xl border border-post-border p-4">
+        <div>
           {benchmark ? (
             <TwinAnalytics office={office} benchmark={benchmark} />
           ) : (
@@ -310,6 +311,6 @@ export function OfficePassport({ officeId }: { officeId: number }) {
           onClose={() => setEquipmentOpen(false)}
         />
       )}
-    </Card>
+    </div>
   );
 }

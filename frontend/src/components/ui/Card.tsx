@@ -2,12 +2,13 @@ import type { HTMLAttributes, ReactNode } from 'react';
 
 export type CardTone = 'default' | 'blue' | 'green' | 'red' | 'amber';
 
+// Мягкие плоские подложки в духе pochta.ru — без тяжёлых теней и лишних рамок
 const CARD_TONES: Record<CardTone, string> = {
-  default: 'border-post-border/90 bg-white',
-  blue: 'border-blue-100 bg-post-light',
-  green: 'border-emerald-200/70 bg-emerald-50/60',
-  red: 'border-rose-200/70 bg-rose-50/50',
-  amber: 'border-amber-200/70 bg-amber-50/50',
+  default: 'bg-post-surface/65',
+  blue: 'bg-post-light',
+  green: 'bg-emerald-50/70',
+  red: 'bg-rose-50/60',
+  amber: 'bg-amber-50/60',
 };
 
 const VALUE_TONES: Record<CardTone, string> = {
@@ -28,7 +29,7 @@ const PADDINGS = { none: '', sm: 'p-4', md: 'p-5 sm:p-6' } as const;
 export function Card({ tone = 'default', padding = 'md', className = '', children, ...rest }: CardProps) {
   return (
     <div
-      className={`rounded-[20px] border shadow-card ${CARD_TONES[tone]} ${PADDINGS[padding]} ${className}`}
+      className={`rounded-2xl ${CARD_TONES[tone]} ${PADDINGS[padding]} ${className}`}
       {...rest}
     >
       {children}
@@ -46,9 +47,9 @@ export function CardTitle({
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-3.5 flex flex-wrap items-start justify-between gap-2">
+    <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
       <div>
-        <h2 className="text-[17px] font-bold tracking-[-0.015em] text-post-black">{children}</h2>
+        <h2 className="text-[18px] font-bold tracking-[-0.02em] text-post-black">{children}</h2>
         {hint && <p className="mt-0.5 text-xs text-post-metal">{hint}</p>}
       </div>
       {actions}
@@ -63,15 +64,15 @@ interface StatCardProps {
   tone?: CardTone;
 }
 
-/** Плитка КПЭ в духе pochta.ru/business: чистая белая поверхность, крупная цифра Golos Bold и спокойная подпись. */
+/** Открытый типографический блок показателя без рамочной «коробки» — как блок цифр на pochta.ru/business. */
 export function StatCard({ label, value, hint, tone = 'default' }: StatCardProps) {
   return (
-    <Card tone="default" padding="sm" className="flex flex-col justify-between">
+    <div className="flex flex-col justify-between">
       <div className="text-xs font-medium text-post-metal">{label}</div>
-      <div className={`mt-1.5 text-[26px] font-bold leading-tight tracking-[-0.025em] tabular-nums ${VALUE_TONES[tone]}`}>
+      <div className={`mt-1.5 text-[28px] font-bold leading-tight tracking-[-0.03em] tabular-nums ${VALUE_TONES[tone]}`}>
         {value}
       </div>
-      {hint && <div className="mt-1.5 text-xs text-post-metal">{hint}</div>}
-    </Card>
+      {hint && <div className="mt-1 text-xs text-post-metal">{hint}</div>}
+    </div>
   );
 }

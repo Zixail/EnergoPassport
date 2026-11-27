@@ -8,7 +8,7 @@ export function EfficiencyLevels({ office }: { office: PostOfficeDetail }) {
     return null;
   }
   return (
-    <div className="rounded-2xl border border-post-border p-4">
+    <div className="border-t border-post-border pt-4">
       <h3 className="text-xs font-bold text-post-black">Сравнение индекса энергоэффективности (0–100)</h3>
       <div className="mt-2 overflow-x-auto">
         <table className="w-full text-left text-xs">
@@ -21,8 +21,8 @@ export function EfficiencyLevels({ office }: { office: PostOfficeDetail }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-post-border">
-            <tr className="bg-post-light/65 font-semibold text-post-black">
-              <td className="py-2 pr-3">Текущее отделение</td>
+            <tr className="bg-post-light/55 font-semibold text-post-black">
+              <td className="py-2 pl-2 pr-3">Текущее отделение</td>
               <td className="py-2 pr-3">
                 <ScoreValue score={office.efficiency_score} />
               </td>
@@ -35,7 +35,7 @@ export function EfficiencyLevels({ office }: { office: PostOfficeDetail }) {
             </tr>
             {levels.map((level) => (
               <tr key={level.level}>
-                <td className="py-2 pr-3 text-post-black">
+                <td className="py-2 pl-2 pr-3 text-post-black">
                   {level.name} <span className="text-post-metal">· {level.offices_count} ОПС</span>
                 </td>
                 <td className="py-2 pr-3">

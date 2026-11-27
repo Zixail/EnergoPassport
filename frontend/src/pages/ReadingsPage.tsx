@@ -121,7 +121,7 @@ export function ReadingsPage() {
         </div>
       </div>
 
-      <Card>
+      <section className="border-t border-post-border pt-6">
         <CardTitle>Журнал показаний приборов учёта</CardTitle>
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -168,10 +168,10 @@ export function ReadingsPage() {
           )}
           {!readings.isLoading && rows.length === 0 && <EmptyState title="Показания пока отсутствуют" />}
           {rows.length > 25 && (
-            <p className="pt-3 text-xs text-slate-400">Показаны последние 25 из {rows.length} записей.</p>
+            <p className="pt-3 text-xs text-post-metal">Показаны последние 25 из {rows.length} записей.</p>
           )}
         </div>
-      </Card>
+      </section>
     </div>
   );
 }

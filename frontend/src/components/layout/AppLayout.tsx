@@ -67,7 +67,7 @@ export function AppLayout() {
 
   return (
     <AiContext.Provider value={aiValue}>
-      <div className="flex min-h-screen flex-col bg-post-canvas text-post-black">
+      <div className="flex min-h-screen flex-col bg-white text-post-black">
         <header className="z-30 bg-white text-post-black shadow-header sm:sticky sm:top-0">
           <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-4 sm:py-3.5 lg:px-6">
             <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
@@ -153,7 +153,7 @@ export function AppLayout() {
           <aside
             className={`${
               mobileMenuOpen ? 'block' : 'hidden'
-            } fixed inset-y-0 left-0 z-40 w-64 overflow-y-auto border-r border-post-border bg-white px-3 py-4 shadow-lg lg:static lg:z-auto lg:block lg:w-60 lg:shrink-0 lg:overflow-visible lg:shadow-none`}
+            } fixed inset-y-0 left-0 z-40 w-64 overflow-y-auto border-r border-post-border bg-[#FAFAFD] px-3 py-5 shadow-lg lg:static lg:z-auto lg:block lg:w-60 lg:shrink-0 lg:overflow-visible lg:shadow-none`}
           >
             <button
               type="button"

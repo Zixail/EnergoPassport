@@ -9,7 +9,7 @@ import { isOverdue } from '../maintenance/RemindersPanel';
 import { TaskStatusBadge } from '../ui/Badges';
 import { ErrorState, Skeleton } from '../ui/States';
 
-/** Ремонты, ТО и поверки одного отделения: сначала незавершённые. */
+/** Ремонты, ТО и поверки одного отделения плоским списком без внешней рамки. */
 export function OfficeTasks({ officeId }: { officeId: number }) {
   const tasks = useMaintenanceTasks({ office_id: officeId });
   const today = todayIso();
@@ -22,16 +22,16 @@ export function OfficeTasks({ officeId }: { officeId: number }) {
     );
 
   return (
-    <div className="rounded-xl border border-slate-200 p-3.5 text-xs">
+    <div className="text-xs">
       {tasks.isLoading && <Skeleton className="h-24" />}
       {tasks.isError && <ErrorState message={errorMessage(tasks.error)} />}
-      <ul className="divide-y divide-slate-100">
+      <ul className="divide-y divide-post-border">
         {rows.map((task) => (
-          <li key={task.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+          <li key={task.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
             <span className="min-w-0">
-              <b>{task.title}</b>
-              <span className="block text-slate-500">
-                {labelOf(TASK_TYPE_LABELS, task.task_type)} • план {formatDate(task.scheduled_date)}
+              <b className="text-post-black">{task.title}</b>
+              <span className="block text-post-metal">
+                {labelOf(TASK_TYPE_LABELS, task.task_type)} · план {formatDate(task.scheduled_date)}
               </span>
             </span>
             <span className="flex items-center gap-2">
@@ -44,10 +44,10 @@ export function OfficeTasks({ officeId }: { officeId: number }) {
         ))}
       </ul>
       {tasks.isSuccess && rows.length === 0 && (
-        <p className="py-3 text-center text-slate-400">Ремонтов и поверок по отделению нет</p>
+        <p className="py-3 text-center text-post-metal">Ремонтов и поверок по отделению нет</p>
       )}
-      <Link to="/maintenance" className="mt-2 inline-block font-semibold text-post-blue hover:underline">
-        Все работы и поверки
+      <Link to="/maintenance" className="mt-3 inline-block font-semibold text-post-navy hover:underline">
+        Все работы и поверки →
       </Link>
     </div>
   );

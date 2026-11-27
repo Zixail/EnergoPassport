@@ -76,10 +76,10 @@ function OfficeTile({
       onClick={() => onSelect(office.id)}
       title={`${office.name} · ${formatRub(office.total_cost_month_rub)}/мес`}
       aria-label={`${label}. Открыть паспорт`}
-      className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-post-blue ${
+      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-post-blue ${
         flagged
-          ? 'border-rose-300 bg-rose-50 text-rose-800 hover:border-rose-500'
-          : 'border-slate-200 bg-white text-slate-700 hover:border-post-blue hover:bg-post-light'
+          ? 'bg-rose-100/90 text-rose-900 hover:bg-rose-200/80'
+          : 'bg-white text-post-black hover:bg-post-light hover:text-post-navy'
       }`}
     >
       <LightDot score={score} className="h-2 w-2" />
@@ -120,11 +120,11 @@ function RegionCard({
   ].filter(Boolean);
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4" aria-label={summary.name}>
+    <section className="rounded-2xl bg-post-surface/80 p-4" aria-label={summary.name}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h4 className="text-sm font-semibold text-post-navy">{summary.name}</h4>
-          <p className="mt-0.5 text-xs text-slate-500">{facts.join(' · ')}</p>
+          <h4 className="text-sm font-bold text-post-black">{summary.name}</h4>
+          <p className="mt-0.5 text-xs text-post-metal">{facts.join(' · ')}</p>
         </div>
         <Badge tone={problems > 0 ? 'red' : 'green'} className="shrink-0">
           {problems > 0 ? `с аномалиями: ${problems}` : 'без аномалий'}

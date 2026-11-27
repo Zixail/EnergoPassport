@@ -5,7 +5,7 @@
 @layer base {
   body {
     font-family: 'Golos Text', 'Golos', system-ui, -apple-system, sans-serif;
-    background-color: #F6F6FC;
+    background-color: #FFFFFF;
     color: #252630;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
