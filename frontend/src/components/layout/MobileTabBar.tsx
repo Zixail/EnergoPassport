@@ -1,10 +1,10 @@
-import { Building2, CalendarClock, LayoutDashboard, Menu, ScanLine } from 'lucide-react';
+import { Building2, CalendarClock, Gauge, LayoutDashboard, Menu } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 
 const TABS = [
   { path: '/', end: true, label: 'Сводка', icon: LayoutDashboard },
   { path: '/offices', end: false, label: 'Реестр', icon: Building2 },
-  { path: '/rounds', end: false, label: 'Обход', icon: ScanLine },
+  { path: '/readings', end: false, label: 'Показания', icon: Gauge },
   { path: '/maintenance', end: false, label: 'Работы', icon: CalendarClock },
 ];
 

@@ -3,6 +3,7 @@ import type { MaintenanceTaskCreate, MaintenanceTaskType } from '../../api/types
 import { useCreateTask, useOffices } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
 import { TASK_TYPE_LABELS } from '../../lib/labels';
+import { useRole } from '../../lib/role';
 import { Button } from '../ui/Button';
 import { OptionSelect, optionsFromMap } from '../ui/Controls';
 import { Field, Input, Textarea } from '../ui/Field';
@@ -22,11 +23,12 @@ function inDays(days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** Планирование работы: уборка, плановое ТО, поверка счётчика или ремонт. */
+/** Планирование работы: ремонт, плановое ТО, поверка счётчика или уборка. */
 export function TaskFormModal({ onClose, defaults }: TaskFormModalProps) {
   const toast = useToast();
   const offices = useOffices();
   const createTask = useCreateTask();
+  const { inScope } = useRole();
 
   const [officeId, setOfficeId] = useState(defaults?.office_id ? String(defaults.office_id) : '');
   const [taskType, setTaskType] = useState<MaintenanceTaskType>(defaults?.task_type ?? 'maintenance');
@@ -46,7 +48,7 @@ export function TaskFormModal({ onClose, defaults }: TaskFormModalProps) {
   if (cost.trim() !== '' && (Number.isNaN(Number(cost)) || Number(cost) < 0)) errors.cost = 'Не меньше 0';
   const err = (key: string) => (showErrors ? errors[key] : undefined);
 
-  const officeOptions = (offices.data ?? []).map((o) => ({
+  const officeOptions = (offices.data ?? []).filter(inScope).map((o) => ({
     value: String(o.id),
     label: `${o.postal_code} — ${o.name}`,
   }));

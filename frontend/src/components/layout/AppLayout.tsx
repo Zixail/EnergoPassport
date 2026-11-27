@@ -11,8 +11,9 @@ import { LoginModal } from '../auth/LoginModal';
 import { Button } from '../ui/Button';
 import { Skeleton } from '../ui/States';
 import { useToast } from '../ui/Toast';
+import { Logo } from './Logo';
 import { MobileTabBar } from './MobileTabBar';
-import { NAV_ITEMS } from './nav';
+import { NAV_ITEMS, type NavItem } from './nav';
 
 const HEADER_BUTTON =
   'inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 py-2 text-xs font-medium text-white transition hover:bg-white/20';
@@ -51,6 +52,37 @@ export function AppLayout() {
     );
   };
 
+  const renderNavLink = (item: NavItem) => {
+    const Icon = item.icon;
+    return (
+      <NavLink
+        key={item.path}
+        to={item.path}
+        end={item.end}
+        onClick={() => setMobileMenuOpen(false)}
+        className={({ isActive }) =>
+          `flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left transition ${
+            isActive
+              ? 'bg-post-blue text-white shadow-sm'
+              : 'text-slate-700 hover:bg-post-light hover:text-post-navy'
+          }`
+        }
+      >
+        {({ isActive }) => (
+          <>
+            <Icon className={`mt-0.5 h-5 w-5 shrink-0 ${isActive ? 'text-white' : 'text-post-blue'}`} />
+            <div>
+              <div className="text-sm font-semibold leading-snug">{item.title}</div>
+              <div className={`text-xs ${isActive ? 'text-blue-100' : 'text-slate-500'}`}>
+                {item.subtitle}
+              </div>
+            </div>
+          </>
+        )}
+      </NavLink>
+    );
+  };
+
   return (
     <AiContext.Provider value={aiValue}>
       <div className="flex min-h-screen flex-col bg-post-surface text-slate-900">
@@ -67,9 +99,7 @@ export function AppLayout() {
                 <Menu className="h-5 w-5" />
               </button>
 
-              <div className="hidden h-10 w-10 items-center justify-center rounded-xl bg-white font-bold text-post-blue shadow-sm sm:flex">
-                ПЭ
-              </div>
+              <Logo />
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-base font-bold tracking-tight sm:text-lg">
@@ -203,41 +233,16 @@ export function AppLayout() {
               </p>
             </div>
 
-            <nav className="space-y-1.5" aria-label="Разделы системы">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <NavLink
-                    key={item.path}
-                    to={item.path}
-                    end={item.end}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={({ isActive }) =>
-                      `flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left transition ${
-                        isActive
-                          ? 'bg-post-blue text-white shadow-sm'
-                          : 'text-slate-700 hover:bg-post-light hover:text-post-navy'
-                      }`
-                    }
-                  >
-                    {({ isActive }) => (
-                      <>
-                        <Icon
-                          className={`mt-0.5 h-5 w-5 shrink-0 ${
-                            isActive ? 'text-white' : 'text-post-blue'
-                          }`}
-                        />
-                        <div>
-                          <div className="text-sm font-semibold leading-snug">{item.title}</div>
-                          <div className={`text-xs ${isActive ? 'text-blue-100' : 'text-slate-500'}`}>
-                            {item.subtitle}
-                          </div>
-                        </div>
-                      </>
-                    )}
-                  </NavLink>
-                );
-              })}
+            <nav aria-label="Разделы системы">
+              <div className="space-y-1.5">
+                {NAV_ITEMS.filter((item) => item.group === 'main').map(renderNavLink)}
+              </div>
+              <div className="mb-1.5 mt-4 border-t border-slate-200 pt-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                Служебное
+              </div>
+              <div className="space-y-1.5">
+                {NAV_ITEMS.filter((item) => item.group === 'service').map(renderNavLink)}
+              </div>
             </nav>
           </aside>
 

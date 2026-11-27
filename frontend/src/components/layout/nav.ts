@@ -16,57 +16,67 @@ export interface NavItem {
   title: string;
   subtitle: string;
   icon: ComponentType<{ className?: string }>;
+  /** `service` — служебный блок под основными разделами, `hidden` — открывается только по ссылке. */
+  group: 'main' | 'service' | 'hidden';
 }
 
 export const NAV_ITEMS: NavItem[] = [
   {
     path: '/',
     end: true,
-    title: '1. Сводка сети и регионы',
-    subtitle: 'КПЭ, затраты и алерты служб',
+    title: 'Сводка по сети',
+    subtitle: 'Тепло, рейтинги и алерты служб',
     icon: LayoutDashboard,
+    group: 'main',
   },
   {
     path: '/offices',
-    title: '2. Реестр и Цифровой паспорт ОПС',
-    subtitle: 'Карточки зданий, техника, счётчики',
+    title: 'Паспорта объектов',
+    subtitle: 'Реестр и цифровые паспорта',
     icon: Building2,
-  },
-  {
-    path: '/readings',
-    title: '3. Показания и OCR квитанций',
-    subtitle: 'Ручной ввод, Excel/CSV и фото',
-    icon: Gauge,
+    group: 'main',
   },
   {
     path: '/anomalies',
-    title: '4. Аномалии и симулятор «Что если»',
-    subtitle: 'Эффект в ₽ и масштаб 30 000 ОПС',
+    title: 'Аномалии, Акты и окупаемость',
+    subtitle: 'Инциденты, акты и «Что если»',
     icon: SlidersHorizontal,
+    group: 'main',
   },
   {
     path: '/compare',
-    title: '5. Сравнение и динамика',
-    subtitle: 'Отделения между собой и по месяцам',
+    title: 'Рейтинги и сравнение',
+    subtitle: 'Отделения и периоды',
     icon: GitCompareArrows,
+    group: 'main',
+  },
+  {
+    path: '/readings',
+    title: 'Показания и 1С',
+    subtitle: 'Ежемесячный ввод, импорт и фото',
+    icon: Gauge,
+    group: 'main',
   },
   {
     path: '/maintenance',
-    title: '6. Календарь ТО, уборок и поверок',
-    subtitle: 'Контроль подрядчиков и сроков',
+    title: 'Работы АХД и поверки ПУ',
+    subtitle: 'Ремонты по аномалиям и сроки поверки',
     icon: CalendarClock,
+    group: 'service',
   },
   {
     path: '/admin',
-    title: '7. Гибкие справочники и Аудит ИБ',
-    subtitle: 'No-Code поля и журнал действий',
+    title: 'Тарифы и аудит ИБ',
+    subtitle: 'Тарифы регионов и журнал действий',
     icon: Database,
+    group: 'service',
   },
   {
     path: '/rounds',
-    title: '8. Обход отделения',
+    title: 'Обход отделения',
     subtitle: 'Показания и работы с телефона',
     icon: ScanLine,
+    group: 'hidden',
   },
 ];
 

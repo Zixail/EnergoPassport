@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Gauge, Plus } from 'lucide-react';
 import type { MaintenanceTaskType } from '../api/types';
 import { TaskFormModal } from '../components/forms/TaskFormModal';
 import { PageHeader } from '../components/layout/PageHeader';
@@ -11,12 +11,16 @@ import { Button } from '../components/ui/Button';
 import { Card, CardTitle } from '../components/ui/Card';
 import { OptionSelect, optionsFromMap } from '../components/ui/Controls';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
-import { useMaintenanceTasks } from '../hooks/queries';
+import { useCheckVerifications, useMaintenanceTasks } from '../hooks/queries';
 import { todayIso } from '../lib/dates';
 import { errorMessage } from '../lib/errors';
 import { formatDate } from '../lib/format';
 import { TASK_TYPE_LABELS, labelOf } from '../lib/labels';
 import { useRole } from '../lib/role';
+import { useToast } from '../components/ui/Toast';
+
+/** Горизонт проверки поверок приборов учёта, дней. */
+const VERIFICATION_DAYS = 30;
 
 type StatusFilter = 'open' | 'overdue' | 'done' | 'all';
 
@@ -33,13 +37,17 @@ export function MaintenancePage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('open');
   const [typeFilter, setTypeFilter] = useState<'' | MaintenanceTaskType>('');
+  const toast = useToast();
+  const verification = useCheckVerifications();
 
   const all = useMemo(() => tasks.data ?? [], [tasks.data]);
+  // Уборка не относится к энергохозяйству: она видна только по явному выбору в фильтре
+  const core = useMemo(() => all.filter((task) => task.task_type !== 'cleaning'), [all]);
   const today = todayIso();
 
   const visible = useMemo(
     () =>
-      all
+      (typeFilter === 'cleaning' ? all : core)
         .filter((task) => {
           if (typeFilter && task.task_type !== typeFilter) return false;
           if (statusFilter === 'open') return task.status !== 'done';
@@ -48,8 +56,14 @@ export function MaintenancePage() {
           return true;
         })
         .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date)),
-    [all, statusFilter, typeFilter, today],
+    [all, core, statusFilter, typeFilter, today],
   );
+
+  const runVerificationCheck = () =>
+    verification.mutate(VERIFICATION_DAYS, {
+      onError: (err) => toast.error(errorMessage(err, 'Не удалось проверить сроки поверки')),
+    });
+  const checked = verification.data;
 
   return (
     <div className="space-y-6">
@@ -57,13 +71,38 @@ export function MaintenancePage() {
         onRefresh={() => void tasks.refetch()}
         refreshing={tasks.isFetching}
         actions={
-          can('maintenance:create') && (
-            <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setCreateOpen(true)}>
-              Запланировать работу
-            </Button>
-          )
+          <>
+            {can('verification:check') && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Gauge className="h-4 w-4" />}
+                loading={verification.isPending}
+                onClick={runVerificationCheck}
+              >
+                Проверить сроки поверки
+              </Button>
+            )}
+            {can('maintenance:create') && (
+              <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setCreateOpen(true)}>
+                Запланировать работу
+              </Button>
+            )}
+          </>
         }
       />
+
+      {checked && (
+        <div
+          role="status"
+          className="rounded-xl border border-blue-200 bg-post-light p-3 text-sm text-post-navy"
+        >
+          Проверено приборов учёта: <b>{checked.checked_meters_count}</b>. Поверка истекает в
+          ближайшие {checked.days_ahead} дней: <b>{checked.expiring_meters_count}</b>, уже
+          просрочена: <b>{checked.overdue_meters_count}</b>. Новых напоминаний в журнале:{' '}
+          <b>{checked.created_tasks_count}</b>, обновлено: <b>{checked.updated_tasks_count}</b>.
+        </div>
+      )}
 
       {createOpen && <TaskFormModal onClose={() => setCreateOpen(false)} />}
 
@@ -71,12 +110,14 @@ export function MaintenancePage() {
         <ErrorState message={errorMessage(tasks.error)} onRetry={() => void tasks.refetch()} />
       )}
 
-      {tasks.isLoading ? <Skeleton className="h-32" /> : <RemindersPanel tasks={all} />}
+      {tasks.isLoading ? <Skeleton className="h-32" /> : <RemindersPanel tasks={core} />}
 
-      <MonthCalendar tasks={all} />
+      <MonthCalendar tasks={core} />
 
       <Card>
-        <CardTitle>План-график уборок, планового ТО, поверок счётчиков и ремонтов</CardTitle>
+        <CardTitle hint="Уборка не входит в общий список: выберите её в фильтре видов работ">
+          План-график ремонтов, планового ТО и поверок
+        </CardTitle>
 
         <div className="mb-3 flex flex-wrap items-center gap-2">
           {STATUS_FILTERS.map((filter) => (
@@ -97,7 +138,7 @@ export function MaintenancePage() {
           <div className="ml-auto w-full sm:w-52">
             <OptionSelect
               aria-label="Вид работы"
-              placeholder="Все виды работ"
+              placeholder="Ремонты, ТО и поверки"
               value={typeFilter}
               options={optionsFromMap(TASK_TYPE_LABELS)}
               onChange={(e) => setTypeFilter(e.target.value as '' | MaintenanceTaskType)}
