@@ -114,6 +114,8 @@ export const ANOMALY_CODE_LABELS: Record<string, string> = {
   it_no_sleep: 'ИТ без ночного режима',
   staff_microclimate_risk: 'Риск микроклимата',
   warm_winter_trap: 'Скрытый перерасход в тёплую зиму',
+  tso_underheating: 'Недогрев от ТСО',
+  tso_return_temp_violation: 'Нарушение графика обратки ТСО',
   overconsumption_spike: 'Скачок расхода',
   overconsumption: 'Перерасход',
   antifraud_reading_tampering: 'Антифрод: подозрительная правка показаний',
@@ -222,6 +224,7 @@ const CODES_IN_TEXT: Record<string, string> = Object.fromEntries(
     ...HEATING_SOURCE_LABELS,
     ...RESOURCE_LABELS,
     ...OWNERSHIP_LABELS,
+    ...ANOMALY_CODE_LABELS,
   }).map(([code, label]) => [code, inSentence(label)]),
 );
 

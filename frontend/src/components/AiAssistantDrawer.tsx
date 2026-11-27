@@ -24,8 +24,14 @@ interface AiAssistantDrawerProps {
 
 const DEFAULT_SUGGESTIONS = [
   'Какие ОПС дают наибольший перерасход тепла и электроэнергии?',
-  'Какие меры окупаются быстрее чем за 12 месяцев?',
+  'Где установка погодозависимой автоматики (ПЗА) окупится быстрее чем за 12 месяцев?',
   'Есть ли риски по линии СБ или ИТ (ночное потребление)?',
+];
+
+const OFFICE_OPEN_SUGGESTIONS = [
+  'Проанализируй текущее отделение: где перерасход и какие меры нужны?',
+  'Сравни текущее отделение с когортой близнецов по погоде (ГСОП)',
+  'Какие меры экономии окупятся здесь быстрее чем за 12 месяцев?',
 ];
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -52,10 +58,20 @@ export function AiAssistantDrawer({
     },
   ]);
   const [input, setInput] = useState('');
-  const [suggestions, setSuggestions] = useState<string[]>(DEFAULT_SUGGESTIONS);
+  const [suggestions, setSuggestions] = useState<string[]>(
+    selectedOfficeId ? OFFICE_OPEN_SUGGESTIONS : DEFAULT_SUGGESTIONS,
+  );
   const [loading, setLoading] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
   const handledRequest = useRef<number | null>(null);
+  const prevOfficeRef = useRef<number | undefined>(selectedOfficeId);
+
+  useEffect(() => {
+    if (prevOfficeRef.current !== selectedOfficeId) {
+      prevOfficeRef.current = selectedOfficeId;
+      setSuggestions(selectedOfficeId ? OFFICE_OPEN_SUGGESTIONS : DEFAULT_SUGGESTIONS);
+    }
+  }, [selectedOfficeId]);
 
   const send = async (text: string, officeId: number | undefined) => {
     setMessages((prev) => [...prev, { id: `u-${Date.now()}`, sender: 'user', text }]);
@@ -211,7 +227,7 @@ export function AiAssistantDrawer({
                 type="button"
                 onClick={() => handleSend(q)}
                 disabled={loading}
-                className="rounded-xl border border-blue-200 bg-white px-2.5 py-1 text-left text-xs leading-snug text-post-navy transition hover:border-post-blue hover:bg-post-light disabled:opacity-50"
+                className="rounded-lg border border-post-border bg-white px-2.5 py-1 text-left text-xs leading-snug text-post-black transition hover:border-post-inputBorder hover:bg-post-light disabled:opacity-50"
               >
                 {q}
               </button>
