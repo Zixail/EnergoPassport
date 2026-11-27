@@ -47,8 +47,8 @@ export function AppLayout() {
   const canExport = can('export:readings');
 
   const handleExport = () => {
-    downloadReadingsExport({ format: 'csv' }).catch((err: unknown) =>
-      toast.error(err instanceof Error ? err.message : 'Ошибка экспорта CSV'),
+    downloadReadingsExport({ format: 'xlsx' }).catch((err: unknown) =>
+      toast.error(err instanceof Error ? err.message : 'Ошибка выгрузки для 1С'),
     );
   };
 
@@ -177,13 +177,13 @@ export function AppLayout() {
                 disabled={!canExport}
                 title={
                   canExport
-                    ? 'Выгрузка показаний в CSV для интеграции с 1С'
+                    ? 'Выгрузка в Excel для 1С; CSV и отбор — в разделе «Показания и 1С»'
                     : 'Выгрузка недоступна для выбранной роли'
                 }
                 icon={<Download className="h-4 w-4" />}
                 className="hidden !border-white/25 !bg-white/10 !text-white hover:!bg-white/20 sm:inline-flex"
               >
-                CSV / 1С
+                Excel / 1С
               </Button>
 
               <button
