@@ -177,11 +177,13 @@ export function AppLayout() {
             </nav>
           </aside>
 
-          <main className="min-w-0 flex-1 p-3 pb-24 sm:p-6 sm:pb-24 lg:pb-8">
-            <Suspense fallback={<Skeleton className="h-64" />}>
-              <Outlet />
-            </Suspense>
-            <footer className="mt-10 border-t border-post-border pt-3 text-[11px] text-post-metal">
+          <main className="flex min-w-0 flex-1 flex-col p-3 pb-20 sm:p-6 sm:pb-20 lg:pb-6">
+            <div className="flex-1">
+              <Suspense fallback={<Skeleton className="h-64" />}>
+                <Outlet />
+              </Suspense>
+            </div>
+            <footer className="mt-8 border-t border-post-border pt-3 text-[11px] text-post-metal">
               АО «Почта России» · Демонстрационный стенд (адреса, ФИО и договорные реквизиты синтетические)
             </footer>
           </main>
