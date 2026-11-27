@@ -274,7 +274,7 @@ export function ComparePage() {
 
       {selected.length > 0 && (
         <>
-          <Card>
+          <section className="border-t border-post-border pt-6">
             <CardTitle hint="Сравнение удельных показателей за последний месяц с данными">
               Отделения рядом
             </CardTitle>
@@ -335,9 +335,9 @@ export function ComparePage() {
                 </tbody>
               </table>
             </div>
-          </Card>
+          </section>
 
-          <Card>
+          <section className="border-t border-post-border pt-6">
             <CardTitle
               hint={`Удельный расход по месяцам${unit ? ` (${unit}/м²)` : ''}, чтобы отделения разной площади были сопоставимы`}
               actions={
@@ -422,7 +422,7 @@ export function ComparePage() {
                 </table>
               </div>
             )}
-          </Card>
+          </section>
         </>
       )}
         </>

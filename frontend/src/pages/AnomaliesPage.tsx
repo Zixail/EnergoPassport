@@ -3,7 +3,6 @@ import type { AnomalyRecommendation, TargetDepartment } from '../api/types';
 import { AnomalyCard } from '../components/analytics/AnomalyCard';
 import { WhatIfPanel } from '../components/analytics/WhatIfPanel';
 import { PageHeader } from '../components/layout/PageHeader';
-import { Card } from '../components/ui/Card';
 import { CheckboxField } from '../components/ui/Controls';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { useAnomalies } from '../hooks/queries';
@@ -56,7 +55,7 @@ export function AnomaliesPage() {
     .reduce((sum, item) => sum + item.potential_saving_rub_year, 0);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader onRefresh={() => void anomalies.refetch()} refreshing={anomalies.isFetching} />
 
       <div className="inline-flex flex-wrap gap-1 rounded-2xl bg-post-surface p-1.5">
@@ -87,66 +86,69 @@ export function AnomaliesPage() {
       </div>
 
       {pageTab === 'incidents' ? (
-        <Card>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-semibold">Инциденты перерасхода и рекомендации</h2>
-              <p className="text-xs text-slate-500">
-                Показано: {list.length}, потенциал экономии {formatRub(effect)} в год
-              </p>
+        <section>
+          <div className="border-b border-post-border pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-post-metal">
+                Найдено инцидентов: <b className="text-post-black">{list.length}</b> · суммарный потенциал экономии{' '}
+                <b className="text-emerald-700">{formatRub(effect)}/год</b>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {STATUSES.map((s) => (
+                  <button
+                    key={s.key}
+                    type="button"
+                    onClick={() => setStatusFilter(s.key)}
+                    aria-pressed={statusFilter === s.key}
+                    className={chip(statusFilter === s.key)}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {STATUSES.map((s) => (
-                <button
-                  key={s.key}
-                  type="button"
-                  onClick={() => setStatusFilter(s.key)}
-                  aria-pressed={statusFilter === s.key}
-                  className={chip(statusFilter === s.key)}
-                >
-                  {s.label}
-                </button>
-              ))}
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {DEPARTMENTS.map((dep) => (
+                  <button
+                    key={dep}
+                    type="button"
+                    onClick={() => setDeptFilter(dep)}
+                    aria-pressed={deptFilter === dep}
+                    className={chip(deptFilter === dep)}
+                  >
+                    {dep === 'all' ? 'Все службы' : DEPARTMENT_LABELS[dep]}
+                  </button>
+                ))}
+              </div>
+              <CheckboxField
+                label={`Окупаемость ≤ ${QUICK_WIN_MONTHS} мес.`}
+                checked={quickOnly}
+                onChange={(e) => setQuickOnly(e.target.checked)}
+              />
             </div>
           </div>
-
-          <div className="mb-3 flex flex-wrap items-center gap-1.5">
-            {DEPARTMENTS.map((dep) => (
-              <button
-                key={dep}
-                type="button"
-                onClick={() => setDeptFilter(dep)}
-                aria-pressed={deptFilter === dep}
-                className={chip(deptFilter === dep)}
-              >
-                {dep === 'all' ? 'Все службы' : DEPARTMENT_LABELS[dep]}
-              </button>
-            ))}
-          </div>
-
-          <CheckboxField
-            className="mb-4"
-            label="Только быстрые победы"
-            hint={`Без капитальных затрат или с окупаемостью не дольше ${QUICK_WIN_MONTHS} месяцев`}
-            checked={quickOnly}
-            onChange={(e) => setQuickOnly(e.target.checked)}
-          />
 
           {anomalies.isError && (
-            <ErrorState message={errorMessage(anomalies.error)} onRetry={() => void anomalies.refetch()} />
+            <div className="mt-4">
+              <ErrorState message={errorMessage(anomalies.error)} onRetry={() => void anomalies.refetch()} />
+            </div>
           )}
 
-          <div className="space-y-3">
+          <div className="divide-y divide-post-border">
             {anomalies.isLoading &&
-              Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-28" />)}
+              Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="my-4 h-28" />)}
             {list.map((item) => (
               <AnomalyCard key={item.id} item={item} />
             ))}
             {!anomalies.isLoading && !anomalies.isError && list.length === 0 && (
-              <EmptyState title="Аномалии по выбранным условиям не найдены" />
+              <div className="py-8">
+                <EmptyState title="Аномалии по выбранным условиям не найдены" />
+              </div>
             )}
           </div>
-        </Card>
+        </section>
       ) : (
         <WhatIfPanel />
       )}

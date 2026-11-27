@@ -8,7 +8,6 @@ import { OfficePassport } from '../components/office/OfficePassport';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Badge, EfficiencyBadge } from '../components/ui/Badges';
 import { ScoreValue } from '../components/ui/Score';
-import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Field';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { useDebounced } from '../hooks/useDebounced';
@@ -58,10 +57,10 @@ export function RegistryPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* На xl-экране карточка списка растягивается строго вровень с высотой паспорта справа без пустого хвоста */}
-        <Card padding="none" className="xl:relative xl:col-span-5 xl:min-h-[640px]">
-          <div className="flex max-h-[520px] flex-col p-4 xl:absolute xl:inset-0 xl:max-h-none">
+      {/* Единое двухпанельное рабочее поле с разделителем — без «карточек в карточках» */}
+      <div className="grid grid-cols-1 gap-6 border-t border-post-border pt-5 xl:grid-cols-12 xl:gap-0">
+        <div className="xl:relative xl:col-span-5 xl:min-h-[640px] xl:border-r xl:border-post-border">
+          <div className="flex max-h-[500px] flex-col xl:absolute xl:inset-y-0 xl:left-0 xl:right-6 xl:max-h-none">
             <div className="relative mb-3 shrink-0">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-post-metal" />
               <Input
@@ -73,9 +72,9 @@ export function RegistryPage() {
               />
             </div>
 
-            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+            <div className="min-h-0 flex-1 divide-y divide-post-border overflow-y-auto pr-1">
               {offices.isLoading &&
-                Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-20" />)}
+                Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="my-2 h-16" />)}
 
               {list.map((office) => {
                 const active = selectedId === office.id;
@@ -88,10 +87,10 @@ export function RegistryPage() {
                     key={office.id}
                     type="button"
                     onClick={() => navigate(`/offices/${office.id}`)}
-                    className={`w-full rounded-xl border p-3 text-left transition ${
+                    className={`w-full border-l-2 px-3 py-3 text-left transition ${
                       active
-                        ? 'border-post-blue/40 bg-post-light/80'
-                        : 'border-post-border bg-white hover:bg-post-surface/60'
+                        ? 'border-l-post-blue bg-post-light/70'
+                        : 'border-l-transparent hover:bg-post-surface/60'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -109,7 +108,7 @@ export function RegistryPage() {
                       {cleanDisplayText(office.address)}
                     </p>
 
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-post-metal">
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-post-metal">
                       <span className="inline-flex items-center gap-2 tabular-nums">
                         <ScoreValue score={office.efficiency_score} />
                         <span>· {office.area_sqm} м²</span>
@@ -131,19 +130,17 @@ export function RegistryPage() {
               })}
 
               {!offices.isLoading && list.length === 0 && (
-                <EmptyState title="Карточки отделений не найдены" description="Измените запрос поиска." />
+                <EmptyState title="Отделения не найдены" description="Измените запрос поиска." />
               )}
             </div>
           </div>
-        </Card>
+        </div>
 
-        <div className="xl:col-span-7">
+        <div className="xl:col-span-7 xl:pl-8">
           {selectedId !== undefined ? (
             <OfficePassport officeId={selectedId} />
           ) : (
-            <Card>
-              <EmptyState title="Выберите отделение слева для просмотра паспорта" />
-            </Card>
+            <EmptyState title="Выберите отделение слева для просмотра паспорта" />
           )}
         </div>
       </div>

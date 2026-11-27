@@ -21,61 +21,59 @@ import { Button } from '../ui/Button';
 import { useToast } from '../ui/Toast';
 import { AnomalyStatusModal } from './AnomalyStatusModal';
 
-/** Какой вид работы предлагать по аномалии: проверка узла учёта, ремонт или ТО. */
 function suggestedTaskType(item: AnomalyRecommendation): MaintenanceTaskType {
   if (item.target_department === 'security') return 'maintenance';
   if (item.est_capex_rub && item.est_capex_rub > 0) return 'repair';
   return 'maintenance';
 }
 
-function Metric({ label, value, tone = 'text-post-black' }: { label: string; value: ReactNode; tone?: string }) {
+function MetricInline({ label, value, tone = 'text-post-black' }: { label: string; value: ReactNode; tone?: string }) {
   return (
-    <div className="rounded-xl bg-post-surface/75 px-3 py-2">
-      <div className="text-[11px] text-post-metal">{label}</div>
-      <div className={`mt-0.5 font-bold tabular-nums ${tone}`}>{value}</div>
-    </div>
+    <span className="inline-flex items-baseline gap-1.5">
+      <span className="text-post-metal">{label}:</span>
+      <b className={`tabular-nums ${tone}`}>{value}</b>
+    </span>
   );
 }
 
-/** Цифры карточки: у перерасхода, правки показаний и быстрого закрытия работ они значат разное. */
-function Metrics({ item }: { item: AnomalyRecommendation }) {
+function MetricsStrip({ item }: { item: AnomalyRecommendation }) {
   if (item.anomaly_code === 'antifraud_fast_closure') {
     return (
       <>
-        <Metric label="Закрыто за" value={`${formatNumber(item.actual_value, 1)} мин`} tone="text-rose-700" />
-        <Metric label="Минимальный норматив" value={`${formatNumber(item.expected_twin_value)} мин`} />
-        <Metric label="Стоимость работы" value={formatRub(item.potential_saving_rub_month)} />
+        <MetricInline label="Закрыто за" value={`${formatNumber(item.actual_value, 1)} мин`} tone="text-rose-700" />
+        <MetricInline label="Мин. норматив" value={`${formatNumber(item.expected_twin_value)} мин`} />
+        <MetricInline label="Стоимость работы" value={formatRub(item.potential_saving_rub_month)} />
       </>
     );
   }
   if (item.anomaly_code === 'antifraud_reading_tampering') {
     return (
       <>
-        <Metric label="Расход после правки" value={formatNumber(item.actual_value, 1)} tone="text-rose-700" />
-        <Metric label="Было или обычно" value={formatNumber(item.expected_twin_value, 1)} />
-        <Metric
-          label="Занижение расхода"
+        <MetricInline label="После правки" value={formatNumber(item.actual_value, 1)} tone="text-rose-700" />
+        <MetricInline label="Было" value={formatNumber(item.expected_twin_value, 1)} />
+        <MetricInline
+          label="Занижение"
           value={item.overconsumption_pct > 0 ? `−${formatNumber(item.overconsumption_pct, 1)}%` : '—'}
         />
-        <Metric label="Возможный недоучёт в месяц" value={formatRub(item.potential_saving_rub_month)} />
+        <MetricInline label="Недоучёт/мес" value={formatRub(item.potential_saving_rub_month)} />
       </>
     );
   }
   const valDigits = item.resource_code === 'heat' ? 2 : 1;
   return (
     <>
-      <Metric label="Факт" value={formatNumber(item.actual_value, valDigits)} tone="text-rose-700" />
-      <Metric label="Эталон близнецов" value={formatNumber(item.expected_twin_value, valDigits)} tone="text-emerald-700" />
-      <Metric label="Потери в месяц" value={formatRub(item.potential_saving_rub_month)} />
-      <Metric
+      <MetricInline label="Факт" value={formatNumber(item.actual_value, valDigits)} tone="text-rose-700" />
+      <MetricInline label="Эталон близнецов" value={formatNumber(item.expected_twin_value, valDigits)} tone="text-emerald-700" />
+      <MetricInline label="Потери в месяц" value={formatRub(item.potential_saving_rub_month)} />
+      <MetricInline
         label="Вложения / окупаемость"
-        value={`${formatRub(item.est_capex_rub ?? 0)}${item.payback_months ? ` / ${formatNumber(item.payback_months, 1)} мес.` : ''}`}
+        value={`${formatRub(item.est_capex_rub ?? 0)}${item.payback_months ? ` (${formatNumber(item.payback_months, 1)} мес.)` : ''}`}
       />
     </>
   );
 }
 
-/** Карточка аномалии: что случилось, почему, что делать и сколько это стоит в рублях. */
+/** Плоская строка-инцидент в ленте без вложенных рамок-карточек. */
 export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
   const { can, inScope } = useRole();
   const askAi = useAskAi();
@@ -96,18 +94,14 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
   };
 
   return (
-    <div
-      className={`rounded-2xl border p-4 ${
-        antifraud ? 'border-rose-300 bg-rose-50/40' : 'border-post-border bg-white'
-      }`}
-    >
+    <article className={`py-5 ${antifraud ? 'rounded-xl bg-rose-50/40 px-4 my-2' : ''}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-sm font-semibold text-post-black">
+        <div className="text-[15px] font-bold text-post-black">
           <Link to={`/offices/${item.office_id}`} className="hover:text-post-navy hover:underline">
             {item.office_name}
           </Link>{' '}
           {antifraud ? (
-            <span className="font-medium text-rose-800">· {labelOf(ANOMALY_CODE_LABELS, item.anomaly_code)}</span>
+            <span className="font-semibold text-rose-800">· {labelOf(ANOMALY_CODE_LABELS, item.anomaly_code)}</span>
           ) : (
             <span className="font-normal text-post-metal">
               · {labelOf(RESOURCE_LABELS, item.resource_code)}: +{formatNumber(item.overconsumption_pct, 1)}% к эталону
@@ -120,36 +114,38 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
             Проверка СБ
           </span>
         ) : (
-          <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+          <span className="text-xs font-bold tabular-nums text-emerald-700">
             Экономия: {formatRub(item.potential_saving_rub_year)}/год
           </span>
         )}
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-        <SeverityBadge value={item.severity} />
-        <AnomalyStatusBadge value={item.status} />
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+        <span className="inline-flex items-center gap-1.5">
+          <SeverityBadge value={item.severity} />
+          <AnomalyStatusBadge value={item.status} />
+        </span>
         {!antifraud && (
           <span className="text-post-metal">{labelOf(ANOMALY_CODE_LABELS, item.anomaly_code)}</span>
         )}
-        <span className="text-post-metal">· {formatPeriod(item.period)}</span>
+        <span className="text-post-metal">{formatPeriod(item.period)}</span>
       </div>
 
-      <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-        <Metrics item={item} />
+      <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1.5 text-xs">
+        <MetricsStrip item={item} />
       </div>
 
-      <p className="mt-3 break-words text-sm leading-relaxed text-post-black">
+      <p className="mt-2.5 break-words text-sm leading-relaxed text-post-black">
         {formatRuProse(humanizeReasons(item.explanation_ru))}
       </p>
-      <div className="mt-2.5 border-l-2 border-post-inputBorder pl-3 text-xs leading-relaxed text-post-black">
-        <span className="font-semibold text-post-metal">
-          {DEPARTMENT_LABELS[item.target_department]}:{' '}
-        </span>
+      <p className="mt-1.5 text-xs leading-relaxed text-post-metal">
+        <strong className="font-semibold text-post-black">
+          {DEPARTMENT_LABELS[item.target_department]}:
+        </strong>{' '}
         {formatRuProse(item.recommended_action_ru)}
-      </div>
+      </p>
 
-      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-post-border pt-3">
+      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           {manageable && item.status === 'open' && (
             <Button size="sm" onClick={() => setTarget('in_progress')}>
@@ -177,7 +173,7 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
             </Button>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {!antifraud && (
             <>
               <Button
@@ -231,6 +227,6 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
           }}
         />
       )}
-    </div>
+    </article>
   );
 }

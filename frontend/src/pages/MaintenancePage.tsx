@@ -7,7 +7,7 @@ import { CompleteTaskButton } from '../components/maintenance/CompleteTaskButton
 import { RemindersPanel, isOverdue } from '../components/maintenance/RemindersPanel';
 import { TaskStatusBadge } from '../components/ui/Badges';
 import { Button } from '../components/ui/Button';
-import { Card, CardTitle } from '../components/ui/Card';
+import { CardTitle } from '../components/ui/Card';
 import { OptionSelect, optionsFromMap } from '../components/ui/Controls';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { useCheckVerifications, useMaintenanceTasks } from '../hooks/queries';
@@ -111,12 +111,12 @@ export function MaintenancePage() {
 
       {tasks.isLoading ? <Skeleton className="h-32" /> : <RemindersPanel tasks={core} />}
 
-      <Card>
+      <section>
         <CardTitle hint="Уборка вынесена из общего энергожурнала: выберите её при необходимости в фильтре справа">
           План-график ремонтов, планового ТО и поверок
         </CardTitle>
 
-        <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="mb-2 flex flex-wrap items-center gap-2 border-b border-post-border pb-3">
           {STATUS_FILTERS.map((filter) => (
             <button
               key={filter.key}
@@ -144,25 +144,25 @@ export function MaintenancePage() {
           </div>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="divide-y divide-post-border">
           {tasks.isLoading &&
-            Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-16" />)}
+            Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="my-2 h-14" />)}
 
           {visible.map((task) => (
             <div
               key={task.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3.5"
+              className="flex flex-wrap items-center justify-between gap-3 py-3.5"
             >
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-post-light px-2 py-0.5 text-xs font-semibold text-post-blue">
+                  <span className="rounded bg-post-surface px-2 py-0.5 text-xs font-semibold text-post-black">
                     ОПС {task.postal_code}
                   </span>
-                  <span className="font-semibold text-slate-900">{task.title}</span>
+                  <span className="text-sm font-semibold text-post-black">{task.title}</span>
                 </div>
-                <div className="mt-1 text-xs text-slate-500">
-                  {labelOf(TASK_TYPE_LABELS, task.task_type)} • План: {formatDate(task.scheduled_date)}
-                  {task.completed_date && <> • Выполнено: {formatDate(task.completed_date)}</>} •
+                <div className="mt-1 text-xs text-post-metal">
+                  {labelOf(TASK_TYPE_LABELS, task.task_type)} · План: {formatDate(task.scheduled_date)}
+                  {task.completed_date && <> · Выполнено: {formatDate(task.completed_date)}</>} ·
                   Подрядчик: {task.contractor_name ?? 'Собственная служба'}
                 </div>
               </div>
@@ -176,10 +176,12 @@ export function MaintenancePage() {
           ))}
 
           {!tasks.isLoading && !tasks.isError && visible.length === 0 && (
-            <EmptyState title="По выбранным условиям работ нет" />
+            <div className="py-6">
+              <EmptyState title="По выбранным условиям работ нет" />
+            </div>
           )}
         </div>
-      </Card>
+      </section>
     </div>
   );
 }

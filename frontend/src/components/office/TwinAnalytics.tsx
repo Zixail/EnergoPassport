@@ -74,13 +74,14 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
     <div className="space-y-5 text-xs">
       <div className="font-semibold text-post-navy">{humanizeCodes(benchmark.cohort_description)}</div>
 
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-        {benchmark.metrics_comparison.map((metric) => {
+      <div className="grid grid-cols-1 gap-4 border-y border-post-border py-3.5 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-post-border">
+        {benchmark.metrics_comparison.map((metric, idx) => {
           const diff = metric.diff_pct ?? 0;
+          const pad = idx === 0 ? 'sm:pr-4' : idx === 1 ? 'sm:px-4' : 'sm:pl-4';
           return (
-            <div key={metric.resource_code} className="min-w-0 rounded-xl border border-slate-200 bg-post-surface p-3">
+            <div key={metric.resource_code} className={`min-w-0 ${pad}`}>
               <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <span className="text-[11px] font-semibold uppercase tracking-tight text-slate-600">
+                <span className="text-[11px] font-medium text-post-metal">
                   {labelOf(RESOURCE_LABELS, metric.resource_code)}
                 </span>
                 <Badge tone={diffTone(diff)} className="shrink-0 whitespace-nowrap">
@@ -88,10 +89,10 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
                   {formatNumber(diff, 1)}%
                 </Badge>
               </div>
-              <div className="mt-1.5 text-sm font-bold text-post-navy">
+              <div className="mt-1 text-base font-bold tabular-nums text-post-black">
                 {formatNumber(metric.actual_per_sqm, 3)}
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-[11px] text-post-metal">
                 медиана близнецов {formatNumber(metric.cohort_median_per_sqm, 3)}{' '}
                 {RESOURCE_UNITS[metric.resource_code ?? ''] ?? ''}
               </div>
