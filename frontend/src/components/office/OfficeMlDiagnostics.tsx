@@ -33,7 +33,9 @@ const APPLICABILITY_LABELS: Record<string, { label: string; tone: 'green' | 'amb
 };
 
 const COMPLETENESS_LABELS: Record<string, string> = {
+  complete: 'Полные 12 мес.',
   complete_12_months: 'Полные 12 мес.',
+  incomplete: 'Неполный год',
   partial: 'Частичный год',
   unavailable: 'Нет полных данных',
 };
@@ -199,11 +201,13 @@ export function OfficeMlDiagnostics({ officeId }: { officeId: number }) {
                         {stat?.expected_consumption != null ? (
                           <>
                             норма {formatDecimal(stat.expected_consumption, 1)} {unit}
-                            {stat.estimated_excess_consumption != null && stat.estimated_excess_consumption > 0 && (
-                              <span className="ml-1 font-semibold text-rose-700">
-                                (+{formatDecimal(stat.estimated_excess_consumption, 1)} {unit})
-                              </span>
-                            )}
+                            {stat.status !== 'normal' &&
+                              stat.estimated_excess_consumption != null &&
+                              stat.estimated_excess_consumption >= 0.05 && (
+                                <span className="ml-1 font-semibold text-rose-700">
+                                  (+{formatDecimal(stat.estimated_excess_consumption, 1)} {unit})
+                                </span>
+                              )}
                           </>
                         ) : (
                           <span className="text-post-metal">—</span>
