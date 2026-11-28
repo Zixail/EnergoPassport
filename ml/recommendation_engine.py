@@ -2,6 +2,7 @@
 from collections import defaultdict
 from ml.measure_catalog import CATALOG
 from ml.measure_applicability import assess_measure
+from ml.multi_resource_economics import estimate_resource_scenario
 from ml.economic_estimation import estimate, equipment_savings, number
 from ml.feature_engineering import build_features
 from ml.statistical_detector import detect_statistical_anomalies
@@ -129,6 +130,20 @@ def generate_recommendations(dataset, *, feature_result=None, statistical_predic
                                'period':None,'unit':None,
                                'limitations':'Параметры заданы пользователем и требуют проверки.'})
                 if scenario_results: assumed=['Сценарные параметры оборудования, часов, цены и затрат предоставлены пользователем; требуется проверка.', 'Сохранение выбранного тарифа на будущий год — допущение.']
+            if (rid in ('R04','R06','R07','R08','R09','R10','R11','R12')
+                    and (status in ('applicable','requires_verification') or
+                         (status=='insufficient_data' and cfg.get('include_applicability_matrix',False)))):
+                for name,params in scenario.items():
+                    if name not in ('conservative','base','optimistic') or not isinstance(params,dict):
+                        continue
+                    result=estimate_resource_scenario(rid,params,economic_context=economic,office_id=oid,
+                                                      as_of_period=cfg.get('as_of_period'))
+                    scenario_results[name]=result
+                    ev.append({'source':'scenario_assumption','field':'scenario','value':name,
+                               'period':None,'unit':None,
+                               'limitations':'Сценарий не подтверждает применимость и требует проверки.'})
+                if scenario_results:
+                    assumed=['Явный инженерный сценарий; параметры и применимость требуют проверки.']
             base=scenario_results.get('base',{})
             limitations=['Оценка является сценарием, а не гарантированной экономией.', 'Причина отклонения не установлена.', 'Совместный эффект мероприятий не суммируется автоматически.', 'Вторичный тепловой эффект изменения электропотребления не рассчитан.']
             output.append({'recommendation_id':f'{oid}:{rid}','office_id':oid,'measure_code':code,'catalog_id':rid,
