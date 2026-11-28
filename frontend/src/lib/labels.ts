@@ -91,7 +91,14 @@ export const TASK_TYPE_LABELS: Record<string, string> = {
   repair: 'Ремонт',
   maintenance: 'Плановое ТО',
   verification: 'Поверка счётчика',
-  cleaning: 'Уборка',
+  cleaning: 'Хозяйственные работы',
+};
+
+/** Профильные виды работ энергохозяйства АХД (без бытового клининга). */
+export const ENERGY_TASK_TYPE_LABELS: Record<string, string> = {
+  repair: 'Ремонт',
+  maintenance: 'Плановое ТО',
+  verification: 'Поверка счётчика',
 };
 
 export const TASK_STATUS_LABELS: Record<string, string> = {

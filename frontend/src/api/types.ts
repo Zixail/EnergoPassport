@@ -623,6 +623,113 @@ export interface MaintenanceFilterParams {
   status?: MaintenanceTaskStatus;
 }
 
+/* ---------- Единый ML-конвейер (Data Quality, Statistical, IF, R01..R12) ---------- */
+
+export interface MlModuleStatusEntry {
+  status: string;
+  reason?: string;
+  configuration?: Record<string, unknown>;
+}
+
+export interface MlDataQualityIssue {
+  issue_code: string;
+  severity: string;
+  entity_type?: string;
+  field?: string;
+  period?: string;
+  message: string;
+}
+
+export interface MlStatisticalPrediction {
+  office_id: number;
+  resource_code: string;
+  period: string;
+  anomaly_score?: number | null;
+  status: string;
+  predicted_anomaly: boolean;
+  prediction_available: boolean;
+  expected_consumption?: number | null;
+  estimated_excess_consumption?: number | null;
+}
+
+export interface MlIsolationForestPrediction {
+  office_id: number;
+  resource_code: string;
+  period: string;
+  anomaly_score?: number | null;
+  status: string;
+  predicted_anomaly: boolean;
+  prediction_available: boolean;
+  direction_positive?: boolean | null;
+  raw_anomaly?: boolean;
+}
+
+export interface MlAuditRecommendation {
+  recommendation_id: string;
+  office_id: number;
+  measure_code: string;
+  catalog_id?: string | null;
+  recommendation_type: 'diagnostic' | 'operational' | 'investment';
+  title: string;
+  description: string;
+  target_resources: string[];
+  applicability_status: 'applicable' | 'requires_verification' | 'insufficient_data' | 'not_applicable';
+  required_checks: string[];
+  estimated_annual_savings_rub?: number | null;
+  payback_months?: number | null;
+  priority?: { group: string; rank: number } | null;
+}
+
+export interface MlEconomicBaseline {
+  office_id: number;
+  resource_code: string;
+  unit?: string;
+  baseline_period?: { start: string; end: string; months: number } | null;
+  baseline_consumption?: number | null;
+  baseline_completeness?: string;
+  historical_cost_rub?: number | null;
+  data_quality_status?: string;
+}
+
+export interface MlDiagnosticsSummary {
+  profile: 'summary';
+  pipeline_status: string;
+  module_status: Record<string, MlModuleStatusEntry>;
+  warnings?: string[];
+  limitations?: string[];
+  office_count?: number | null;
+  observation_count?: number | null;
+  data_quality_summary?: {
+    checked_readings: number;
+    issues_by_severity: Record<string, number>;
+    quarantined_readings: number;
+    eligible_fraction?: number | null;
+    series_completeness?: number | null;
+  } | null;
+  statistical_by_resource_status?: Array<{ resource_code: string; status: string; count: number }> | null;
+  isolation_forest_by_resource_status?: Array<{ resource_code: string; status: string; count: number }> | null;
+  recommendations_by_type_applicability?: Array<{
+    recommendation_type: string;
+    applicability_status: string;
+    count: number;
+  }> | null;
+}
+
+export interface MlDiagnosticsOffice {
+  profile: 'office';
+  office_id: number;
+  office_status: 'available' | 'unknown_or_unavailable';
+  pipeline_status: string;
+  module_status: Record<string, MlModuleStatusEntry>;
+  warnings?: string[];
+  limitations?: string[];
+  data_quality_issues?: MlDataQualityIssue[] | null;
+  statistical_predictions?: MlStatisticalPrediction[] | null;
+  isolation_forest_predictions?: MlIsolationForestPrediction[] | null;
+  recommendations?: MlAuditRecommendation[] | null;
+  economic_baselines?: MlEconomicBaseline[] | null;
+}
+
 export const DEMO_ROLES: Array<{ code: RoleCode; label: string; shortHint: string }> = [
   {
     code: 'office_staff',

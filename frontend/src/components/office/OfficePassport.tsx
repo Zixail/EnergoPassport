@@ -25,9 +25,10 @@ import { LightDot } from '../ui/Score';
 import { COMPLETENESS_MIN } from '../../lib/score';
 import { CustomFieldsView } from './CustomFieldsView';
 import { EfficiencyLevels } from './EfficiencyLevels';
+import { OfficeMlDiagnostics } from './OfficeMlDiagnostics';
 import { OfficeTasks } from './OfficeTasks';
 
-type TabKey = 'building' | 'plan' | 'equipment' | 'meters' | 'twins' | 'maintenance';
+type TabKey = 'building' | 'plan' | 'equipment' | 'meters' | 'twins' | 'ml' | 'maintenance';
 
 const TABS: ReadonlyArray<readonly [TabKey, string]> = [
   ['building', 'Контур и ТСО'],
@@ -35,6 +36,7 @@ const TABS: ReadonlyArray<readonly [TabKey, string]> = [
   ['equipment', 'Оборудование'],
   ['meters', 'Счётчики'],
   ['twins', 'Близнецы и ГСОП'],
+  ['ml', 'ML-диагностика'],
   ['maintenance', 'Работы АХД'],
 ];
 
@@ -313,6 +315,8 @@ export function OfficePassport({ officeId }: { officeId: number }) {
           )}
         </div>
       )}
+
+      {tab === 'ml' && <OfficeMlDiagnostics officeId={office.id} />}
 
       {tab === 'maintenance' && <OfficeTasks officeId={office.id} />}
 

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { AnomalyRecommendation, TargetDepartment } from '../api/types';
 import { AnomalyCard } from '../components/analytics/AnomalyCard';
+import { NetworkMlPanel } from '../components/analytics/NetworkMlPanel';
 import { WhatIfPanel } from '../components/analytics/WhatIfPanel';
 import { PageHeader } from '../components/layout/PageHeader';
 import { CheckboxField } from '../components/ui/Controls';
@@ -38,7 +39,7 @@ function chip(selected: boolean): string {
 }
 
 export function AnomaliesPage() {
-  const [pageTab, setPageTab] = useState<'incidents' | 'whatif'>('incidents');
+  const [pageTab, setPageTab] = useState<'incidents' | 'whatif' | 'ml'>('incidents');
   const [deptFilter, setDeptFilter] = useState<TargetDepartment | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [quickOnly, setQuickOnly] = useState(false);
@@ -82,6 +83,18 @@ export function AnomaliesPage() {
           }`}
         >
           Симулятор окупаемости («Что если»)
+        </button>
+        <button
+          type="button"
+          onClick={() => setPageTab('ml')}
+          aria-pressed={pageTab === 'ml'}
+          className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+            pageTab === 'ml'
+              ? 'bg-white text-post-navy shadow-sm'
+              : 'text-post-metal hover:text-post-black'
+          }`}
+        >
+          ML-диагностика сети
         </button>
       </div>
 
@@ -151,8 +164,10 @@ export function AnomaliesPage() {
             )}
           </div>
         </section>
-      ) : (
+      ) : pageTab === 'whatif' ? (
         <WhatIfPanel />
+      ) : (
+        <NetworkMlPanel />
       )}
     </div>
   );

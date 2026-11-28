@@ -6,7 +6,6 @@ import {
   Gauge,
   GitCompareArrows,
   LayoutDashboard,
-  ScanLine,
   SlidersHorizontal,
 } from 'lucide-react';
 
@@ -70,13 +69,6 @@ export const NAV_ITEMS: NavItem[] = [
     subtitle: 'Региональные тарифы ресурсов, справочники и журнал действий пользователей',
     icon: Database,
     group: 'service',
-  },
-  {
-    path: '/rounds',
-    title: 'Обход отделения',
-    subtitle: 'Ввод показаний по фото счётчика и отметка работ с мобильного устройства',
-    icon: ScanLine,
-    group: 'hidden',
   },
 ];
 

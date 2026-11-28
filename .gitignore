@@ -23,6 +23,11 @@ env/
 *.sqlite3
 *.db
 
+# Локальные диагностические дампы ML-прогонов
+*_DIAGNOSTICS.json
+*_DIAGNOSTICS.txt
+ml/EVALUATION_RESULTS.json
+
 # Frontend / Node
 node_modules/
 frontend/dist/

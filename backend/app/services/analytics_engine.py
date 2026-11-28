@@ -2414,6 +2414,7 @@ def build_ml_dataset_from_db(db: Session) -> dict[str, list[dict[str, Any]]]:
             "work_hours_per_week": float(off.work_hours_per_week) if off.work_hours_per_week is not None else None,
             "staff_count": int(off.staff_count) if off.staff_count is not None else None,
             "monthly_visitors": int(off.monthly_visitors) if off.monthly_visitors is not None else None,
+            "custom_fields": dict(off.custom_fields or {}),
         }
         offices_out.append(off_dict)
 
@@ -2429,6 +2430,7 @@ def build_ml_dataset_from_db(db: Session) -> dict[str, list[dict[str, Any]]]:
                     "avg_hours_per_day": float(eq.avg_hours_per_day),
                     "heat_emission_ratio": float(eq.heat_emission_ratio),
                     "condition_status": eq.condition_status,
+                    "custom_fields": dict(eq.custom_fields or {}),
                 }
             )
 

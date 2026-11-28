@@ -21,6 +21,8 @@ import {
   getDictionaries,
   getHealth,
   getMaintenanceTasks,
+  getMlDiagnosticsOffice,
+  getMlDiagnosticsSummary,
   getNetworkOverview,
   getOfficeBenchmark,
   getOfficeDetail,
@@ -68,6 +70,7 @@ export const queryKeys = {
   auditLogs: ['audit-logs'] as const,
   tariffs: ['tariffs'] as const,
   periods: ['period-comparison'] as const,
+  mlDiagnostics: ['ml-diagnostics'] as const,
 };
 
 /* ================= Чтение ================= */
@@ -167,6 +170,22 @@ export function usePeriodComparison(params: PeriodComparisonParams) {
   });
 }
 
+export function useMlDiagnosticsSummary() {
+  return useQuery({
+    queryKey: [...queryKeys.mlDiagnostics, 'summary'],
+    queryFn: getMlDiagnosticsSummary,
+  });
+}
+
+export function useMlDiagnosticsOffice(officeId?: number) {
+  return useQuery({
+    queryKey: [...queryKeys.mlDiagnostics, 'office', officeId],
+    queryFn: () => getMlDiagnosticsOffice(officeId as number),
+    enabled: officeId !== undefined,
+    retry: false,
+  });
+}
+
 /* ================= Запись ================= */
 
 export function useUpdateTask() {
@@ -200,6 +219,7 @@ export function useImportReadings() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.office });
       void queryClient.invalidateQueries({ queryKey: queryKeys.anomalies });
       void queryClient.invalidateQueries({ queryKey: queryKeys.overview });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.mlDiagnostics });
     },
   });
 }
@@ -231,6 +251,7 @@ export function useCreateReading() {
         queryKeys.anomalies,
         queryKeys.overview,
         queryKeys.auditLogs,
+        queryKeys.mlDiagnostics,
       ),
   });
 }
@@ -239,7 +260,7 @@ export function useCreateOffice() {
   const invalidate = useInvalidateAfterWrite();
   return useMutation({
     mutationFn: (payload: PostOfficeCreate) => createOffice(payload),
-    onSuccess: () => invalidate(queryKeys.offices, queryKeys.overview),
+    onSuccess: () => invalidate(queryKeys.offices, queryKeys.overview, queryKeys.mlDiagnostics),
   });
 }
 
@@ -249,7 +270,13 @@ export function useUpdateOffice() {
     mutationFn: ({ officeId, payload }: { officeId: number; payload: PostOfficeUpdate }) =>
       updateOffice(officeId, payload),
     onSuccess: () =>
-      invalidate(queryKeys.offices, queryKeys.office, queryKeys.benchmark, queryKeys.overview),
+      invalidate(
+        queryKeys.offices,
+        queryKeys.office,
+        queryKeys.benchmark,
+        queryKeys.overview,
+        queryKeys.mlDiagnostics,
+      ),
   });
 }
 
@@ -258,7 +285,7 @@ export function useAddEquipment() {
   return useMutation({
     mutationFn: ({ officeId, payload }: { officeId: number; payload: EquipmentCreate }) =>
       addOfficeEquipment(officeId, payload),
-    onSuccess: () => invalidate(queryKeys.office, queryKeys.benchmark),
+    onSuccess: () => invalidate(queryKeys.office, queryKeys.benchmark, queryKeys.mlDiagnostics),
   });
 }
 

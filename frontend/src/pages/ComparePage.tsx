@@ -146,51 +146,72 @@ export function ComparePage() {
   };
   const removeOffice = (id: number) => setPicked(selectedIds.filter((x) => x !== id));
 
-  /* ---------- Динамика: расход на м² по месяцам ---------- */
-  const { rows, unit, periods, deltas } = useMemo(() => {
-    const byOffice = new Map<number, Map<string, number>>();
+  /* ---------- Динамика: для тепла — Мкал/(м²·ГСОП), для прочих ресурсов — расход на м² ---------- */
+  const isHeat = resource === 'heat';
+  const { rows, unit, specificUnitLabel, periods, deltas } = useMemo(() => {
+    const rawByOffice = new Map<number, Map<string, number>>();
+    const specificByOffice = new Map<number, Map<string, number>>();
     let unitText = '';
     const periodSet = new Set<string>();
     selected.forEach((office, index) => {
-      const map = new Map<string, number>();
+      const rawMap = new Map<string, number>();
+      const specMap = new Map<string, number>();
+      const area = Math.max(1, office.area_sqm);
       for (const r of readingQueries[index]?.data ?? []) {
-        map.set(r.period, r.consumption);
+        rawMap.set(r.period, r.consumption);
+        if (resource === 'heat') {
+          if (r.consumption <= 0) {
+            specMap.set(r.period, 0);
+          } else {
+            const hdd = Math.max(1, (20 - (r.outdoor_temp_c ?? 2)) * 30);
+            specMap.set(r.period, Number(((r.consumption * 1000) / (area * hdd)).toFixed(4)));
+          }
+        } else {
+          specMap.set(r.period, Number((r.consumption / area).toFixed(4)));
+        }
         periodSet.add(r.period);
         unitText = r.unit ?? unitText;
       }
-      byOffice.set(office.id, map);
+      rawByOffice.set(office.id, rawMap);
+      specificByOffice.set(office.id, specMap);
     });
     const sorted = [...periodSet].sort();
     const chartRows = sorted.map((period) => {
       const row: Record<string, string | number | null> = { label: formatPeriodShort(period) };
       for (const office of selected) {
-        const value = byOffice.get(office.id)?.get(period);
-        row[`o${office.id}`] =
-          value === undefined ? null : Number((value / Math.max(1, office.area_sqm)).toFixed(4));
+        const value = specificByOffice.get(office.id)?.get(period);
+        row[`o${office.id}`] = value === undefined ? null : value;
       }
       return row;
     });
     const last = sorted[sorted.length - 1];
     const prevPeriod = sorted[sorted.length - 2];
     const deltaRows = selected.map((office) => {
-      const map = byOffice.get(office.id);
-      const current = last ? map?.get(last) : undefined;
-      const previous = prevPeriod ? map?.get(prevPeriod) : undefined;
-      const lastYear = last ? map?.get(yearAgo(last)) : undefined;
+      const rawMap = rawByOffice.get(office.id);
+      const specMap = specificByOffice.get(office.id);
+      const current = last ? rawMap?.get(last) : undefined;
+      const perSqm = last ? specMap?.get(last) : undefined;
+      const prevSpec = prevPeriod ? specMap?.get(prevPeriod) : undefined;
+      const lastYearSpec = last ? specMap?.get(yearAgo(last)) : undefined;
       const pct = (a?: number, b?: number) =>
         a !== undefined && b !== undefined && b > 0 ? ((a - b) / b) * 100 : undefined;
-      const perSqm =
-        current !== undefined ? current / Math.max(1, office.area_sqm) : undefined;
       return {
         office,
         current,
         perSqm,
-        monthDelta: pct(current, previous),
-        yearDelta: pct(current, lastYear),
+        monthDelta: pct(perSqm, prevSpec),
+        yearDelta: pct(perSqm, lastYearSpec),
       };
     });
-    return { rows: chartRows, unit: unitText, periods: { last, prevPeriod }, deltas: deltaRows };
-  }, [selected, readingQueries]);
+    const specLabel = resource === 'heat' ? 'Мкал/(м²·ГСОП)' : unitText ? `${unitText}/м²` : 'на м²';
+    return {
+      rows: chartRows,
+      unit: unitText,
+      specificUnitLabel: specLabel,
+      periods: { last, prevPeriod },
+      deltas: deltaRows,
+    };
+  }, [selected, readingQueries, resource]);
 
   const bars = (pick: (o: PostOfficeSummary) => number) =>
     selected.map((o) => ({ name: o.postal_code, value: pick(o), color: colorOf(o.id) }));
@@ -354,7 +375,11 @@ export function ComparePage() {
 
           <section className="border-t border-post-border pt-6">
             <CardTitle
-              hint={`На графике показан удельный расход${unit ? ` (${unit}/м²)` : ''}, в таблице — удельный и суммарный за месяц`}
+              hint={
+                isHeat
+                  ? 'Для тепла график и динамика нормированы на площадь и ГСОП месяца — корректное сравнение разных климатов'
+                  : `На графике показан удельный расход (${specificUnitLabel}), в таблице — удельный и суммарный за месяц`
+              }
               actions={
                 <div className="w-44">
                   <OptionSelect
@@ -395,7 +420,7 @@ export function ComparePage() {
                       width={56}
                     />
                     <Tooltip
-                      formatter={(val: number, name: string) => [`${formatNumber(val, 3)} ${unit}/м²`, name]}
+                      formatter={(val: number, name: string) => [`${formatNumber(val, 3)} ${specificUnitLabel}`, name]}
                     />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
                     {selected.map((o) => (
@@ -421,7 +446,7 @@ export function ComparePage() {
                   <thead className="border-b border-slate-200 uppercase text-slate-500">
                     <tr>
                       <th className="py-2 pr-3">ОПС</th>
-                      <th className="py-2 pr-3">Удельно ({unit ? `${unit}/м²` : 'на м²'})</th>
+                      <th className="py-2 pr-3">Удельно ({specificUnitLabel})</th>
                       <th className="py-2 pr-3">Всего ({formatPeriod(periods.last)})</th>
                       <th className="py-2 pr-3">
                         К {periods.prevPeriod ? formatPeriodDative(periods.prevPeriod) : 'прошлому месяцу'}
@@ -438,7 +463,7 @@ export function ComparePage() {
                           {shortName(office)}
                         </td>
                         <td className="py-2 pr-3 font-semibold tabular-nums">
-                          {perSqm === undefined ? '—' : `${formatNumber(perSqm, 3)} ${unit}/м²`}
+                          {perSqm === undefined ? '—' : `${formatNumber(perSqm, 3)} ${specificUnitLabel}`}
                         </td>
                         <td className="py-2 pr-3 tabular-nums text-slate-600">
                           {current === undefined ? '—' : `${formatNumber(current, 1)} ${unit}`}

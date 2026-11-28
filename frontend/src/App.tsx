@@ -12,7 +12,6 @@ const MaintenancePage = lazy(() =>
   import('./pages/MaintenancePage').then((m) => ({ default: m.MaintenancePage })),
 );
 const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })));
-const RoundsPage = lazy(() => import('./pages/RoundsPage').then((m) => ({ default: m.RoundsPage })));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
 
 export function App() {
@@ -27,7 +26,6 @@ export function App() {
         <Route path="compare" element={<ComparePage />} />
         <Route path="maintenance" element={<MaintenancePage />} />
         <Route path="admin" element={<AdminPage />} />
-        <Route path="rounds" element={<RoundsPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>
