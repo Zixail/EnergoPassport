@@ -89,11 +89,11 @@ def validate_dataset(dataset, *, config=None):
     declared_numbers = None
     if declared_periods is not None:
         if not isinstance(declared_periods, list) or not declared_periods or any(month_number(p) is None for p in declared_periods):
-            issues.append({'issue_code':'INVALID_PERIODS','severity':'ERROR','entity_type':'periods','field':'periods','message':'??????? ?????? ???? ??????? ??????????? ???????.','suggested_action':'????????? ??????? ???????.'})
+            issues.append({'issue_code':'INVALID_PERIODS','severity':'ERROR','entity_type':'periods','field':'periods','message':'Периоды должны быть списком календарных месяцев.','suggested_action':'Исправить перечень периодов.'})
         else:
             numbers = [month_number(p) for p in declared_periods]
             if numbers != list(range(numbers[0],numbers[-1]+1)):
-                issues.append({'issue_code':'INVALID_PERIODS','severity':'ERROR','entity_type':'periods','field':'periods','message':'??????? ?????? ???? ????????????????? ? ??????????????.','suggested_action':'????????? ??????? ???????.'})
+                issues.append({'issue_code':'INVALID_PERIODS','severity':'ERROR','entity_type':'periods','field':'periods','message':'Периоды должны быть упорядоченными и непрерывными.','suggested_action':'Исправить перечень периодов.'})
             else: declared_numbers = set(numbers)
 
     def emit(code, severity, entity, row=None, field=None, message='', index=None, **extra):
@@ -148,7 +148,7 @@ def validate_dataset(dataset, *, config=None):
     for resource in resource_map.values():
         code, unit = resource.get('code'), resource.get('unit')
         if isinstance(code, str) and code in UNITS and unit is not None and unit != UNITS[code]:
-            emit('INVALID_UNIT','ERROR','resource_types',resource,'unit','??????? ??????????? ?? ????????????? ???????? ???????.')
+            emit('INVALID_UNIT','ERROR','resource_types',resource,'unit','Единица измерения не соответствует базовому ресурсу.')
         elif isinstance(code, str) and code not in UNITS and isinstance(unit, str):
             units[code] = unit
 
@@ -177,11 +177,11 @@ def validate_dataset(dataset, *, config=None):
         if sections['regions'] is not None and (not _id(office.get('region_id')) or office.get('region_id') not in region_map):
             emit('UNKNOWN_REGION', 'ERROR', 'post_offices', office, 'region_id', 'Регион отделения отсутствует или неоднозначен.')
         for field in ('region_id', 'area_sqm'):
-            if field not in office or office[field] is None: emit('MISSING_FIELD','ERROR','post_offices',office,field,'??????????? ???????????? ????????.')
+            if field not in office or office[field] is None: emit('MISSING_FIELD','ERROR','post_offices',office,field,'Отсутствует обязательное значение.')
         for field, lo, hi, positive in [('area_sqm',0,None,True),('floors_total',1,None,False),('floor_num',1,None,False),('staff_count',0,None,False),('monthly_visitors',0,None,False),('work_hours_per_week',0,168,False),('workdays_per_week',0,7,False)]:
             if field in office: check_numeric(office,'post_offices',field,lo=lo,hi=hi,strict_positive=positive)
         for field in ('floors_total','floor_num','staff_count','monthly_visitors'):
-            if field in office and type(office[field]) is not int: emit('INVALID_TYPE','ERROR','post_offices',office,field,'????????? ????? ?????.')
+            if field in office and type(office[field]) is not int: emit('INVALID_TYPE','ERROR','post_offices',office,field,'Ожидается целое число.')
         if _number(office.get('floor_num')) and _number(office.get('floors_total')) and office['floor_num'] > office['floors_total']:
             emit('INVALID_FLOOR', 'ERROR', 'post_offices', office, 'floor_num', 'Этаж отделения превышает количество этажей.')
 
@@ -190,8 +190,8 @@ def validate_dataset(dataset, *, config=None):
         if sections['post_offices'] is not None and (not _id(equipment.get('office_id')) or equipment.get('office_id') not in office_map):
             emit('UNKNOWN_OFFICE', 'ERROR', 'office_equipment', equipment, 'office_id', 'Отделение оборудования не найдено.')
         for field in ('office_id','quantity','power_kw','avg_hours_per_day'):
-            if field not in equipment or equipment[field] is None: emit('MISSING_FIELD','ERROR','office_equipment',equipment,field,'??????????? ???????????? ????????.')
-        if 'quantity' in equipment and type(equipment['quantity']) is not int: emit('INVALID_TYPE','ERROR','office_equipment',equipment,'quantity','????????? ????? ?????.')
+            if field not in equipment or equipment[field] is None: emit('MISSING_FIELD','ERROR','office_equipment',equipment,field,'Отсутствует обязательное значение.')
+        if 'quantity' in equipment and type(equipment['quantity']) is not int: emit('INVALID_TYPE','ERROR','office_equipment',equipment,'quantity','Ожидается целое число.')
         for field, lo, hi in [('quantity',0,None),('power_kw',0,None),('avg_hours_per_day',0,24),('heat_emission_ratio',0,1)]:
             if field in equipment: check_numeric(equipment,'office_equipment',field,lo=lo,hi=hi)
 
@@ -201,9 +201,9 @@ def validate_dataset(dataset, *, config=None):
             emit('UNKNOWN_OFFICE', 'ERROR', 'meters', meter, 'office_id', 'Отделение счётчика не найдено.')
         code = code_for(meter)
         if sections['resource_types'] is not None and 'resource_type_id' in meter and (not _id(meter['resource_type_id']) or meter['resource_type_id'] not in resource_map):
-            emit('UNKNOWN_RESOURCE_ID','ERROR','meters',meter,'resource_type_id','????????????? ??????? ?? ?????? ? ???????????.')
+            emit('UNKNOWN_RESOURCE_ID','ERROR','meters',meter,'resource_type_id','Идентификатор ресурса не найден в справочнике.')
         if _id(meter.get('resource_type_id')) and meter['resource_type_id'] in resource_codes and meter.get('resource_code') and code != resource_codes[meter['resource_type_id']]:
-            emit('RESOURCE_ID_MISMATCH','ERROR','meters',meter,'resource_type_id','????????????? ??????? ?? ????????????? ????.')
+            emit('RESOURCE_ID_MISMATCH','ERROR','meters',meter,'resource_type_id','Идентификатор ресурса не соответствует коду.')
         if code not in valid_codes: emit('UNKNOWN_RESOURCE','ERROR','meters',meter,'resource_code','Неизвестный ресурс счётчика.')
         if meter.get('unit') is not None and code in units and meter['unit'] != units[code]:
             emit('INVALID_UNIT','ERROR','meters',meter,'unit','Единица не соответствует ресурсу.')
@@ -215,11 +215,11 @@ def validate_dataset(dataset, *, config=None):
         if not isinstance(tariff, dict): continue
         code = code_for(tariff)
         if sections['resource_types'] is not None and 'resource_type_id' in tariff and (not _id(tariff['resource_type_id']) or tariff['resource_type_id'] not in resource_map):
-            emit('UNKNOWN_RESOURCE_ID','ERROR','tariffs',tariff,'resource_type_id','????????????? ??????? ?? ?????? ? ???????????.')
+            emit('UNKNOWN_RESOURCE_ID','ERROR','tariffs',tariff,'resource_type_id','Идентификатор ресурса не найден в справочнике.')
         if sections['regions'] is not None and (not _id(tariff.get('region_id')) or tariff.get('region_id') not in region_map):
             emit('UNKNOWN_REGION','ERROR','tariffs',tariff,'region_id','Регион тарифа не найден.')
         if _id(tariff.get('resource_type_id')) and tariff['resource_type_id'] in resource_codes and tariff.get('resource_code') and code != resource_codes[tariff['resource_type_id']]:
-            emit('RESOURCE_ID_MISMATCH','ERROR','tariffs',tariff,'resource_type_id','????????????? ??????? ?? ????????????? ????.')
+            emit('RESOURCE_ID_MISMATCH','ERROR','tariffs',tariff,'resource_type_id','Идентификатор ресурса не соответствует коду.')
         if code not in valid_codes:
             emit('UNKNOWN_RESOURCE','ERROR','tariffs',tariff,'resource_code','Неизвестный ресурс тарифа.')
         price_valid = check_numeric(tariff,'tariffs','price_per_unit_rub',lo=0,required=True)
@@ -254,9 +254,9 @@ def validate_dataset(dataset, *, config=None):
             emit('UNKNOWN_RESOURCE','ERROR','meter_readings',row,'resource_code','Неизвестный ресурс показания.',i)
         resource_id = row.get('resource_type_id')
         if sections['resource_types'] is not None and 'resource_type_id' in row and (not _id(resource_id) or resource_id not in resource_map):
-            emit('UNKNOWN_RESOURCE_ID','ERROR','meter_readings',row,'resource_type_id','????????????? ??????? ?? ?????? ? ???????????.',i)
+            emit('UNKNOWN_RESOURCE_ID','ERROR','meter_readings',row,'resource_type_id','Идентификатор ресурса не найден в справочнике.',i)
         if _id(resource_id) and resource_id in resource_codes and row.get('resource_code') and code != resource_codes[resource_id]:
-            emit('RESOURCE_ID_MISMATCH','ERROR','meter_readings',row,'resource_type_id','????????????? ??????? ?? ????????????? ????.',i)
+            emit('RESOURCE_ID_MISMATCH','ERROR','meter_readings',row,'resource_type_id','Идентификатор ресурса не соответствует коду.',i)
         if meter is not None:
             if row.get('office_id') != meter.get('office_id'):
                 emit('METER_OFFICE_MISMATCH','ERROR','meter_readings',row,'office_id','Отделение не совпадает с отделением счётчика.',i)
@@ -270,21 +270,21 @@ def validate_dataset(dataset, *, config=None):
                 if not isinstance(row['created_at'], str): raise ValueError
                 datetime.fromisoformat(row['created_at'].replace('Z', '+00:00'))
             except ValueError:
-                emit('INVALID_DATE','ERROR','meter_readings',row,'created_at','???????????? ???? ? ????? ??????.',i)
+                emit('INVALID_DATE','ERROR','meter_readings',row,'created_at','Некорректная дата и время записи.',i)
         period = month_number(row.get('period'))
         if expected is not None and period is not None and not month_number(expected[0]) <= period <= month_number(expected[-1]):
-            emit('PERIOD_OUTSIDE_EXPECTED','WARNING','meter_readings',row,'period','????????? ????????? ??? ????????? ?????????.',i)
+            emit('PERIOD_OUTSIDE_EXPECTED','WARNING','meter_readings',row,'period','Показание находится вне ожидаемого диапазона.',i)
         if declared_numbers is not None and period is not None and period not in declared_numbers:
-            emit('PERIOD_OUTSIDE_DECLARED','WARNING','meter_readings',row,'period','????? ????????? ??????????? ? ???????? ????????.',i)
+            emit('PERIOD_OUTSIDE_DECLARED','WARNING','meter_readings',row,'period','Месяц показания отсутствует в перечне периодов.',i)
         if meter is not None and period is not None:
             installed = _date(meter.get('installed_at'))
             if installed is not None and period < installed.year*12+installed.month-1:
-                emit('READING_BEFORE_INSTALLATION','ERROR','meter_readings',row,'period','????????? ???????????? ????????? ????????.',i)
+                emit('READING_BEFORE_INSTALLATION','ERROR','meter_readings',row,'period','Показание предшествует установке счётчика.',i)
         if period is None: emit('INVALID_PERIOD','ERROR','meter_readings',row,'period','Ожидается календарный месяц YYYY-MM.',i)
         if row.get('consumption') is not None: check_numeric(row,'meter_readings','consumption',lo=0,index=i)
         if 'reading_value' in row and row['reading_value'] is not None: check_numeric(row,'meter_readings','reading_value',lo=0,index=i)
         else: unavailable.add('reading_value: проверка накопительных показаний недоступна для части записей')
-        if sections['meters'] is not None and row.get('cost_rub') is None: emit('MISSING_FIELD','ERROR','meter_readings',row,'cost_rub','??????????? ?????????.',i)
+        if sections['meters'] is not None and row.get('cost_rub') is None: emit('MISSING_FIELD','ERROR','meter_readings',row,'cost_rub','Отсутствует стоимость.',i)
         if 'night_share_pct' in row and row['night_share_pct'] is not None: check_numeric(row,'meter_readings','night_share_pct',lo=0,hi=100,index=i)
         if 'cost_rub' in row and row['cost_rub'] is not None: check_numeric(row,'meter_readings','cost_rub',lo=0,index=i)
         for field in ('outdoor_temp_c','indoor_temp_c','equipment_heat_kw','monthly_visitors'):
@@ -321,7 +321,7 @@ def validate_dataset(dataset, *, config=None):
     for key, indices in groups.items():
         if len(indices) < 2: continue
         if key[0] == 'reduced':
-            unavailable.add('duplicates: ??????????? office/resource/period ????? ?????????? ? ?????? ?????????')
+            unavailable.add('duplicates: дублирование office/resource/period может относиться к разным счётчикам')
             continue
         copies=[{k:v for k,v in readings[j].items() if k not in ignored} for j in indices]
         identical=all(item == copies[0] for item in copies[1:])
@@ -343,7 +343,7 @@ def validate_dataset(dataset, *, config=None):
         for meter_id in meter_map:
             if ('meter', meter_id) not in presence:
                 if expected is not None: presence[('meter', meter_id)] = {}
-                else: unavailable.add('empty_meter: ???????? ??? ????????? ?????? ????????? ??? ?????????? ?????????')
+                else: unavailable.add('empty_meter: счётчики без показаний нельзя проверить без ожидаемого диапазона')
     expected_count = 0
     present_count = 0
     for series_key, months_present in presence.items():
@@ -363,7 +363,7 @@ def validate_dataset(dataset, *, config=None):
         present_count += sum(start <= n <= end for n in months_present)
         exemplar = readings[months_present[min(months_present)][0]] if months_present else meter_map[series_key[1]]
         for n in missing:
-            emit('MISSING_MONTH','WARNING','meter_readings',exemplar,'period','??? ????????? ?? ????????? ?????.',None,period=_period_text(n),entity_id=None,meter_id=series_key[1] if series_key[0]=='meter' else exemplar.get('meter_id'))
+            emit('MISSING_MONTH','WARNING','meter_readings',exemplar,'period','Нет показания за ожидаемый месяц.',None,period=_period_text(n),entity_id=None,meter_id=series_key[1] if series_key[0]=='meter' else exemplar.get('meter_id'))
         if not entries:
             continue
         if minimum is not None and len(entries)<minimum:

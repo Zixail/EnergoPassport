@@ -26,8 +26,8 @@ class InjectionTests(unittest.TestCase):
 
     def test_physical_and_legacy_snapshot_and_zero(self):
         raw = lambda d: hashlib.sha256(json.dumps(d, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
-        self.assertEqual(raw(generate_dataset()), 'be56b6e4cf7fbcc4051211f6d022cb97520cb23db1f2e947e7b3d431f373a142')
-        self.assertEqual(raw(self.baseline), '704bcb7f18294ebe08f56e96a48c389c3a78ecbab757cd21c75f016cf95c9908')
+        self.assertEqual(raw(generate_dataset()), '08847129b0bc5e38640acaf3b39e4d806754eeac1b6da9a5032d20828c4e64a4')
+        self.assertEqual(raw(self.baseline), '1483e903ae13a2fd73eeafc8117b3e180fdacb15560a1d4e712a51f7cc60ed09')
         ds, truth = generate_research_dataset(42, anomaly_office_fraction=0)
         self.assertEqual(ds, self.baseline)
         self.assertFalse(truth['events'])

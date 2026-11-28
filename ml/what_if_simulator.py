@@ -162,7 +162,11 @@ def simulate_measures(
 
     for off in offices:
         oid = int(off["id"])
-        off_costs = costs_lookup.get(oid, {}) if isinstance(annual_costs_by_office, dict) else _estimate_default_annual_costs(off)
+        off_costs = (
+            costs_lookup[oid]
+            if (isinstance(annual_costs_by_office, dict) and oid in costs_lookup)
+            else _estimate_default_annual_costs(off)
+        )
 
         # Собираем индивидуальные доли экономии по ресурсам для мультипликативной свёртки
         per_res_fracs: dict[str, list[tuple[str, float]]] = {}

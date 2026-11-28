@@ -123,6 +123,18 @@ def test_full_api_smoke_contract():
         assert r_what_if.status_code == 200
         assert r_what_if.json()["annual_saving_rub"] > 0
 
+        r_ml_diag = client.get("/api/v1/analytics/ml-diagnostics")
+        assert r_ml_diag.status_code == 200
+        assert r_ml_diag.json()["profile"] == "summary"
+        assert r_ml_diag.json()["module_status"]["data_quality"]["status"] == "ok"
+        assert r_ml_diag.json()["module_status"]["statistical_detector"]["status"] == "ok"
+        assert r_ml_diag.json()["module_status"]["recommendations"]["status"] == "ok"
+
+        r_ml_office = client.get(f"/api/v1/analytics/ml-diagnostics?office_id={first_office_id}")
+        assert r_ml_office.status_code == 200
+        assert r_ml_office.json()["profile"] == "office"
+        assert r_ml_office.json()["office_status"] == "available"
+
         # 6. Журнал ТО и No-Code справочники
         r_maint = client.get("/api/v1/maintenance")
         assert r_maint.status_code == 200

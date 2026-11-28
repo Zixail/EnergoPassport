@@ -1083,11 +1083,14 @@ def run_anomaly_detection(db: Session) -> int:
         readings_payload: list[dict[str, Any]] = []
         for o in offices:
             for r in o.readings:
+                rt_obj = res_by_id.get(r.resource_type_id)
                 r_item: dict[str, Any] = {
                     "id": r.id,
+                    "meter_id": r.meter_id,
                     "office_id": r.office_id,
                     "resource_type_id": r.resource_type_id,
-                    "resource_code": res_by_id[r.resource_type_id].code if r.resource_type_id in res_by_id else "",
+                    "resource_code": rt_obj.code if rt_obj else "",
+                    "unit": rt_obj.unit if rt_obj else "",
                     "period": r.period,
                     "reading_value": float(r.reading_value) if r.reading_value is not None else 0.0,
                     "consumption": float(r.consumption) if r.consumption is not None else 0.0,
@@ -1112,11 +1115,13 @@ def run_anomaly_detection(db: Session) -> int:
                 if tf is not None:
                     tariffs_payload.append(
                         {
+                            "id": tf.id,
                             "region_id": tf.region_id,
                             "resource_type_id": tf.resource_type_id,
                             "resource_code": rt.code,
                             "price_per_unit_rub": float(tf.price_per_unit_rub) if tf.price_per_unit_rub is not None else 0.0,
-                            "valid_from": tf.valid_from or "2026-01-01",
+                            "night_price_rub": float(tf.night_price_rub) if tf.night_price_rub is not None else None,
+                            "valid_from": tf.valid_from or "2025-01-01",
                         }
                     )
 
@@ -2317,3 +2322,211 @@ def build_anomaly_act_xlsx(db: Session, anomaly: Anomaly) -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+_ML_IFOREST_BUNDLE_INITIALIZED = False
+_ML_IFOREST_BUNDLE: dict[str, Any] | None = None
+_ML_PIPELINE_CACHE_KEY: tuple[int, int, int, int, int] | None = None
+_ML_PIPELINE_CACHE_RESULT: dict[str, Any] | None = None
+
+
+def _get_trusted_isolation_forest_bundle() -> dict[str, Any] | None:
+    """Обучает и кеширует в памяти доверенный bundle ресурсного Isolation Forest по синтетическому эталону."""
+    global _ML_IFOREST_BUNDLE_INITIALIZED, _ML_IFOREST_BUNDLE
+    if _ML_IFOREST_BUNDLE_INITIALIZED:
+        return _ML_IFOREST_BUNDLE
+    _ML_IFOREST_BUNDLE_INITIALIZED = True
+    try:
+        from data.generate_seed import generate_dataset  # type: ignore
+        from ml.data_quality import validate_dataset  # type: ignore
+        from ml.feature_engineering import build_features  # type: ignore
+        from ml.isolation_forest_detector import fit_isolation_forest  # type: ignore
+
+        train_ds = generate_dataset(
+            777,
+            office_count=30,
+            months=24,
+            end_period="2024-11",
+            consumption_model="physical",
+        )
+        quality = validate_dataset(train_ds, config={"deduplicate_identical": True})
+        features = build_features(train_ds, quality_report=quality)
+        _ML_IFOREST_BUNDLE = fit_isolation_forest(features)
+    except Exception as exc:
+        logger.info("Ресурсный Isolation Forest недоступен в текущем окружении (%s)", type(exc).__name__)
+        _ML_IFOREST_BUNDLE = None
+    return _ML_IFOREST_BUNDLE
+
+
+def build_ml_dataset_from_db(db: Session) -> dict[str, list[dict[str, Any]]]:
+    """Собирает полный контракт dataset из таблиц БД для ml.integration_pipeline.analyze_dataset."""
+    regions = list(db.scalars(select(Region).order_by(Region.id)).all())
+    res_types = list(db.scalars(select(ResourceType).order_by(ResourceType.id)).all())
+    res_by_id = {rt.id: rt for rt in res_types}
+    offices = load_offices_with_relations(db)
+    tariffs = list(db.scalars(select(Tariff).order_by(Tariff.id)).all())
+
+    regions_out = [
+        {
+            "id": reg.id,
+            "code": reg.code,
+            "name": reg.name,
+            "macroregion": reg.macroregion,
+            "ufps_name": reg.ufps_name,
+            "climate_zone": reg.climate_zone,
+            "base_indoor_temp_c": float(reg.base_indoor_temp_c),
+            "heating_season_days": int(reg.heating_season_days),
+        }
+        for reg in regions
+    ]
+    res_out = [
+        {
+            "id": rt.id,
+            "code": rt.code,
+            "name": rt.name,
+            "unit": rt.unit,
+            "is_custom": bool(rt.is_custom),
+        }
+        for rt in res_types
+    ]
+    offices_out: list[dict[str, Any]] = []
+    equip_out: list[dict[str, Any]] = []
+    meters_out: list[dict[str, Any]] = []
+    readings_out: list[dict[str, Any]] = []
+
+    for off in offices:
+        off_dict: dict[str, Any] = {
+            "id": off.id,
+            "postal_code": off.postal_code,
+            "name": off.name,
+            "region_id": off.region_id,
+            "office_type": off.office_type,
+            "ownership_type": off.ownership_type,
+            "area_sqm": float(off.area_sqm),
+            "ceiling_height_m": float(off.ceiling_height_m) if off.ceiling_height_m is not None else None,
+            "floors_total": int(off.floors_total) if off.floors_total is not None else None,
+            "floor_num": int(off.floor_num) if off.floor_num is not None else None,
+            "wall_material": off.wall_material,
+            "window_type": off.window_type,
+            "has_cold_extension": bool(off.has_cold_extension),
+            "heating_source": off.heating_source,
+            "has_weather_automation": bool(off.has_weather_automation),
+            "work_hours_per_week": float(off.work_hours_per_week) if off.work_hours_per_week is not None else None,
+            "staff_count": int(off.staff_count) if off.staff_count is not None else None,
+            "monthly_visitors": int(off.monthly_visitors) if off.monthly_visitors is not None else None,
+        }
+        offices_out.append(off_dict)
+
+        for eq in off.equipment:
+            equip_out.append(
+                {
+                    "id": eq.id,
+                    "office_id": eq.office_id,
+                    "category": eq.category,
+                    "name": eq.name,
+                    "quantity": int(eq.quantity),
+                    "power_kw": float(eq.power_kw),
+                    "avg_hours_per_day": float(eq.avg_hours_per_day),
+                    "heat_emission_ratio": float(eq.heat_emission_ratio),
+                    "condition_status": eq.condition_status,
+                }
+            )
+
+        for m in off.meters:
+            rt = res_by_id.get(m.resource_type_id)
+            meters_out.append(
+                {
+                    "id": m.id,
+                    "office_id": m.office_id,
+                    "resource_type_id": m.resource_type_id,
+                    "resource_code": rt.code if rt else None,
+                    "unit": rt.unit if rt else None,
+                    "serial_number": m.serial_number,
+                    "installed_at": m.installed_at,
+                    "next_verification_date": m.next_verification_date,
+                    "is_active": bool(m.is_active),
+                }
+            )
+
+        for r in off.readings:
+            rt = res_by_id.get(r.resource_type_id)
+            readings_out.append(
+                {
+                    "id": r.id,
+                    "meter_id": r.meter_id,
+                    "office_id": r.office_id,
+                    "resource_type_id": r.resource_type_id,
+                    "resource_code": rt.code if rt else None,
+                    "unit": rt.unit if rt else None,
+                    "period": r.period,
+                    "reading_value": float(r.reading_value) if r.reading_value is not None else None,
+                    "consumption": float(r.consumption) if r.consumption is not None else None,
+                    "night_share_pct": float(r.night_share_pct) if r.night_share_pct is not None else None,
+                    "outdoor_temp_c": float(r.outdoor_temp_c) if r.outdoor_temp_c is not None else None,
+                    "indoor_temp_c": float(r.indoor_temp_c) if r.indoor_temp_c is not None else None,
+                    "supply_temp_c": float(r.supply_temp_c) if r.supply_temp_c is not None else None,
+                    "return_temp_c": float(r.return_temp_c) if r.return_temp_c is not None else None,
+                    "cost_rub": float(r.cost_rub) if r.cost_rub is not None else None,
+                }
+            )
+
+    tariffs_out = [
+        {
+            "id": tf.id,
+            "region_id": tf.region_id,
+            "resource_type_id": tf.resource_type_id,
+            "resource_code": res_by_id[tf.resource_type_id].code if tf.resource_type_id in res_by_id else None,
+            "price_per_unit_rub": float(tf.price_per_unit_rub),
+            "night_price_rub": float(tf.night_price_rub) if tf.night_price_rub is not None else None,
+            "valid_from": tf.valid_from,
+        }
+        for tf in tariffs
+    ]
+
+    return {
+        "regions": regions_out,
+        "resource_types": res_out,
+        "post_offices": offices_out,
+        "office_equipment": equip_out,
+        "meters": meters_out,
+        "meter_readings": readings_out,
+        "tariffs": tariffs_out,
+    }
+
+
+def get_ml_pipeline_diagnostics(db: Session, office_id: int | None = None) -> dict[str, Any]:
+    """Возвращает профиль summary или office единого ML-конвейера (Data Quality, Statistical, IF, R01..R12)."""
+    global _ML_PIPELINE_CACHE_KEY, _ML_PIPELINE_CACHE_RESULT
+
+    if office_id is not None:
+        exists = db.scalar(select(PostOffice.id).where(PostOffice.id == office_id))
+        if exists is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Отделение не найдено.")
+
+    dataset = build_ml_dataset_from_db(db)
+    readings = dataset["meter_readings"]
+    max_reading_id = max((int(r["id"]) for r in readings if r.get("id") is not None), default=0)
+    checksum_cons = int(round(sum(float(r.get("consumption") or 0.0) for r in readings) * 100))
+    cache_key = (
+        len(dataset["post_offices"]),
+        len(readings),
+        max_reading_id,
+        checksum_cons,
+        len(dataset["tariffs"]),
+    )
+
+    from ml.integration_pipeline import analyze_dataset  # type: ignore
+    from ml.result_views import build_result_view  # type: ignore
+
+    if _ML_PIPELINE_CACHE_KEY != cache_key or _ML_PIPELINE_CACHE_RESULT is None:
+        bundle = _get_trusted_isolation_forest_bundle()
+        _ML_PIPELINE_CACHE_RESULT = analyze_dataset(
+            dataset,
+            isolation_forest_bundle=bundle,
+            config={"isolation_forest": {"mode": "directional"}},
+        )
+        _ML_PIPELINE_CACHE_KEY = cache_key
+
+    if office_id is not None:
+        return build_result_view(_ML_PIPELINE_CACHE_RESULT, profile="office", office_id=office_id)
+    return build_result_view(_ML_PIPELINE_CACHE_RESULT, profile="summary")

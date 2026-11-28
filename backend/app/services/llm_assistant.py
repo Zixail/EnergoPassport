@@ -23,6 +23,7 @@ from app.services.analytics_engine import (
     compute_internal_heat_gain_kw,
     compute_office_metrics,
     find_cohort_peers,
+    get_ml_pipeline_diagnostics,
     run_what_if_simulation,
 )
 
@@ -605,6 +606,19 @@ def build_energy_context(
             region_id=None,
             has_offices=True,
         )
+        ml_recs_ctx: list[dict[str, Any]] = []
+        try:
+            ml_view = get_ml_pipeline_diagnostics(db, office_id=target_office.id)
+            for rec in (ml_view.get("recommendations") or [])[:5]:
+                if rec.get("applicability_status") in ("applicable", "requires_verification"):
+                    ml_recs_ctx.append(
+                        {
+                            "title": rec.get("title"),
+                            "required_checks": (rec.get("required_checks") or [])[:2],
+                        }
+                    )
+        except Exception:
+            pass
         focus_office_ctx = {
             "id": target_office.id,
             "postal_code": target_office.postal_code,
@@ -638,6 +652,7 @@ def build_energy_context(
             "anomalies": office_anomalies_ctx,
             "maintenance_tasks": tasks_ctx,
             "saving_measures_rub": office_saving_ctx,
+            "ml_audit_recommendations": ml_recs_ctx,
         }
 
     region_name = None

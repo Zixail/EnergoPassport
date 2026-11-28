@@ -34,6 +34,7 @@ from app.services.analytics_engine import (
     build_twin_benchmark,
     compute_hdd_month,
     compute_network_hierarchy_summary,
+    get_ml_pipeline_diagnostics,
     load_offices_with_relations,
     run_what_if_simulation,
 )
@@ -547,3 +548,13 @@ def simulate_what_if(
     _actor: ActorContext = Depends(get_current_actor),
 ) -> WhatIfResponse:
     return run_what_if_simulation(db, payload)
+
+
+@router.get("/ml-diagnostics", response_model=dict[str, object])
+def get_ml_diagnostics(
+    office_id: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+    _actor: ActorContext = Depends(get_current_actor),
+) -> dict[str, object]:
+    """Профиль сводной или объектной диагностики ML-конвейера (Data Quality, Statistical, IF, R01..R12)."""
+    return get_ml_pipeline_diagnostics(db, office_id=office_id)

@@ -710,6 +710,33 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
 
+  /analytics/ml-diagnostics:
+    get:
+      summary: Профиль диагностики единого ML-конвейера (Data Quality, статистический детектор, ресурсный Isolation Forest, аудит R01..R12)
+      tags: [Analytics & Economy]
+      parameters:
+        - name: office_id
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Профиль summary (по сети) или office (по выбранному ОПС)
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404":
+          description: Отделение не найдено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
   /maintenance:
     get:
       summary: Календарь и журнал работ (уборки, плановое ТО, поверки приборов учёта, ремонты)

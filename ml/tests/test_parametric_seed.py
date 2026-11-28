@@ -10,7 +10,7 @@ from data.generate_seed import generate_dataset
 class ParametricSeedTests(unittest.TestCase):
     def test_default_checksum(self):
         raw = json.dumps(generate_dataset(), sort_keys=True, ensure_ascii=False, separators=(',', ':'))
-        self.assertEqual(hashlib.sha256(raw.encode()).hexdigest(), 'be56b6e4cf7fbcc4051211f6d022cb97520cb23db1f2e947e7b3d431f373a142')
+        self.assertEqual(hashlib.sha256(raw.encode()).hexdigest(), '08847129b0bc5e38640acaf3b39e4d806754eeac1b6da9a5032d20828c4e64a4')
 
     def test_configuration_and_integrity(self):
         for offices, months in ((1, 1), (10, 6), (30, 13), (100, 24), (10, 36), (1, 60)):

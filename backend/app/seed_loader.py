@@ -530,7 +530,7 @@ def _load_dataset_into_db(
                 resource_type_id=rt.id,
                 price_per_unit_rub=float(t_raw.get("price_per_unit_rub", DEFAULT_TARIFF_PRICES.get(rcode, 7.0))),
                 night_price_rub=float(t_raw["night_price_rub"]) if t_raw.get("night_price_rub") is not None else None,
-                valid_from=str(t_raw.get("valid_from", "2026-01-01")),
+                valid_from=str(t_raw.get("valid_from", "2025-01-01")),
             )
             db.add(tf)
             db.flush()
@@ -549,7 +549,7 @@ def _load_dataset_into_db(
                     resource_type_id=rt.id,
                     price_per_unit_rub=day_price,
                     night_price_rub=night_price,
-                    valid_from="2026-01-01",
+                    valid_from="2025-01-01",
                 )
                 db.add(tf)
                 db.flush()
