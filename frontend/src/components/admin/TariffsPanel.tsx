@@ -149,7 +149,12 @@ function TariffModal({
   );
 }
 
-/** Тарифы регионов: по ним бэкенд считает стоимость показаний. */
+function shortTariffResource(name: string): string {
+  return name
+    .replace('Холодное водоснабжение (ХВС)', 'Холодная вода (ХВС)')
+    .replace('Горячее водоснабжение (ГВС)', 'Горячая вода (ГВС)')
+    .replace('Тепловая энергия (отопление)', 'Тепловая энергия');
+}
 export function TariffsPanel() {
   const { can } = useRole();
   const canRead = can('tariff:read');
@@ -232,21 +237,21 @@ export function TariffsPanel() {
                   <th className="py-2 pr-3">Ресурс</th>
                   <th className="py-2 pr-3">Цена</th>
                   <th className="py-2 pr-3">Ночь</th>
-                  <th className="py-2 pr-3">Действует с</th>
-                  <th className="py-2" aria-label="Действия" />
+                  <th className="py-2 pr-2">Действует с</th>
+                  {canManage && <th className="w-10 py-2 text-right">Изм.</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {rows.map((t) => (
                   <tr key={t.id}>
-                    <td className="py-2 pr-3 font-medium">{t.resource_name}</td>
-                    <td className="whitespace-nowrap py-2 pr-3 font-semibold">
+                    <td className="whitespace-nowrap py-2.5 pr-3 font-medium">{shortTariffResource(t.resource_name)}</td>
+                    <td className="whitespace-nowrap py-2.5 pr-3 font-semibold tabular-nums">
                       {formatNumber(t.price_per_unit_rub, 2)}{'\u00A0'}₽/{t.unit}
                     </td>
-                    <td className="whitespace-nowrap py-2 pr-3">
+                    <td className="whitespace-nowrap py-2.5 pr-3 tabular-nums">
                       {t.night_price_rub == null ? '—' : `${formatNumber(t.night_price_rub, 2)}\u00A0₽/${t.unit}`}
                     </td>
-                    <td className="whitespace-nowrap py-2 pr-3">
+                    <td className="whitespace-nowrap py-2.5 pr-2 tabular-nums">
                       {formatDate(t.valid_from)}
                       {currentIds.has(t.id) && (
                         <Badge tone="green" className="ml-1.5">
@@ -254,8 +259,8 @@ export function TariffsPanel() {
                         </Badge>
                       )}
                     </td>
-                    <td className="py-1 text-right">
-                      {canManage && (
+                    {canManage && (
+                      <td className="py-1 text-right">
                         <Button
                           variant="ghost"
                           size="sm"
@@ -263,8 +268,8 @@ export function TariffsPanel() {
                           icon={<Pencil className="h-3.5 w-3.5" />}
                           onClick={() => setEditing(t)}
                         />
-                      )}
-                    </td>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

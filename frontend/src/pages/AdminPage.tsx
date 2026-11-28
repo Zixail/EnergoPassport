@@ -64,13 +64,13 @@ export function AdminPage() {
       {/* Конструкторы нужны редко, поэтому свёрнуты и не отвлекают от тарифов и журнала */}
       <details className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <summary className="cursor-pointer text-sm font-semibold text-post-navy">
-          Дополнительно: справочники и пользовательские поля
+          Дополнительно: справочники и реквизиты карточек
         </summary>
         <div className="mt-4">
-          <h2 className="text-base font-semibold">Новые значения и поля без программиста</h2>
+          <h2 className="text-base font-semibold">Справочники и дополнительные поля</h2>
           <p className="mt-1 text-xs text-slate-500">
             Виды ресурсов ({dicts?.resource_types.length ?? 0}), элементы справочников (
-            {dicts?.items.length ?? 0}) и кастомные атрибуты ({dicts?.custom_fields.length ?? 0})
+            {dicts?.items.length ?? 0}) и дополнительные реквизиты ({dicts?.custom_fields.length ?? 0})
           </p>
 
           {canManage ? (
@@ -124,7 +124,7 @@ export function AdminPage() {
 
           <div className="mt-5 space-y-2">
             <div className="text-xs font-semibold uppercase text-slate-500">
-              Пользовательские параметры сущностей
+              Дополнительные поля карточек
             </div>
             {(dicts?.custom_fields ?? []).map((cf) => (
               <div
@@ -132,11 +132,11 @@ export function AdminPage() {
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs"
               >
                 <span>
-                  <b>{cf.field_label}</b> (<code>{cf.field_key}</code>)
-                  {cf.is_required && <span className="ml-1 text-rose-600">обязательное</span>}
+                  <b>{cf.field_label}</b>
+                  {cf.is_required && <span className="ml-1.5 text-rose-600">(обязательное)</span>}
                 </span>
                 <Badge tone="blue">
-                  {labelOf(CUSTOM_FIELD_ENTITY_LABELS, cf.entity_type)} •{' '}
+                  {labelOf(CUSTOM_FIELD_ENTITY_LABELS, cf.entity_type)} ·{' '}
                   {labelOf(CUSTOM_FIELD_TYPE_LABELS, cf.field_type)}
                 </Badge>
               </div>

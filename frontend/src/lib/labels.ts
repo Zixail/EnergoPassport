@@ -50,6 +50,14 @@ export const RESOURCE_LABELS: Record<string, string> = {
   gas: 'Газ',
 };
 
+export const RESOURCE_UNITS_SHORT: Record<string, string> = {
+  electricity: 'кВт·ч',
+  heat: 'Гкал',
+  cold_water: 'м³',
+  hot_water: 'м³',
+  gas: 'м³',
+};
+
 export const EQUIPMENT_CATEGORY_LABELS: Record<string, string> = {
   lighting: 'Освещение',
   it_server: 'ИТ-оборудование',
@@ -163,12 +171,20 @@ export const AUDIT_ENTITY_LABELS: Record<string, string> = {
 export const AUDIT_USER_LABELS: Record<string, string> = {
   sys_admin: 'Администратор системы',
   sysadmin_postcode: 'Администратор системы',
+  'sysadmin_postcode (демо)': 'Администратор системы (демо)',
   system_bootstrap: 'Система (автозагрузка)',
   seed_loader: 'Система (импорт 1С)',
+  system_seed: 'Система (импорт 1С)',
   eng_service: 'Инженер АХД / СБ / ИТ',
+  'eng_security_service (демо)': 'Служба эксплуатации / СБ / ИТ (демо)',
   reg_director_nw: 'Директор макрорегиона',
+  'macroregion_dir (демо)': 'Региональный менеджер (демо)',
   head_190013: 'Руководитель ОПС 190013',
+  'head_ops (демо)': 'Руководитель АХО/АХД (демо)',
   operator_190013: 'Оператор ОПС 190013',
+  'operator_ops (демо)': 'Сотрудник ОПС (демо)',
+  unknown_account: 'Неизвестная учётная запись',
+  anonymous: 'Неизвестная учётная запись',
 };
 
 export const OWNERSHIP_LABELS: Record<string, string> = {
@@ -176,10 +192,16 @@ export const OWNERSHIP_LABELS: Record<string, string> = {
   rented_mkd: 'Аренда / жилой МКД',
 };
 
-/** Пользовательские поля из демо-данных, для которых нет определения в справочнике. */
+/** Пользовательские поля из демо-данных, для которых может не быть определения в справочнике. */
 export const KNOWN_CUSTOM_FIELD_LABELS: Record<string, string> = {
   has_accessible_ramp: 'Пандус для маломобильных посетителей',
   tso_contract_number: 'Номер договора с ТСО',
+  uk_company_name: 'Управляющая компания / ТСО',
+  has_night_security_alarm: 'Постановка на ночную пультовую охрану',
+  inventory_number: 'Инвентарный номер ОС',
+  act_date: 'Дата акта выполненных работ',
+  install_year: 'Год ввода в эксплуатацию',
+  warranty_until: 'Гарантия на работы до',
 };
 
 export const READING_SOURCE_LABELS: Record<string, string> = {

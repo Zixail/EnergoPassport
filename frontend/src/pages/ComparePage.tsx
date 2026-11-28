@@ -25,7 +25,14 @@ import { OptionSelect } from '../components/ui/Controls';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { queryKeys, useOffices } from '../hooks/queries';
 import { errorMessage } from '../lib/errors';
-import { formatNumber, formatPeriod, formatPeriodShort, formatRub } from '../lib/format';
+import {
+  formatDecimal,
+  formatNumber,
+  formatPeriod,
+  formatPeriodDative,
+  formatPeriodShort,
+  formatRub,
+} from '../lib/format';
 import { RESOURCE_LABELS, labelOf } from '../lib/labels';
 
 const MAX_OFFICES = 4;
@@ -83,7 +90,12 @@ function MetricBars({
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} layout="vertical" margin={{ top: 0, right: 56, left: 0, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
-            <XAxis type="number" domain={[0, 'auto']} tick={{ fontSize: 11 }} />
+            <XAxis
+              type="number"
+              domain={[0, 'auto']}
+              tick={{ fontSize: 11 }}
+              tickFormatter={(val: number) => formatDecimal(val, digits)}
+            />
             <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={56} />
             <Tooltip formatter={(val: number) => [`${formatNumber(val, digits)} ${suffix}`, title]} />
             <Bar dataKey="value" radius={[0, 6, 6, 0]} barSize={18}>
@@ -167,9 +179,12 @@ export function ComparePage() {
       const lastYear = last ? map?.get(yearAgo(last)) : undefined;
       const pct = (a?: number, b?: number) =>
         a !== undefined && b !== undefined && b > 0 ? ((a - b) / b) * 100 : undefined;
+      const perSqm =
+        current !== undefined ? current / Math.max(1, office.area_sqm) : undefined;
       return {
         office,
         current,
+        perSqm,
         monthDelta: pct(current, previous),
         yearDelta: pct(current, lastYear),
       };
@@ -276,7 +291,7 @@ export function ComparePage() {
         <>
           <section className="border-t border-post-border pt-6">
             <CardTitle hint="Сравнение удельных показателей за последний месяц с данными">
-              Отделения рядом
+              Сопоставление удельных показателей
             </CardTitle>
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <MetricBars
@@ -286,8 +301,8 @@ export function ComparePage() {
                 data={bars((o) => o.heat_efficiency_score ?? 0)}
               />
               <MetricBars
-                title="Тепло, ккал на м² на градусо-сутки"
-                suffix="ккал/м²·ГСОП"
+                title="Тепло, Мкал на м²·ГСОП (10⁻³ Гкал)"
+                suffix="Мкал/(м²·ГСОП)"
                 digits={3}
                 data={bars((o) => o.specific_gcal_per_sqm_hdd)}
               />
@@ -326,10 +341,10 @@ export function ComparePage() {
                       <td className="py-2 pr-3">
                         <EfficiencyBadge value={o.efficiency_class} prefix="" />
                       </td>
-                      <td className="py-2 pr-3">{o.area_sqm} м²</td>
-                      <td className="py-2 pr-3">{formatNumber(o.monthly_visitors)}</td>
-                      <td className="py-2 pr-3 font-semibold">{formatRub(o.total_cost_month_rub)}</td>
-                      <td className="py-2">{o.active_anomalies_count}</td>
+                      <td className="py-2 pr-3 tabular-nums">{formatDecimal(o.area_sqm, 1)} м²</td>
+                      <td className="py-2 pr-3 tabular-nums">{formatNumber(o.monthly_visitors)}</td>
+                      <td className="py-2 pr-3 font-semibold tabular-nums">{formatRub(o.total_cost_month_rub)}</td>
+                      <td className="py-2 tabular-nums">{o.active_anomalies_count}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -339,7 +354,7 @@ export function ComparePage() {
 
           <section className="border-t border-post-border pt-6">
             <CardTitle
-              hint={`Удельный расход по месяцам${unit ? ` (${unit}/м²)` : ''}, чтобы отделения разной площади были сопоставимы`}
+              hint={`На графике показан удельный расход${unit ? ` (${unit}/м²)` : ''}, в таблице — удельный и суммарный за месяц`}
               actions={
                 <div className="w-44">
                   <OptionSelect
@@ -365,10 +380,20 @@ export function ComparePage() {
             ) : (
               <div className="h-72">
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                  <LineChart data={rows} margin={{ top: 8, right: 20, left: 0, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={14} />
-                    <YAxis domain={[0, 'auto']} tick={{ fontSize: 11 }} width={52} />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fontSize: 11 }}
+                      padding={{ left: 8, right: 12 }}
+                      minTickGap={14}
+                    />
+                    <YAxis
+                      domain={[0, 'auto']}
+                      tick={{ fontSize: 11 }}
+                      tickFormatter={(val: number) => formatDecimal(val, 3)}
+                      width={56}
+                    />
                     <Tooltip
                       formatter={(val: number, name: string) => [`${formatNumber(val, 3)} ${unit}/м²`, name]}
                     />
@@ -396,30 +421,45 @@ export function ComparePage() {
                   <thead className="border-b border-slate-200 uppercase text-slate-500">
                     <tr>
                       <th className="py-2 pr-3">ОПС</th>
-                      <th className="py-2 pr-3">{formatPeriod(periods.last)}</th>
-                      <th className="py-2 pr-3">К {periods.prevPeriod ? formatPeriod(periods.prevPeriod) : 'прошлому месяцу'}</th>
-                      <th className="py-2">К {formatPeriod(yearAgo(periods.last))}</th>
+                      <th className="py-2 pr-3">Удельно ({unit ? `${unit}/м²` : 'на м²'})</th>
+                      <th className="py-2 pr-3">Всего ({formatPeriod(periods.last)})</th>
+                      <th className="py-2 pr-3">
+                        К {periods.prevPeriod ? formatPeriodDative(periods.prevPeriod) : 'прошлому месяцу'}
+                      </th>
+                      {deltas.some((d) => d.yearDelta !== undefined) && (
+                        <th className="py-2">К {formatPeriodDative(yearAgo(periods.last))}</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {deltas.map(({ office, current, monthDelta, yearDelta }) => (
+                    {deltas.map(({ office, current, perSqm, monthDelta, yearDelta }) => (
                       <tr key={office.id}>
                         <td className="py-2 pr-3 font-semibold" style={{ color: colorOf(office.id) }}>
                           {shortName(office)}
                         </td>
-                        <td className="py-2 pr-3">
+                        <td className="py-2 pr-3 font-semibold tabular-nums">
+                          {perSqm === undefined ? '—' : `${formatNumber(perSqm, 3)} ${unit}/м²`}
+                        </td>
+                        <td className="py-2 pr-3 tabular-nums text-slate-600">
                           {current === undefined ? '—' : `${formatNumber(current, 1)} ${unit}`}
                         </td>
                         <td className="py-2 pr-3">
                           <DeltaCell value={monthDelta} />
                         </td>
-                        <td className="py-2">
-                          <DeltaCell value={yearDelta} emptyHint="нет данных за прошлый год" />
-                        </td>
+                        {deltas.some((d) => d.yearDelta !== undefined) && (
+                          <td className="py-2">
+                            <DeltaCell value={yearDelta} />
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
                 </table>
+                {deltas.every((d) => d.yearDelta === undefined) && (
+                  <p className="mt-2 text-[11px] text-post-metal">
+                    Сравнение к {formatPeriodDative(yearAgo(periods.last))} появится после загрузки архива показаний глубиной от 12 месяцев.
+                  </p>
+                )}
               </div>
             )}
           </section>

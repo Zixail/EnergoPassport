@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { TargetDepartment } from '../api/types';
 import { CompletenessPanel } from '../components/analytics/CompletenessPanel';
 import { RatingsPanel } from '../components/analytics/RatingsPanel';
@@ -124,7 +124,7 @@ export function OverviewPage() {
                 tone="green"
                 label="Потенциал экономии контура в год"
                 value={formatRub(saving)}
-                hint={`Вся сеть: ${formatRub(data?.potential_saving_year_rub)} · 30 000 ОПС: ${formatRub(data?.scaled_30k_saving_year_rub)}`}
+                hint={`Все контуры (${data?.offices_count ?? '—'} ОПС): ${formatRub(data?.potential_saving_year_rub)}`}
               />
             </div>
             <div className="xl:pl-6">
@@ -220,19 +220,29 @@ export function OverviewPage() {
         </div>
 
         <div className="lg:pl-8">
-          <CardTitle>Затраты контура по ресурсам, ₽ в месяц</CardTitle>
+          <CardTitle>Затраты контура по ресурсам за месяц</CardTitle>
           <div className="mt-4 h-64">
             {costRows.length ? (
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={costRows}>
+                <BarChart data={costRows} margin={{ top: 22, right: 12, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#EBECF5" vertical={false} />
                   <XAxis dataKey="label" interval={0} tick={{ fontSize: 12 }} />
-                  <YAxis tick={{ fontSize: 12 }} tickFormatter={(v: number) => formatNumber(v)} width={72} />
+                  <YAxis
+                    tick={{ fontSize: 11 }}
+                    tickFormatter={(v: number) => `${formatNumber(v)}\u00A0₽`}
+                    width={84}
+                  />
                   <Tooltip formatter={(val: number) => [formatRub(val), 'Затраты']} />
-                  <Bar dataKey="cost_rub" radius={[6, 6, 0, 0]} maxBarSize={88}>
+                  <Bar dataKey="cost_rub" radius={[6, 6, 0, 0]} maxBarSize={88} minPointSize={4}>
                     {costRows.map((row) => (
                       <Cell key={row.resource_code} fill="#1937FF" />
                     ))}
+                    <LabelList
+                      dataKey="cost_rub"
+                      position="top"
+                      formatter={(val: number) => formatRub(val)}
+                      style={{ fontSize: 11, fontWeight: 600, fill: '#252630' }}
+                    />
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>

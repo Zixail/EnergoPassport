@@ -1,5 +1,5 @@
 import type { FloorPlanZone, PostOfficeDetail } from '../../api/types';
-import { formatNumber } from '../../lib/format';
+import { formatDecimal, formatNumber } from '../../lib/format';
 
 const ZONE_STYLES: Record<string, { fill: string; stroke: string }> = {
   client_hall: { fill: '#dbeafe', stroke: '#3b82f6' },
@@ -55,8 +55,12 @@ export function FloorPlan({ office }: { office: PostOfficeDetail }) {
 
   if (zones.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">
-        Схема помещения для этого отделения не задана.
+      <div className="rounded-xl border border-dashed border-slate-300 bg-post-surface/50 p-6 text-center text-xs text-slate-600">
+        <div className="font-semibold text-post-black">Поэтажная экспликация зон ещё не загружена</div>
+        <p className="mt-1 text-post-metal">
+          В карточке из 1С указана только общая площадь ({formatDecimal(office.area_sqm, 1)} м², потолки{' '}
+          {formatDecimal(office.ceiling_height_m ?? 3, 1)} м). Разбивка на клиентский зал и подсобные зоны поступает при инвентаризации БТИ/АХД.
+        </p>
       </div>
     );
   }
@@ -119,7 +123,7 @@ export function FloorPlan({ office }: { office: PostOfficeDetail }) {
 
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500">
         <span>Всего по паспорту: {formatNumber(total, 1)} м²</span>
-        <span>Высота потолков: {office.ceiling_height_m ?? 3} м</span>
+        <span>Высота потолков: {formatDecimal(office.ceiling_height_m ?? 3, 1)} м</span>
         {office.has_cold_extension && !hasCurtain && (
           <span className="font-medium text-amber-700">
             Тамбур без тепловой завесы: возможные теплопотери

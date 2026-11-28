@@ -90,8 +90,10 @@ export function AnomaliesPage() {
           <div className="border-b border-post-border pb-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs text-post-metal">
-                Найдено инцидентов: <b className="text-post-black">{list.length}</b> · суммарный потенциал экономии{' '}
-                <b className="text-emerald-700">{formatRub(effect)}/год</b>
+                <span>Найдено инцидентов: </span>
+                <b className="text-post-black">{list.length}</b>
+                <span> · Потенциал экономии: </span>
+                <b className="text-emerald-700">{`${formatRub(effect)}/год`}</b>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {STATUSES.map((s) => (

@@ -1355,6 +1355,15 @@ def generate_dataset(seed: int = 42) -> dict[str, Any]:
                 unit_price = tariff_lookup[(office["region_id"], r_code)]
                 cost_rub = round(consumption * unit_price, 2)
 
+                reading_source = (
+                    "excel_import"
+                    if period < "2026-10"
+                    else (
+                        "excel_import"
+                        if idx % 3 == 0
+                        else ("ocr" if (idx % 5 == 0 and r_code == "electricity") else "manual")
+                    )
+                )
                 meter_readings.append(
                     {
                         "id": reading_id,
@@ -1372,7 +1381,7 @@ def generate_dataset(seed: int = 42) -> dict[str, Any]:
                         "equipment_heat_kw": eq_heat_kw,
                         "monthly_visitors": office["monthly_visitors"],
                         "cost_rub": cost_rub,
-                        "source": "excel_import" if period < "2026-10" else "manual",
+                        "source": reading_source,
                         "created_by": "system_seed",
                         "created_at": f"{period}-25T10:00:00Z",
                     }
@@ -1403,10 +1412,10 @@ def generate_dataset(seed: int = 42) -> dict[str, Any]:
                 "office_id": office["id"],
                 "postal_code": office["postal_code"],
                 "task_type": "cleaning",
-                "title": "Генеральная уборка клиентского зала и входной группы",
-                "contractor_name": "ООО «Чистый Город-Сервис» (синтетические данные)",
-                "scheduled_date": "2026-11-20",
-                "completed_date": "2026-11-20",
+                "title": "Плановая уборка клиентского зала и входной группы",
+                "contractor_name": "ООО «Сервис-Клининг Регион»",
+                "scheduled_date": f"2026-11-{10 + (idx % 12):02d}",
+                "completed_date": f"2026-11-{10 + (idx % 12):02d}",
                 "status": "done",
                 "cost_rub": round(office["area_sqm"] * 45.0, 0),
                 "linked_anomaly_id": None,
@@ -1417,63 +1426,93 @@ def generate_dataset(seed: int = 42) -> dict[str, Any]:
         task_id += 1
 
         if idx % 3 == 1:
+            planned_variants = [
+                ("Сезонная ревизия теплового узла и промывка грязевиков", "АО «ТеплоИнжиниринг»", "2026-12-03", 14500.0),
+                ("Проверка автоматики ВРУ и протяжка контактных соединений", "ООО «ЭнергоМонтаж-Сеть»", "2026-12-07", 9800.0),
+                ("Техобслуживание воздушно-тепловой завесы и доводчиков тамбура", "Служба эксплуатации УФПС", "2026-12-11", 7200.0),
+                ("Балансировка стояков отопления и контроль теплоизоляции ввода", "ООО «РегионТеплоСервис»", "2026-12-15", 12400.0),
+                ("Ревизия запорной арматуры ХВС и обратных клапанов узла учёта", "АХД филиала УФПС", "2026-12-19", 6400.0),
+            ]
+            p_title, p_contractor, p_date, p_cost = planned_variants[(idx // 3) % len(planned_variants)]
             maintenance_tasks.append(
                 {
                     "id": task_id,
                     "office_id": office["id"],
                     "postal_code": office["postal_code"],
                     "task_type": "maintenance",
-                    "title": "Сезонная ревизия теплового узла и промывка грязевиков",
-                    "contractor_name": "АО «ТеплоИнжиниринг-Тест» (синтетические данные)",
-                    "scheduled_date": "2026-12-05",
+                    "title": p_title,
+                    "contractor_name": p_contractor,
+                    "scheduled_date": p_date,
                     "completed_date": None,
                     "status": "planned",
-                    "cost_rub": 14500.0,
+                    "cost_rub": p_cost,
                     "linked_anomaly_id": None,
-                    "notes": "Подготовка к пиковым зимним нагрузкам",
+                    "notes": "Плановый график подготовки к зимним нагрузкам",
                     "custom_fields": {"warranty_until": "2027-05-01"},
                 }
             )
             task_id += 1
 
         if idx in (1, 8, 16):
+            overdue_spec = {
+                1: ("Метрологическая поверка теплосчётчика ИТП", "ФБУ «Мурманский ЦСМ»", "2026-11-11", 8200.0),
+                8: ("Государственная поверка трёхфазного счётчика электроэнергии", "ФБУ «Тест-С.-Петербург»", "2026-11-16", 6800.0),
+                16: ("Поверка расходомера подающего трубопровода узла учёта тепла", "ФБУ «Ростест-Москва»", "2026-11-21", 7500.0),
+            }
+            v_title, v_contractor, v_date, v_cost = overdue_spec[idx]
             maintenance_tasks.append(
                 {
                     "id": task_id,
                     "office_id": office["id"],
                     "postal_code": office["postal_code"],
                     "task_type": "verification",
-                    "title": f"Поверка коммерческого прибора учёта ОПС {office['postal_code']}",
-                    "contractor_name": "ФБУ «ЦСМ Регион-Тест» (синтетические данные)",
-                    "scheduled_date": "2026-11-15",
+                    "title": v_title,
+                    "contractor_name": v_contractor,
+                    "scheduled_date": v_date,
                     "completed_date": None,
                     "status": "overdue",
-                    "cost_rub": 6800.0,
+                    "cost_rub": v_cost,
                     "linked_anomaly_id": None,
-                    "notes": "Истёк межповерочный интервал — риск расчёта по нормативу!",
+                    "notes": "Истёк межповерочный интервал, требуется внеплановая поверка прибора учёта",
                     "custom_fields": {},
                 }
             )
             task_id += 1
 
         if anomaly_case in ("envelope_heat_loss", "water_leak", "overheat_open_windows"):
-            repair_titles = {
-                "envelope_heat_loss": "Уплотнение притворов деревянных окон и диагностика холодного тамбура",
-                "water_leak": "Аварийный ремонт запорной арматуры ХВС и ревизия санузла",
-                "overheat_open_windows": "Комиссионный замер перетопа с УК/ТСО и дросселирование шайбы",
+            repair_specs = {
+                "envelope_heat_loss": (
+                    "Уплотнение притворов деревянных окон и диагностика холодного тамбура",
+                    "Служба АХД макрорегиона",
+                    "2026-11-30",
+                    9500.0,
+                ),
+                "water_leak": (
+                    "Ремонт запорной арматуры ХВС и устранение утечки в санузле",
+                    "Аварийная бригада АХД",
+                    "2026-11-29",
+                    6500.0,
+                ),
+                "overheat_open_windows": (
+                    "Комиссионный замер перетопа с УК/ТСО и регулировка элеваторного узла",
+                    "Инженерная служба УФПС",
+                    "2026-12-01",
+                    8500.0,
+                ),
             }
+            r_title, r_contractor, r_date, r_cost = repair_specs[anomaly_case]
             maintenance_tasks.append(
                 {
                     "id": task_id,
                     "office_id": office["id"],
                     "postal_code": office["postal_code"],
                     "task_type": "repair",
-                    "title": repair_titles[anomaly_case],
-                    "contractor_name": "Служба АХД макрорегиона (синтетические данные)",
-                    "scheduled_date": "2026-11-28",
+                    "title": r_title,
+                    "contractor_name": r_contractor,
+                    "scheduled_date": r_date,
                     "completed_date": None,
                     "status": "planned",
-                    "cost_rub": 9500.0,
+                    "cost_rub": r_cost,
                     "linked_anomaly_id": None,
                     "notes": "Создано по сигналу системы энергомониторинга",
                     "custom_fields": {},

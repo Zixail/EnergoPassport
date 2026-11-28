@@ -10,7 +10,7 @@ import {
 } from '../../api/types';
 import { useCreateReading, useOffice, useOffices, useReadings } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
-import { formatNumber, formatPeriod, formatRub } from '../../lib/format';
+import { formatNumber, formatPeriod, formatPeriodAccusative, formatRub } from '../../lib/format';
 import { RESOURCE_LABELS, labelOf } from '../../lib/labels';
 import { PERIOD_RE, currentPeriod, nextPeriod, parseNumber } from '../../lib/periods';
 import { rolesFor } from '../../lib/permissions';
@@ -94,7 +94,7 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
       : undefined;
   const valueError =
     valueNum !== undefined && !replacement && prev && valueNum < prev.reading_value
-      ? `Показание меньше предыдущего (${formatNumber(prev.reading_value, 1)} за ${formatPeriod(prev.period)}). Если счётчик заменили, отметьте «Замена счётчика».`
+      ? `Показание меньше предыдущего (${formatNumber(prev.reading_value, 1)} за ${formatPeriodAccusative(prev.period)}). Если счётчик заменили, отметьте «Замена счётчика».`
       : null;
   // Правки и ввод задним числом бэкенд проверяет антифродом (AF-1)
   const isPastPeriod = latest !== undefined && effectivePeriod <= latest.period;
@@ -262,7 +262,7 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
               onChange={(e) => handleMeterChange(e.target.value)}
             />
           </Field>
-          <Field label="Период" required hint="Месяц показания, формат ГГГГ-ММ">
+          <Field label="Период" required hint="Отчётный месяц показаний">
             <Input
               type="month"
               required
@@ -281,7 +281,7 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
               step="any"
               min={0}
               required
-              placeholder={prev ? `больше ${formatNumber(prev.reading_value, 1)}` : 'Например, 14820.5'}
+              placeholder={prev ? `больше ${formatNumber(prev.reading_value, 1)}` : 'Например, 14820,5'}
               value={value}
               onChange={(e) => {
                 setValue(e.target.value);

@@ -29,19 +29,22 @@ export function CompletenessPanel({ overview }: { overview: NetworkOverview }) {
           const warn = branch.passport_completeness_pct < COMPLETENESS_MIN;
           return (
             <li key={branch.name} className="text-xs">
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-700">{branch.name}</span>
-                <b className={warn ? 'text-amber-700' : 'text-slate-800'}>
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="min-w-0 leading-snug text-slate-700">{branch.name}</span>
+                <b className={`shrink-0 tabular-nums ${warn ? 'text-amber-700' : 'text-slate-800'}`}>
                   {formatNumber(branch.passport_completeness_pct, 0)}%
                 </b>
               </div>
-              <div className="relative mt-1 h-2 rounded-full bg-slate-100" aria-hidden="true">
+              <div className="relative mt-1 h-2 rounded-full bg-slate-200/80" aria-hidden="true">
                 <div
                   className={`h-full rounded-full ${warn ? 'bg-amber-500' : 'bg-emerald-500'}`}
                   style={{ width: `${Math.min(100, branch.passport_completeness_pct)}%` }}
                 />
-                {/* Порог достоверности */}
-                <div className="absolute -top-0.5 h-3 w-px bg-slate-500" style={{ left: `${COMPLETENESS_MIN}%` }} />
+                {/* Порог достоверности 90% */}
+                <div
+                  className="absolute -top-1 h-4 w-0.5 rounded bg-slate-700"
+                  style={{ left: `${COMPLETENESS_MIN}%` }}
+                />
               </div>
             </li>
           );

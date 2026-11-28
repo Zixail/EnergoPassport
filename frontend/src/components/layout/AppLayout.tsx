@@ -74,7 +74,7 @@ export function AppLayout() {
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="rounded-[8px] p-2 text-post-black hover:bg-post-surface lg:hidden"
+                className="rounded-[8px] p-2 text-post-black hover:bg-post-surface md:hidden"
                 aria-label="Открыть навигацию"
               >
                 <Menu className="h-5 w-5" />
@@ -146,19 +146,19 @@ export function AppLayout() {
         <div className="mx-auto flex w-full max-w-[1440px] flex-1">
           {mobileMenuOpen && (
             <div
-              className="fixed inset-0 z-40 bg-slate-900/35 lg:hidden"
+              className="fixed inset-0 z-40 bg-slate-900/35 md:hidden"
               onClick={() => setMobileMenuOpen(false)}
             />
           )}
           <aside
             className={`${
               mobileMenuOpen ? 'block' : 'hidden'
-            } fixed inset-y-0 left-0 z-40 w-64 overflow-y-auto border-r border-post-border bg-[#FAFAFD] px-3 py-5 shadow-lg lg:static lg:z-auto lg:block lg:w-60 lg:shrink-0 lg:overflow-visible lg:shadow-none`}
+            } fixed inset-y-0 left-0 z-40 w-64 overflow-y-auto border-r border-post-border bg-[#FAFAFD] px-3 py-5 shadow-lg md:static md:z-auto md:block md:w-56 md:shrink-0 md:overflow-visible md:shadow-none lg:w-60`}
           >
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}
-              className="mb-2 ml-auto block rounded-lg p-1.5 text-post-metal hover:bg-post-surface lg:hidden"
+              className="mb-2 ml-auto block rounded-lg p-1.5 text-post-metal hover:bg-post-surface md:hidden"
               aria-label="Закрыть навигацию"
             >
               <X className="h-5 w-5" />
@@ -177,7 +177,7 @@ export function AppLayout() {
             </nav>
           </aside>
 
-          <main className="flex min-w-0 flex-1 flex-col p-3 pb-20 sm:p-6 sm:pb-20 lg:pb-6">
+          <main className="flex min-w-0 flex-1 flex-col p-3 pb-24 sm:p-6 sm:pb-24 md:pb-6">
             <div className="flex-1">
               <Suspense fallback={<Skeleton className="h-64" />}>
                 <Outlet />

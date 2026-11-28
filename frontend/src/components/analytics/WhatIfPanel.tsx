@@ -18,14 +18,14 @@ const WHAT_IF_MEASURES: Array<{ code: WhatIfMeasureCode; label: string }> = [
   { code: 'night_power_policy', label: 'Регламент ночного энергосбережения ИТ/АХД' },
 ];
 
-/** Калькулятор сценариев «Что если»: меры → CAPEX, экономия в ₽/год, окупаемость, масштаб сети. */
+/** Калькулятор сценариев «Что если»: меры → капитальные вложения, экономия в ₽/год, окупаемость. */
 export function WhatIfPanel() {
   const whatIf = useWhatIf();
   const [selectedMeasures, setSelectedMeasures] = useState<WhatIfMeasureCode[]>([
     'led_upgrade',
     'weather_automation',
   ]);
-  const [scaleSize, setScaleSize] = useState<number | undefined>(30000);
+  const [scaleSize, setScaleSize] = useState<number | undefined>(undefined);
   const [regionId, setRegionId] = useState(0);
   const [quickOnly, setQuickOnly] = useState(false);
   const regions = useRegions();
@@ -55,10 +55,10 @@ export function WhatIfPanel() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold">
-            Калькулятор сценариев «Что если» (1 ОПС → Регион → 30 000 ОПС)
+            Расчёт окупаемости энергосервисных мер («Что если»)
           </h2>
           <p className="text-xs text-slate-500">
-            Расчёт CAPEX, срока окупаемости и годовой экономии в рублях
+            Оценка капитальных вложений, срока окупаемости и годовой экономии в рублях
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -84,9 +84,9 @@ export function WhatIfPanel() {
             }}
             className="!w-auto !py-1.5 text-xs font-medium"
           >
-            <option value={0}>Без пересчёта на сеть</option>
-            <option value={1000}>Макрорегион (1 000 ОПС)</option>
-            <option value={30000}>Вся сеть Почты России (30 000 ОПС)</option>
+            <option value={0}>Только выбранные ОПС</option>
+            <option value={1000}>Грубая оценка на 1 000 ОПС</option>
+            <option value={30000}>Грубая оценка на 30 000 ОПС</option>
           </Select>
           <Button
             size="sm"
@@ -127,34 +127,54 @@ export function WhatIfPanel() {
       )}
 
       {result && (
-        <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-post-warm p-4 sm:grid-cols-4">
+        <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-post-warm p-4 sm:grid-cols-2 lg:grid-cols-4">
           <div>
-            <div className="text-xs text-slate-500">Вложения (CAPEX)</div>
-            <div className="text-base font-bold">{formatRub(result.total_capex_rub)}</div>
-          </div>
-          <div>
-            <div className="text-xs text-slate-500">Годовая экономия</div>
-            <div className="text-base font-bold text-emerald-700">{formatRub(result.annual_saving_rub)}</div>
-          </div>
-          <div>
-            <div className="text-xs text-slate-500">Окупаемость</div>
-            <div className="text-base font-bold">{formatNumber(result.payback_months, 1)} мес.</div>
+            <div className="text-xs text-slate-500">Капитальные вложения</div>
+            <div className="text-base font-bold tabular-nums">{formatRub(result.total_capex_rub)}</div>
           </div>
           <div>
             <div className="text-xs text-slate-500">
-              Экстраполяция (
-              {result.scaled_network_size ? formatNumber(result.scaled_network_size) : 'сеть'} ОПС)
+              Годовая экономия ({result.selected_offices_count}{'\u00A0'}ОПС)
             </div>
-            <div className="text-base font-bold text-post-blue">
-              {formatRub(result.scaled_annual_saving_rub)}/год
+            <div className="text-base font-bold tabular-nums text-emerald-700">
+              {formatRub(result.annual_saving_rub)}
             </div>
           </div>
+          <div>
+            <div className="text-xs text-slate-500">Срок окупаемости</div>
+            <div className="text-base font-bold tabular-nums">{formatNumber(result.payback_months, 1)} мес.</div>
+          </div>
+          {scaleSize ? (
+            <div>
+              <div className="text-xs text-slate-500">
+                Грубая оценка ({formatNumber(scaleSize)}{'\u00A0'}ОПС)
+              </div>
+              <div className="text-base font-bold tabular-nums text-post-blue">
+                ≈{'\u00A0'}
+                {formatRub(result.scaled_annual_saving_rub)}/год
+              </div>
+            </div>
+          ) : (
+            <div>
+              <div className="text-xs text-slate-500">Экономия в среднем за месяц</div>
+              <div className="text-base font-bold tabular-nums text-post-blue">
+                {formatRub(result.annual_saving_rub / 12)}/мес
+              </div>
+            </div>
+          )}
         </div>
+      )}
+
+      {result && scaleSize && (
+        <p className="mt-2 text-[11px] text-post-metal">
+          Оценка на {formatNumber(scaleSize)}{'\u00A0'}ОПС носит ориентировочный характер (пропорциональный пересчёт от выборки из{' '}
+          {result.selected_offices_count}{'\u00A0'}отделений).
+        </p>
       )}
 
       {!result && !whatIf.isError && (
         <p className="mt-4 rounded-xl border border-dashed border-slate-300 bg-post-surface px-4 py-3 text-xs text-slate-600">
-          Отметьте нужные энергосервисные мероприятия выше и нажмите <b>«Рассчитать эффект»</b>, чтобы увидеть объём вложений, срок окупаемости и пересчёт на масштаб сети Почты России.
+          Отметьте энергосервисные мероприятия выше и нажмите <b>«Рассчитать эффект»</b>, чтобы увидеть капитальные вложения, годовую экономию и срок окупаемости по паспортам выбранных ОПС.
         </p>
       )}
 

@@ -1,7 +1,7 @@
 import { AlarmClock, BellRing } from 'lucide-react';
 import type { MaintenanceTask } from '../../api/types';
 import { daysBetween, relativeDays, todayIso } from '../../lib/dates';
-import { formatDate } from '../../lib/format';
+import { cleanTaskTitle, formatDate } from '../../lib/format';
 import { TASK_TYPE_LABELS, labelOf } from '../../lib/labels';
 
 const UPCOMING_DAYS = 14;
@@ -14,7 +14,8 @@ function ReminderRow({ task, days }: { task: MaintenanceTask; days: number }) {
   return (
     <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-2 text-xs">
       <span>
-        <b className="text-post-black">ОПС {task.postal_code}</b> · {task.title}{' '}
+        <b className="text-post-black">ОПС {task.postal_code}</b> ·{' '}
+        {cleanTaskTitle(task.title, task.postal_code)}{' '}
         <span className="text-post-metal">({labelOf(TASK_TYPE_LABELS, task.task_type)})</span>
       </span>
       <span className={days < 0 ? 'font-semibold tabular-nums text-rose-700' : 'font-semibold tabular-nums text-amber-700'}>

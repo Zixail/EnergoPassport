@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { CompareMode } from '../../api/types';
 import { usePeriodComparison, useReadings, useRegions } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
-import { formatNumber, formatPeriod, formatRub } from '../../lib/format';
+import { formatNumber, formatPeriod, formatPeriodAccusative, formatRub } from '../../lib/format';
 import { Card, CardTitle } from '../ui/Card';
 import { OptionSelect } from '../ui/Controls';
 import { ErrorState, Skeleton } from '../ui/States';
@@ -134,8 +134,8 @@ export function PeriodsPanel() {
 
       {data && noBaseline && (
         <p className="rounded-xl bg-post-surface px-3.5 py-2.5 text-sm text-post-black">
-          За {formatPeriod(data.baseline_period)} показаний нет, поэтому сравнивать{' '}
-          {formatPeriod(data.current_period)} не с чем. Сравнение год к году появится, когда накопится
+          За {formatPeriodAccusative(data.baseline_period)} показаний нет, поэтому сравнивать{' '}
+          {formatPeriodAccusative(data.current_period)} не с чем. Сравнение год к году появится, когда накопится
           история длиннее 12 месяцев.
         </p>
       )}
@@ -144,13 +144,14 @@ export function PeriodsPanel() {
         <>
           {partial && (
             <p role="status" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-              За {formatPeriod(data.current_period)} внесена только часть показаний, поэтому сравнение
+              За {formatPeriodAccusative(data.current_period)} внесена только часть показаний, поэтому сравнение
               неполное. Выберите предыдущий месяц.
             </p>
           )}
           <p className="text-sm text-post-black">
-            Затраты за {formatPeriod(data.current_period)}: <b>{formatRub(data.current_total_cost_rub)}</b>{' '}
-            против {formatRub(data.baseline_total_cost_rub)} за {formatPeriod(data.baseline_period)}{' '}
+            Затраты за {formatPeriodAccusative(data.current_period)}:{' '}
+            <b>{formatRub(data.current_total_cost_rub)}</b> против{' '}
+            {formatRub(data.baseline_total_cost_rub)} за {formatPeriodAccusative(data.baseline_period)}{' '}
             (<Delta value={data.cost_delta_pct} />), отделений: {data.offices_count}.
           </p>
           <div className="mt-3 overflow-x-auto">

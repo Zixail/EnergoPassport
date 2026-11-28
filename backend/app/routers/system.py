@@ -64,7 +64,7 @@ def login_for_access_token(
         db.add(
             AuditLog(
                 user_role=user.role if user else "anonymous",
-                username=(username[:64] or "anonymous"),
+                username=user.username if user else "unknown_account",
                 action="auth_login_failed",
                 entity_type="user",
                 entity_id=user.id if user else None,

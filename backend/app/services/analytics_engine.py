@@ -2153,16 +2153,64 @@ def _build_anomaly_act_context(db: Session, anomaly: Anomaly) -> dict[str, Any]:
 def build_anomaly_act_html(db: Session, anomaly: Anomaly) -> str:
     """Формирует безопасный (html.escape) печатный HTML Акт осмотра / Акт-претензию в ТСО/УК."""
     ctx = _build_anomaly_act_context(db, anomaly)
-    esc = {k: html.escape(str(v)) if v is not None else "—" for k, v in ctx.items()}
+    anomaly_labels_ru = {
+        "illegal_tap_mining": "Несанкционированное подключение",
+        "overheat_open_windows": "Перетоп клиентского зала",
+        "envelope_heat_loss": "Теплопотери ограждающих конструкций",
+        "water_leak": "Скрытая утечка ХВС",
+        "it_no_sleep": "Работа ИТ-оборудования без ночного режима",
+        "staff_microclimate_risk": "Нарушение температурного режима рабочих мест",
+        "warm_winter_trap": "Скрытый перерасход тепла в оттепель",
+        "tso_underheating": "Недогрев теплоносителя со стороны ТСО",
+        "tso_return_temp_violation": "Завышение температуры обратной сетевой воды",
+        "overconsumption_spike": "Скачок потребления ресурса",
+        "overconsumption": "Превышение нормы потребления",
+    }
+    severity_labels_ru = {
+        "low": "низкая",
+        "medium": "средняя",
+        "high": "высокая",
+        "critical": "критическая",
+    }
+    clean_addr = re.sub(
+        r"\s*\((?:учебный адрес|синтетические данные|тестовые данные|синтетика|тест)\)",
+        "",
+        str(ctx["address"] or ""),
+        flags=re.IGNORECASE,
+    ).strip()
+    clean_resp = re.sub(
+        r"\s*\((?:учебный адрес|синтетические данные|тестовые данные|синтетика|тест)\)",
+        "",
+        str(ctx["responsible_name"] or ""),
+        flags=re.IGNORECASE,
+    ).strip()
+    clean_tso = re.sub(
+        r"\s*\((?:учебный адрес|синтетические данные|тестовые данные|синтетика|тест)\)",
+        "",
+        str(ctx["tso_name"] or ""),
+        flags=re.IGNORECASE,
+    ).strip()
+    view_ctx = {
+        **ctx,
+        "address": clean_addr or ctx["address"],
+        "responsible_name": clean_resp or ctx["responsible_name"],
+        "tso_name": clean_tso or ctx["tso_name"],
+        "anomaly_label_ru": anomaly_labels_ru.get(str(ctx["anomaly_code"]), str(ctx["anomaly_code"])),
+        "severity_label_ru": severity_labels_ru.get(str(ctx["severity"]), str(ctx["severity"])),
+    }
+    esc = {k: html.escape(str(v)) if v is not None else "—" for k, v in view_ctx.items()}
     return f"""<!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
   <title>Акт {esc['act_number']} — ОПС {esc['postal_code']}</title>
   <style>
-    body {{ font-family: 'Golos Text', Arial, sans-serif; color: #2B2D34; margin: 32px; line-height: 1.45; }}
-    h1 {{ font-size: 18px; color: #1928DC; margin-bottom: 4px; }}
-    h2 {{ font-size: 14px; color: #121D9E; margin-top: 20px; border-bottom: 1px solid #E1E0E2; padding-bottom: 4px; }}
+    body {{ font-family: 'Golos Text', Arial, sans-serif; color: #2B2D34; max-width: 920px; margin: 28px auto; padding: 0 24px; line-height: 1.45; }}
+    h1 {{ font-size: 18px; color: #1937FF; margin-bottom: 4px; }}
+    h2 {{ font-size: 14px; color: #1A34E8; margin-top: 20px; border-bottom: 1px solid #E1E0E2; padding-bottom: 4px; }}
+    .toolbar {{ display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #F2F2FA; border: 1px solid #D6D8EB; border-radius: 10px; padding: 10px 14px; margin-bottom: 20px; font-size: 13px; }}
+    .print-btn {{ background: #1937FF; color: #fff; border: none; border-radius: 8px; padding: 8px 16px; font-size: 13px; font-weight: 600; cursor: pointer; }}
+    .print-btn:hover {{ background: #1A34E8; }}
     .meta {{ font-size: 13px; color: #504F55; margin-bottom: 16px; }}
     table {{ width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }}
     th, td {{ border: 1px solid #E1E0E2; padding: 6px 10px; text-align: left; vertical-align: top; }}
@@ -2170,9 +2218,17 @@ def build_anomaly_act_html(db: Session, anomaly: Anomaly) -> str:
     .highlight {{ font-weight: bold; color: #b91c1c; }}
     .signs {{ margin-top: 32px; display: flex; justify-content: space-between; gap: 24px; font-size: 13px; }}
     .sign-box {{ width: 48%; border-top: 1px solid #475569; padding-top: 6px; }}
+    @media print {{
+      .no-print {{ display: none !important; }}
+      body {{ margin: 12px; padding: 0; max-width: none; }}
+    }}
   </style>
 </head>
 <body>
+  <div class="toolbar no-print">
+    <span>Печатная форма документа · АО «Почта России» (ЭнергоПаспорт)</span>
+    <button type="button" class="print-btn" onclick="window.print()">Печать / Сохранить в PDF</button>
+  </div>
   <h1>{esc['act_title']}</h1>
   <div class="meta">№ {esc['act_number']} от {esc['act_date']} &nbsp;|&nbsp; АО «Почта России» — Почта.ЭнергоПаспорт</div>
 
@@ -2189,7 +2245,7 @@ def build_anomaly_act_html(db: Session, anomaly: Anomaly) -> str:
 
   <h2>2. Зафиксированные параметры и расчёт отклонения ({esc['period']})</h2>
   <table>
-    <tr><th>Коммунальный ресурс / код инцидента</th><td>{esc['resource_name']} ({esc['anomaly_code']}, критичность: {esc['severity']})</td></tr>
+    <tr><th>Коммунальный ресурс / вид отклонения</th><td>{esc['resource_name']} — {esc['anomaly_label_ru']} (критичность: {esc['severity_label_ru']})</td></tr>
     <tr><th>Фактический расход / норма когорты</th><td>{esc['actual_value']} {esc['unit']} против нормы {esc['expected_twin_value']} {esc['unit']} (+{esc['overconsumption_pct']}%)</td></tr>
     <tr><th>Температура наружного воздуха / в зале</th><td>T_улицы = {esc['outdoor_temp_c']} °C, T_зала = {esc['indoor_temp_c']} °C (ГСОП месяца = {esc['hdd_month']})</td></tr>
     <tr><th>Факт подачи / обратки ТСО</th><td>T_подачи = {esc['supply_temp_c']} °C (норма {esc['exp_supply_temp_c']} °C), T_обратки = {esc['return_temp_c']} °C (норма {esc['exp_return_temp_c']} °C)</td></tr>

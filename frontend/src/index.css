@@ -22,4 +22,13 @@
     letter-spacing: -0.02em;
     color: #252630;
   }
+
+  button:focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  button:focus-visible {
+    outline: 2px solid #1937FF;
+    outline-offset: 2px;
+  }
 }

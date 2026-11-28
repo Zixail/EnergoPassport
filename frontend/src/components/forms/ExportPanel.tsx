@@ -79,7 +79,7 @@ export function ExportPanel() {
         </div>
         <Field label="Период с">
           <OptionSelect
-            placeholder="С начала истории"
+            placeholder="С начала"
             value={from}
             options={periodOptions}
             onChange={(e) => setFrom(e.target.value)}
@@ -87,7 +87,7 @@ export function ExportPanel() {
         </Field>
         <Field label="Период по" error={wrongRange ? 'Раньше начала периода' : null}>
           <OptionSelect
-            placeholder="По последний период"
+            placeholder="По текущий"
             value={to}
             options={periodOptions}
             onChange={(e) => setTo(e.target.value)}
