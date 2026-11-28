@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from datetime import date
+import hashlib
 import html
 import io
+import json
 import logging
+import os
 import re
 from statistics import median
 from typing import Any
@@ -985,9 +988,10 @@ def run_anomaly_detection(db: Session) -> int:
     либо выполняет встроенную физико-когортную детекцию по эталонным правилам ТЗ.
     Возвращает количество активных аномалий в БД.
     """
-    existing_count = len(db.scalars(select(Anomaly.id)).all())
-    if existing_count > 0:
-        return existing_count
+    existing_anomalies = list(db.scalars(select(Anomaly)).all())
+    if existing_anomalies:
+        enrich_open_anomalies_with_ml(db, existing_anomalies)
+        return len(existing_anomalies)
 
     offices = load_offices_with_relations(db)
     if not offices:
@@ -1165,6 +1169,8 @@ def run_anomaly_detection(db: Session) -> int:
                 mr.anomaly_detected = True
             created_from_ml += 1
         if created_from_ml > 0:
+            db.flush()
+            enrich_open_anomalies_with_ml(db)
             db.commit()
             return created_from_ml
     except Exception as exc:
@@ -1351,6 +1357,8 @@ def run_anomaly_detection(db: Session) -> int:
                 )
                 created += 1
 
+    db.flush()
+    enrich_open_anomalies_with_ml(db)
     db.commit()
     return created
 
@@ -1762,6 +1770,7 @@ def recalculate_anomalies_for_targets(
         return 0
 
     db.flush()
+    ml_confirmations = _build_ml_confirmation_lookup(db)
 
     all_offices = load_offices_with_relations(db)
     office_by_id = {o.id: o for o in all_offices}
@@ -1791,6 +1800,12 @@ def recalculate_anomalies_for_targets(
         # Если по одному ресурсу в ОПС несколько счётчиков, оцениваем последнее/наибольшее показание
         target_reading = max(period_readings, key=lambda r: (float(r.consumption or 0.0), r.id))
         detected = _evaluate_reading_anomaly(office, target_reading, rt, peers, tariffs)
+        if detected is not None:
+            ml_note = ml_confirmations.get((office_id, rt.code, period))
+            detected["explanation_ru"] = _append_ml_confirmation(
+                str(detected.get("explanation_ru") or ""),
+                ml_note,
+            )
 
         existing_non_af = list(
             db.scalars(
@@ -2326,12 +2341,16 @@ def build_anomaly_act_xlsx(db: Session, anomaly: Anomaly) -> bytes:
 
 _ML_IFOREST_BUNDLE_INITIALIZED = False
 _ML_IFOREST_BUNDLE: dict[str, Any] | None = None
-_ML_PIPELINE_CACHE_KEY: tuple[int, int, int, int, int] | None = None
+_ML_PIPELINE_CACHE_KEY: str | None = None
 _ML_PIPELINE_CACHE_RESULT: dict[str, Any] | None = None
+_ML_CONFIRMATION_RE = re.compile(
+    r"\s*Подтверждено (?:ML-конвейером|статистической ML-моделью|моделью Isolation Forest)[^.]*\."
+)
+_ML_HEATING_BASE_C = 20.0
 
 
 def _get_trusted_isolation_forest_bundle() -> dict[str, Any] | None:
-    """Обучает и кеширует в памяти доверенный bundle ресурсного Isolation Forest по синтетическому эталону."""
+    """Обучает и кеширует в памяти доверенный bundle ресурсного Isolation Forest (база ГСОП 20 °C)."""
     global _ML_IFOREST_BUNDLE_INITIALIZED, _ML_IFOREST_BUNDLE
     if _ML_IFOREST_BUNDLE_INITIALIZED:
         return _ML_IFOREST_BUNDLE
@@ -2350,7 +2369,11 @@ def _get_trusted_isolation_forest_bundle() -> dict[str, Any] | None:
             consumption_model="physical",
         )
         quality = validate_dataset(train_ds, config={"deduplicate_identical": True})
-        features = build_features(train_ds, quality_report=quality)
+        features = build_features(
+            train_ds,
+            config={"heating_base_c": _ML_HEATING_BASE_C},
+            quality_report=quality,
+        )
         _ML_IFOREST_BUNDLE = fit_isolation_forest(features)
     except Exception as exc:
         logger.info("Ресурсный Isolation Forest недоступен в текущем окружении (%s)", type(exc).__name__)
@@ -2394,7 +2417,7 @@ def build_ml_dataset_from_db(db: Session) -> dict[str, list[dict[str, Any]]]:
     meters_out: list[dict[str, Any]] = []
     readings_out: list[dict[str, Any]] = []
 
-    for off in offices:
+    for off in sorted(offices, key=lambda o: o.id):
         off_dict: dict[str, Any] = {
             "id": off.id,
             "postal_code": off.postal_code,
@@ -2402,6 +2425,9 @@ def build_ml_dataset_from_db(db: Session) -> dict[str, list[dict[str, Any]]]:
             "region_id": off.region_id,
             "office_type": off.office_type,
             "ownership_type": off.ownership_type,
+            "tso_name": off.tso_name,
+            "tso_contract_number": off.tso_contract_number,
+            "tso_temp_schedule": off.tso_temp_schedule,
             "area_sqm": float(off.area_sqm),
             "ceiling_height_m": float(off.ceiling_height_m) if off.ceiling_height_m is not None else None,
             "floors_total": int(off.floors_total) if off.floors_total is not None else None,
@@ -2418,7 +2444,7 @@ def build_ml_dataset_from_db(db: Session) -> dict[str, list[dict[str, Any]]]:
         }
         offices_out.append(off_dict)
 
-        for eq in off.equipment:
+        for eq in sorted(off.equipment, key=lambda item: item.id):
             equip_out.append(
                 {
                     "id": eq.id,
@@ -2434,7 +2460,7 @@ def build_ml_dataset_from_db(db: Session) -> dict[str, list[dict[str, Any]]]:
                 }
             )
 
-        for m in off.meters:
+        for m in sorted(off.meters, key=lambda item: item.id):
             rt = res_by_id.get(m.resource_type_id)
             meters_out.append(
                 {
@@ -2450,7 +2476,7 @@ def build_ml_dataset_from_db(db: Session) -> dict[str, list[dict[str, Any]]]:
                 }
             )
 
-        for r in off.readings:
+        for r in sorted(off.readings, key=lambda item: item.id):
             rt = res_by_id.get(r.resource_type_id)
             readings_out.append(
                 {
@@ -2496,39 +2522,130 @@ def build_ml_dataset_from_db(db: Session) -> dict[str, list[dict[str, Any]]]:
     }
 
 
-def get_ml_pipeline_diagnostics(db: Session, office_id: int | None = None) -> dict[str, Any]:
-    """Возвращает профиль summary или office единого ML-конвейера (Data Quality, Statistical, IF, R01..R12)."""
+def _compute_ml_dataset_digest(dataset: dict[str, list[dict[str, Any]]]) -> str:
+    """Вычисляет детерминированный SHA-256 отпечаток всех значимых полей датасета."""
+    canonical = json.dumps(dataset, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _ensure_ml_pipeline_cache(db: Session) -> dict[str, Any]:
+    """Возвращает актуальный результат analyze_dataset, пересчитывая его при любом изменении SHA-256."""
     global _ML_PIPELINE_CACHE_KEY, _ML_PIPELINE_CACHE_RESULT
 
+    dataset = build_ml_dataset_from_db(db)
+    cache_key = _compute_ml_dataset_digest(dataset)
+
+    if _ML_PIPELINE_CACHE_KEY != cache_key or _ML_PIPELINE_CACHE_RESULT is None:
+        from ml.integration_pipeline import analyze_dataset  # type: ignore
+
+        bundle = _get_trusted_isolation_forest_bundle()
+        _ML_PIPELINE_CACHE_RESULT = analyze_dataset(
+            dataset,
+            isolation_forest_bundle=bundle,
+            config={
+                "isolation_forest": {"mode": "directional"},
+                "feature_engineering": {"heating_base_c": _ML_HEATING_BASE_C},
+            },
+        )
+        _ML_PIPELINE_CACHE_KEY = cache_key
+
+    return _ML_PIPELINE_CACHE_RESULT
+
+
+def _append_ml_confirmation(explanation_ru: str, ml_note: str | None) -> str:
+    cleaned = _ML_CONFIRMATION_RE.sub("", explanation_ru or "").rstrip()
+    if not ml_note:
+        return cleaned
+    return f"{cleaned} {ml_note}".strip()
+
+
+def _build_ml_confirmation_lookup(db: Session) -> dict[tuple[int, str, str], str]:
+    """Строит индекс подтверждений статмодели и Isolation Forest по ключу (office_id, resource_code, period)."""
+    try:
+        raw_ml = _ensure_ml_pipeline_cache(db)
+    except Exception:
+        return {}
+
+    stat_by_key: dict[tuple[int, str, str], float] = {}
+    for pred in raw_ml.get("statistical_predictions") or []:
+        if pred.get("status") in ("anomaly", "suspicious") and pred.get("anomaly_score") is not None:
+            key = (int(pred["office_id"]), str(pred["resource_code"]), str(pred["period"]))
+            stat_by_key[key] = float(pred["anomaly_score"])
+
+    if_by_key: dict[tuple[int, str, str], float] = {}
+    for pred in raw_ml.get("isolation_forest_predictions") or []:
+        if (
+            pred.get("prediction_available")
+            and pred.get("status") == "anomaly"
+            and pred.get("anomaly_score") is not None
+        ):
+            key = (int(pred["office_id"]), str(pred["resource_code"]), str(pred["period"]))
+            if_by_key[key] = float(pred["anomaly_score"])
+
+    notes: dict[tuple[int, str, str], str] = {}
+    for key in set(stat_by_key) | set(if_by_key):
+        s_score = stat_by_key.get(key)
+        f_score = if_by_key.get(key)
+        if s_score is not None and f_score is not None:
+            notes[key] = (
+                f"Подтверждено ML-конвейером (стат. детектор: {s_score:.2f}, Isolation Forest: {f_score:.2f})."
+            )
+        elif s_score is not None:
+            notes[key] = f"Подтверждено статистической ML-моделью (скор {s_score:.2f})."
+        elif f_score is not None:
+            notes[key] = f"Подтверждено моделью Isolation Forest (скор {f_score:.2f})."
+    return notes
+
+
+def enrich_open_anomalies_with_ml(db: Session, anomalies: list[Anomaly] | None = None) -> None:
+    """Идемпотентно дополняет карточки открытых не-антифрод аномалий подтверждениями ML-моделей."""
+    rows = anomalies if anomalies is not None else list(db.scalars(select(Anomaly)).all())
+    candidates = [
+        a
+        for a in rows
+        if a.status in ("open", "in_progress")
+        and a.anomaly_code not in ANTIFRAUD_ANOMALY_CODES
+        and "Подтверждено " not in (a.explanation_ru or "")
+    ]
+    if not candidates:
+        return
+
+    res_code_by_id = {rt.id: rt.code for rt in db.scalars(select(ResourceType)).all()}
+    confirmations = _build_ml_confirmation_lookup(db)
+    if not confirmations:
+        return
+
+    updated = False
+    for anom in candidates:
+        rcode = res_code_by_id.get(anom.resource_type_id, "")
+        note = confirmations.get((anom.office_id, rcode, anom.period))
+        if note:
+            anom.explanation_ru = _append_ml_confirmation(anom.explanation_ru, note)
+            updated = True
+    if updated and anomalies is not None:
+        db.commit()
+
+
+def warmup_ml_pipeline(db: Session) -> None:
+    """Прогревает доверенный bundle Isolation Forest и кеш ML-конвейера при старте сервера."""
+    _get_trusted_isolation_forest_bundle()
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            _ensure_ml_pipeline_cache(db)
+        except Exception as exc:
+            logger.warning("Не удалось прогреть кеш ML-конвейера на старте: %s", type(exc).__name__)
+
+
+def get_ml_pipeline_diagnostics(db: Session, office_id: int | None = None) -> dict[str, Any]:
+    """Возвращает профиль summary или office единого ML-конвейера (Data Quality, Statistical, IF, R01..R12)."""
     if office_id is not None:
         exists = db.scalar(select(PostOffice.id).where(PostOffice.id == office_id))
         if exists is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Отделение не найдено.")
 
-    dataset = build_ml_dataset_from_db(db)
-    readings = dataset["meter_readings"]
-    max_reading_id = max((int(r["id"]) for r in readings if r.get("id") is not None), default=0)
-    checksum_cons = int(round(sum(float(r.get("consumption") or 0.0) for r in readings) * 100))
-    cache_key = (
-        len(dataset["post_offices"]),
-        len(readings),
-        max_reading_id,
-        checksum_cons,
-        len(dataset["tariffs"]),
-    )
-
-    from ml.integration_pipeline import analyze_dataset  # type: ignore
     from ml.result_views import build_result_view  # type: ignore
 
-    if _ML_PIPELINE_CACHE_KEY != cache_key or _ML_PIPELINE_CACHE_RESULT is None:
-        bundle = _get_trusted_isolation_forest_bundle()
-        _ML_PIPELINE_CACHE_RESULT = analyze_dataset(
-            dataset,
-            isolation_forest_bundle=bundle,
-            config={"isolation_forest": {"mode": "directional"}},
-        )
-        _ML_PIPELINE_CACHE_KEY = cache_key
-
+    raw_result = _ensure_ml_pipeline_cache(db)
     if office_id is not None:
-        return build_result_view(_ML_PIPELINE_CACHE_RESULT, profile="office", office_id=office_id)
-    return build_result_view(_ML_PIPELINE_CACHE_RESULT, profile="summary")
+        return build_result_view(raw_result, profile="office", office_id=office_id)
+    return build_result_view(raw_result, profile="summary")

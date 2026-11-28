@@ -90,13 +90,57 @@ def test_full_api_smoke_contract():
         assert r_ok_reading.status_code == 201
         assert r_ok_reading.json()["consumption"] == 125.0
 
-        # 4. OCR и экспорт для 1С
+        # 4. OCR (реальный RapidOCR на PNG + честный отказ на пустых/некорректных снимках) и экспорт для 1С
+        import io
+        from pathlib import Path
+        from PIL import Image, ImageDraw, ImageFont
+
+        font = ImageFont.load_default()
+        for font_candidate in (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ):
+            if Path(font_candidate).is_file():
+                font = ImageFont.truetype(font_candidate, 28)
+                break
+
+        receipt_img = Image.new("RGB", (760, 220), "white")
+        draw = ImageDraw.Draw(receipt_img)
+        draw.text(
+            (24, 24),
+            "АО Почта России ОПС 190000\nПериод 2026-11\nПоказание: 23456.7",
+            fill="black",
+            font=font,
+            spacing=12,
+        )
+        png_buf = io.BytesIO()
+        receipt_img.save(png_buf, format="PNG")
+
         r_ocr = client.post(
+            "/api/v1/readings/ocr",
+            files={"file": ("meter_photo.png", png_buf.getvalue(), "image/png")},
+        )
+        assert r_ocr.status_code == 200
+        ocr_body = r_ocr.json()
+        assert ocr_body["recognized"] is True
+        assert abs(ocr_body["reading_value"] - 23456.7) < 0.05
+
+        blank_img = Image.new("RGB", (320, 120), "white")
+        blank_buf = io.BytesIO()
+        blank_img.save(blank_buf, format="PNG")
+        r_ocr_blank = client.post(
+            "/api/v1/readings/ocr",
+            files={"file": ("blank_photo.png", blank_buf.getvalue(), "image/png")},
+        )
+        assert r_ocr_blank.status_code == 200
+        assert r_ocr_blank.json()["recognized"] is False
+
+        r_ocr_fake = client.post(
             "/api/v1/readings/ocr",
             files={"file": ("meter_190000_elec.jpg", b"fake-jpeg-bytes-190000", "image/jpeg")},
         )
-        assert r_ocr.status_code == 200
-        assert r_ocr.json()["recognized"] is True
+        assert r_ocr_fake.status_code == 200
+        assert r_ocr_fake.json()["recognized"] is False
 
         r_export = client.get("/api/v1/export/readings?format=csv")
         assert r_export.status_code == 200
@@ -115,6 +159,7 @@ def test_full_api_smoke_contract():
         r_anom = client.get("/api/v1/analytics/anomalies")
         assert r_anom.status_code == 200
         assert len(r_anom.json()) >= 1
+        assert any("Подтверждено " in a["explanation_ru"] for a in r_anom.json())
 
         r_what_if = client.post(
             "/api/v1/analytics/what-if",
@@ -129,12 +174,34 @@ def test_full_api_smoke_contract():
         assert r_ml_diag.json()["module_status"]["data_quality"]["status"] == "ok"
         assert r_ml_diag.json()["data_quality_summary"]["issues_by_severity"]["ERROR"] == 0
         assert r_ml_diag.json()["module_status"]["statistical_detector"]["status"] == "ok"
+        assert r_ml_diag.json()["module_status"]["isolation_forest"]["status"] == "ok"
         assert r_ml_diag.json()["module_status"]["recommendations"]["status"] == "ok"
 
         r_ml_office = client.get(f"/api/v1/analytics/ml-diagnostics?office_id={first_office_id}")
         assert r_ml_office.status_code == 200
         assert r_ml_office.json()["profile"] == "office"
         assert r_ml_office.json()["office_status"] == "available"
+
+        # Проверка SHA-256 инвалидации кеша ML при правке паспорта ОПС (Item 8)
+        murmansk_off = next((o for o in offices if o["postal_code"] == "183038"), offices[0])
+        before_ml = client.get(f"/api/v1/analytics/ml-diagnostics?office_id={murmansk_off['id']}").json()
+        before_codes = {rec["measure_code"] for rec in before_ml["recommendations"]}
+        assert "weather_automation" in before_codes or "window_replacement" in before_codes
+        r_patch_off = client.patch(
+            f"/api/v1/offices/{murmansk_off['id']}",
+            headers={"X-Demo-Role": "admin"},
+            json={"has_weather_automation": True, "window_type": "pvc_energy"},
+        )
+        assert r_patch_off.status_code == 200
+        after_ml = client.get(f"/api/v1/analytics/ml-diagnostics?office_id={murmansk_off['id']}").json()
+        after_codes = {rec["measure_code"] for rec in after_ml["recommendations"]}
+        assert after_codes != before_codes
+        assert "window_replacement" not in after_codes
+        client.patch(
+            f"/api/v1/offices/{murmansk_off['id']}",
+            headers={"X-Demo-Role": "admin"},
+            json={"has_weather_automation": False, "window_type": "wood_old"},
+        )
 
         # 6. Журнал ТО и No-Code справочники
         r_maint = client.get("/api/v1/maintenance")

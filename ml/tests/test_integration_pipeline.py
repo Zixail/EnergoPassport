@@ -87,6 +87,15 @@ class PipelineTests(unittest.TestCase):
             office['anomaly_case'] = 'changed-hidden-label'
         self.assertEqual(first, pipeline.analyze_dataset(data))
 
+    def test_feature_engineering_heating_base_config(self):
+        res_20 = pipeline.analyze_dataset(
+            self.data,
+            config={'feature_engineering': {'heating_base_c': 20.0}},
+        )
+        self.assertEqual(res_20['module_status']['feature_engineering']['status'], 'ok')
+        with self.assertRaises(ValueError):
+            pipeline.analyze_dataset(self.data, config={'feature_engineering': 'invalid'})
+
 
 if __name__ == '__main__':
     unittest.main()

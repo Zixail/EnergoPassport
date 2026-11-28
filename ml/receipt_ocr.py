@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import math
+import os
+from pathlib import Path
 import re
 from typing import Any
 
@@ -43,13 +45,20 @@ _IMAGE_SIGNATURES: tuple[bytes, ...] = (
 )
 
 
+_DEFAULT_REC_MODEL_PATH = "/opt/rapidocr/eslav_PP-OCRv5_rec_mobile.onnx"
+
+
 def _get_ocr_engine() -> Any:
     global _OCR_INSTANCE
     if RapidOCR is None:
         return None
     if _OCR_INSTANCE is None:
         try:
-            _OCR_INSTANCE = RapidOCR()
+            rec_path = os.environ.get("RAPIDOCR_REC_MODEL_PATH", _DEFAULT_REC_MODEL_PATH)
+            if rec_path and Path(rec_path).is_file():
+                _OCR_INSTANCE = RapidOCR(rec_model_path=rec_path)
+            else:
+                _OCR_INSTANCE = RapidOCR()
         except Exception:
             _OCR_INSTANCE = None
     return _OCR_INSTANCE

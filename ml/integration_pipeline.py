@@ -28,7 +28,7 @@ def analyze_dataset(dataset, *, config=None, isolation_forest_bundle=None):
         raise ValueError('dataset sections must be lists or null')
     if config is None:
         config = {}
-    if not isinstance(config, dict) or set(config) - {'recommendations', 'isolation_forest'}:
+    if not isinstance(config, dict) or set(config) - {'recommendations', 'isolation_forest', 'feature_engineering'}:
         raise ValueError('invalid pipeline configuration')
     forest_config = config.get('isolation_forest', {})
     if (not isinstance(forest_config, dict) or set(forest_config) - {'mode'}
@@ -38,6 +38,9 @@ def analyze_dataset(dataset, *, config=None, isolation_forest_bundle=None):
     recommendation_config = config.get('recommendations')
     if recommendation_config is not None and not isinstance(recommendation_config, dict):
         raise ValueError('recommendations configuration must be a dictionary')
+    feature_config = config.get('feature_engineering')
+    if feature_config is not None and not isinstance(feature_config, dict):
+        raise ValueError('feature_engineering configuration must be a dictionary')
 
     result = {
         'schema_version': '1.0', 'status': 'partial', 'data_quality': None,
@@ -71,7 +74,7 @@ def analyze_dataset(dataset, *, config=None, isolation_forest_bundle=None):
     if quality is None:
         statuses['feature_engineering'] = {'status': 'skipped', 'reason': 'data_quality unavailable'}
     else:
-        features = run('feature_engineering', lambda: build_features(dataset, quality_report=quality))
+        features = run('feature_engineering', lambda: build_features(dataset, config=feature_config, quality_report=quality))
         if features is not None:
             try:
                 result['feature_summary'] = _json_checked(features['summary'])

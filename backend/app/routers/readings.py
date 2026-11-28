@@ -37,7 +37,7 @@ from app.services.analytics_engine import (
 
 router = APIRouter()
 
-ALLOWED_OCR_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".pdf", ".txt"}
+ALLOWED_OCR_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".pdf", ".txt"}
 
 MULTIPART_FILE_OPENAPI: dict[str, Any] = {
     "requestBody": {
@@ -566,6 +566,38 @@ async def import_readings(
     return ImportResult(imported_rows=imported, skipped_rows=skipped, errors=errors[:30])
 
 
+_OCR_DIGIT_LOOKALIKES = str.maketrans({"О": "0", "о": "0", "O": "0", "o": "0", "З": "3", "з": "3", "Б": "6"})
+
+
+def _enrich_serial_from_db(
+    db: Session,
+    raw_text: str,
+    resource_code: str,
+    serial_number: str | None,
+) -> str | None:
+    if serial_number:
+        return serial_number
+    postal_match = re.search(r"\b(\d{6})\b", raw_text)
+    pcode: str | None = postal_match.group(1) if postal_match else None
+    if pcode is None:
+        ops_match = re.search(r"опс\s*№?\s*([0-9ОоOoЗзБ]{6})\b", raw_text, flags=re.IGNORECASE)
+        if ops_match:
+            candidate = ops_match.group(1).translate(_OCR_DIGIT_LOOKALIKES)
+            if candidate.isdigit():
+                pcode = candidate
+    if not pcode:
+        return None
+    rt = db.scalar(select(ResourceType).where(ResourceType.code == resource_code))
+    off = db.scalar(select(PostOffice).where(PostOffice.postal_code == pcode))
+    if off and rt:
+        m = db.scalar(
+            select(Meter).where(Meter.office_id == off.id, Meter.resource_type_id == rt.id)
+        )
+        if m:
+            return m.serial_number
+    return None
+
+
 @router.post(
     "/readings/ocr",
     response_model=OcrResult,
@@ -588,100 +620,100 @@ async def ocr_meter_receipt(
             detail=f"Недопустимое расширение файла '{ext}'. Разрешены изображения и PDF.",
         )
 
-    # 1. Интеграция с модулем ml/receipt_ocr.py (RapidOCR)
-    extracted_text_fields: dict[str, Any] = {}
-    try:
-        from ml.receipt_ocr import _extract_fields_from_text, parse_meter_image  # type: ignore
+    from ml.receipt_ocr import (  # type: ignore
+        _IMAGE_SIGNATURES,
+        _extract_fields_from_text,
+        parse_meter_image,
+    )
 
+    # 1. Бинарные изображения (PNG, JPEG, BMP, WEBP, TIFF): реальный локальный RapidOCR на CPU
+    if raw_bytes.startswith(_IMAGE_SIGNATURES):
         ocr_dict = parse_meter_image(raw_bytes, fname)
-        if isinstance(ocr_dict, dict) and ocr_dict.get("recognized") and "reading_value" in ocr_dict:
+        if isinstance(ocr_dict, dict) and ocr_dict.get("recognized") and ocr_dict.get("reading_value") is not None:
+            rcode = str(ocr_dict.get("resource_code") or "electricity")
+            raw_txt = str(ocr_dict.get("raw_text") or "")
+            serial = _enrich_serial_from_db(db, raw_txt, rcode, ocr_dict.get("serial_number"))
             return OcrResult(
                 recognized=True,
-                confidence=float(ocr_dict.get("confidence", 0.94)),
-                resource_code=str(ocr_dict.get("resource_code") or "electricity"),
-                serial_number=ocr_dict.get("serial_number"),
-                period=str(ocr_dict.get("period") or "2026-11"),
-                reading_value=float(ocr_dict["reading_value"]),
+                confidence=float(ocr_dict.get("confidence", 0.0)),
+                resource_code=rcode,
+                serial_number=serial,
+                period=ocr_dict.get("period"),
+                reading_value=round(float(ocr_dict["reading_value"]), 2),
                 total_cost_rub=ocr_dict.get("total_cost_rub"),
-                raw_text=ocr_dict.get("raw_text"),
+                raw_text=raw_txt or None,
             )
-        decoded_for_ml = raw_bytes[:4096].decode("utf-8", errors="ignore")
-        if decoded_for_ml.strip():
-            extracted_text_fields = _extract_fields_from_text(decoded_for_ml, fname) or {}
-    except Exception:
-        pass
-
-    # 2. Надёжный разбор текстовых квитанций / демо-загрузок с привязкой к счётчику БД
-    fname_lower = fname.lower()
-    decoded_hint = raw_bytes[:4096].decode("utf-8", errors="ignore")
-
-    if extracted_text_fields.get("resource_code") in ("electricity", "heat", "cold_water", "hot_water", "gas"):
-        rcode = str(extracted_text_fields["resource_code"])
-    elif any(k in fname_lower or k in decoded_hint.lower() for k in ("heat", "тепл", "гкал", "тэ")):
-        rcode = "heat"
-    elif any(k in fname_lower or k in decoded_hint.lower() for k in ("water", "хвс", "вод")):
-        rcode = "cold_water"
-    elif any(k in fname_lower or k in decoded_hint.lower() for k in ("gas", "газ")):
-        rcode = "gas"
-    else:
-        rcode = "electricity"
-
-    defaults_by_res: dict[str, tuple[str, float, float]] = {
-        "heat": ("ТЭ", 214.65, 48250.0),
-        "cold_water": ("ХВ", 512.4, 2460.0),
-        "hot_water": ("ГВ", 168.2, 8950.0),
-        "gas": ("ГЗ", 1840.0, 15640.0),
-        "electricity": ("ЭЭ", 21450.5, 28450.0),
-    }
-    prefix, default_val, cost = defaults_by_res.get(rcode, ("ЭЭ", 21450.5, 28450.0))
-
-    postal_match = re.search(r"(\d{6})", fname + " " + decoded_hint)
-    pcode = postal_match.group(1) if postal_match else "190000"
-
-    # Подтягиваем реальный серийный номер счётчика из БД, если он есть для данного ОПС
-    serial = str(extracted_text_fields.get("serial_number") or f"{prefix}-{pcode}-01")
-    rt = db.scalar(select(ResourceType).where(ResourceType.code == rcode))
-    off = db.scalar(select(PostOffice).where(PostOffice.postal_code == pcode))
-    if off and rt:
-        m = db.scalar(
-            select(Meter).where(Meter.office_id == off.id, Meter.resource_type_id == rt.id)
+        return OcrResult(
+            recognized=False,
+            confidence=0.0,
+            resource_code=str(ocr_dict.get("resource_code") or "electricity") if isinstance(ocr_dict, dict) else "electricity",
+            serial_number=None,
+            period=None,
+            reading_value=0.0,
+            total_cost_rub=None,
+            raw_text=(
+                str(ocr_dict.get("raw_text"))
+                if isinstance(ocr_dict, dict) and ocr_dict.get("raw_text")
+                else "На изображении не удалось распознать показания прибора учёта"
+            ),
         )
-        if m:
-            if not extracted_text_fields.get("serial_number"):
-                serial = m.serial_number
-            latest_r = db.scalar(
-                select(MeterReading)
-                .where(MeterReading.meter_id == m.id)
-                .order_by(MeterReading.period.desc(), MeterReading.id.desc())
-            )
-            if latest_r and extracted_text_fields.get("reading_value") is None:
-                step = 1320.0 if rcode == "electricity" else (4.2 if rcode == "heat" else 15.0)
-                default_val = round(latest_r.reading_value + step, 2)
 
-    final_val = (
-        round(float(extracted_text_fields["reading_value"]), 2)
-        if extracted_text_fields.get("reading_value") is not None
-        else default_val
-    )
-    final_cost = (
-        round(float(extracted_text_fields["total_cost_rub"]), 2)
-        if extracted_text_fields.get("total_cost_rub") is not None
-        else cost
-    )
-    final_period = str(extracted_text_fields.get("period") or "2026-11")
-    raw_preview = decoded_hint.strip()[:500] if decoded_hint.strip() and any(ch.isalpha() for ch in decoded_hint) else (
-        f" АО Почта России | ОПС {pcode} | Счётчик {serial} | Период {final_period} | Показание: {final_val} "
-    )
+    # 2. Текстовые квитанции (.txt): строгий разбор реквизитов без фабрикации значений
+    try:
+        decoded_text = raw_bytes[:65536].decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return OcrResult(
+            recognized=False,
+            confidence=0.0,
+            resource_code="electricity",
+            serial_number=None,
+            period=None,
+            reading_value=0.0,
+            total_cost_rub=None,
+            raw_text="Неподдерживаемый или повреждённый бинарный файл",
+        )
 
+    if not decoded_text.strip():
+        return OcrResult(
+            recognized=False,
+            confidence=0.0,
+            resource_code="electricity",
+            serial_number=None,
+            period=None,
+            reading_value=0.0,
+            total_cost_rub=None,
+            raw_text="Пустой документ",
+        )
+
+    extracted = _extract_fields_from_text(decoded_text, fname) or {}
+    if extracted.get("reading_value") is None:
+        return OcrResult(
+            recognized=False,
+            confidence=0.0,
+            resource_code=str(extracted.get("resource_code") or "electricity"),
+            serial_number=None,
+            period=None,
+            reading_value=0.0,
+            total_cost_rub=None,
+            raw_text="Показание прибора учёта отсутствует или неоднозначно",
+        )
+
+    rcode = str(extracted.get("resource_code") or "electricity")
+    serial = _enrich_serial_from_db(db, decoded_text, rcode, extracted.get("serial_number"))
+    cost_val = (
+        round(float(extracted["total_cost_rub"]), 2)
+        if extracted.get("total_cost_rub") is not None
+        else None
+    )
     return OcrResult(
         recognized=True,
-        confidence=0.94,
+        confidence=0.95,
         resource_code=rcode,
         serial_number=serial,
-        period=final_period,
-        reading_value=final_val,
-        total_cost_rub=final_cost,
-        raw_text=raw_preview,
+        period=extracted.get("period"),
+        reading_value=round(float(extracted["reading_value"]), 2),
+        total_cost_rub=cost_val,
+        raw_text=decoded_text.strip()[:1000] or None,
     )
 
 

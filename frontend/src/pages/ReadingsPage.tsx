@@ -118,24 +118,34 @@ export function ReadingsPage() {
               />
             </label>
             {ocrResult && (
-              <div className="mt-3 rounded-xl bg-post-light p-3 text-xs text-post-navy">
-                <div>
-                  Ресурс: <b>{labelOf(RESOURCE_LABELS, ocrResult.resource_code)}</b> · Показание:{' '}
-                  <b>{formatDecimal(ocrResult.reading_value, 2)}</b> (уверенность:{' '}
-                  {Math.round(ocrResult.confidence * 100)}%)
+              ocrResult.recognized ? (
+                <div className="mt-3 rounded-xl bg-post-light p-3 text-xs text-post-navy">
+                  <div>
+                    Ресурс: <b>{labelOf(RESOURCE_LABELS, ocrResult.resource_code)}</b> · Показание:{' '}
+                    <b>{formatDecimal(ocrResult.reading_value, 2)}</b> (уверенность:{' '}
+                    {Math.round(ocrResult.confidence * 100)}%)
+                  </div>
+                  {ocrResult.serial_number && <div>Серийный №: {ocrResult.serial_number}</div>}
+                  {ocrResult.period && <div>Период: {formatPeriod(ocrResult.period)}</div>}
+                  {canCreate && (
+                    <Button
+                      size="sm"
+                      className="mt-2.5"
+                      onClick={() => setPrefill({ ...ocrResult })}
+                    >
+                      Подставить в форму ввода
+                    </Button>
+                  )}
                 </div>
-                {ocrResult.serial_number && <div>Серийный №: {ocrResult.serial_number}</div>}
-                {ocrResult.period && <div>Период: {formatPeriod(ocrResult.period)}</div>}
-                {canCreate && (
-                  <Button
-                    size="sm"
-                    className="mt-2.5"
-                    onClick={() => setPrefill({ ...ocrResult })}
-                  >
-                    Подставить в форму ввода
-                  </Button>
-                )}
-              </div>
+              ) : (
+                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                  <div className="font-semibold">Показание на снимке не распознано</div>
+                  <div className="mt-0.5 text-amber-900">
+                    {ocrResult.raw_text || 'Не удалось выделить читаемые цифры счётчика.'}{' '}
+                    Проверьте чёткость изображения или введите показание вручную.
+                  </div>
+                </div>
+              )
             )}
           </Card>
 
