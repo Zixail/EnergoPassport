@@ -60,12 +60,41 @@ class RecommendationTests(unittest.TestCase):
 
     def test_no_invented_lighting_or_boiler(self):
         data=generate_dataset(office_count=1)
-        data['office_equipment']=[]
-        data['post_offices'][0]['heating_source']=None
+        office=data['post_offices'][0]
+        office['heating_source']=None
+        lighting=next(e for e in data['office_equipment'] if e['category']=='lighting')
+        lighting['condition_status']='ok'
+        lighting['technology']=None
+        data['office_equipment']=[lighting]
+
+        gas=next(r for r in data['resource_types'] if r['code']=='gas')
+        meter=dict(data['meters'][0], id=max(m['id'] for m in data['meters'])+1,
+                   resource_code='gas', resource_type_id=gas['id'], unit=gas['unit'])
+        data['meters'].append(meter)
+        self.assertTrue(any(m['resource_code']=='gas' for m in data['meters']))
+
         rows=generate_recommendations(data,statistical_predictions=[])
+        matrix=generate_recommendations(
+            data,statistical_predictions=[],config={'include_applicability_matrix':True})
+        checks=[]
         for code in ('R01','R12'):
-            row=next(r for r in rows if r['catalog_id']==code)
+            row=next(r for r in matrix if r['catalog_id']==code)
             self.assertEqual(row['applicability_status'],'insufficient_data')
-            self.assertIsNone(row['estimated_savings'])
+            self.assertNotEqual(row['applicability_status'],'applicable')
+            if code == 'R12':
+                self.assertFalse(row['applicability_details']['infrastructure_confirmed'])
+            self.assertFalse(any(r['catalog_id']==code for r in rows))
+            for field in ('estimated_savings','estimated_annual_savings_rub',
+                          'estimated_annual_net_savings_rub','estimated_capex_rub','payback_months'):
+                self.assertIsNone(row[field])
+            checks.extend(row['required_checks'])
+
+        clarifications=[r for r in rows
+                        if r['office_id']==office['id'] and r['measure_code']=='passport_clarification']
+        self.assertEqual(len(clarifications),1)
+        self.assertTrue(set(checks).issubset(clarifications[0]['required_checks']))
+        for field in ('estimated_savings','estimated_annual_savings_rub',
+                      'estimated_annual_net_savings_rub','estimated_capex_rub','payback_months'):
+            self.assertIsNone(clarifications[0][field])
 
 if __name__=='__main__': unittest.main()

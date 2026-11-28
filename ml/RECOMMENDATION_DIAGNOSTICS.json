@@ -1,94 +1,236 @@
 {
-  "legacy": {
-    "recommendations": 269,
-    "by_type": {
-      "diagnostic": 100,
-      "investment": 139,
-      "operational": 30
+  "baseline_commit": "70c8be2",
+  "cases": {
+    "legacy": {
+      "before": {
+        "total": 269,
+        "mean_per_office": 8.966666666666667,
+        "median_per_office": 9.0,
+        "max_per_office": 11,
+        "by_measure": {
+          "boiler_inspection": 30,
+          "envelope_improvement": 30,
+          "hvac_maintenance": 30,
+          "led_upgrade": 30,
+          "night_power_policy": 30,
+          "off_hours_audit": 9,
+          "temperature_audit": 30,
+          "thermal_curtain": 30,
+          "water_leak_inspection": 1,
+          "water_saving_fixtures": 30,
+          "weather_automation": 17,
+          "window_replacement": 2
+        },
+        "by_applicability": {
+          "insufficient_data": 106,
+          "requires_verification": 163
+        },
+        "clarification_requests": 0,
+        "quantitative_estimates": 0,
+        "seconds": 0.0048361999997723615
+      },
+      "after": {
+        "total": 117,
+        "mean_per_office": 3.9,
+        "median_per_office": 4.0,
+        "max_per_office": 7,
+        "by_measure": {
+          "boiler_inspection": 3,
+          "envelope_improvement": 4,
+          "hvac_maintenance": 1,
+          "led_upgrade": 17,
+          "night_power_policy": 30,
+          "off_hours_audit": 9,
+          "passport_clarification": 30,
+          "temperature_audit": 4,
+          "water_leak_inspection": 1,
+          "weather_automation": 16,
+          "window_replacement": 2
+        },
+        "by_applicability": {
+          "requires_verification": 117
+        },
+        "clarification_requests": 30,
+        "quantitative_estimates": 0,
+        "seconds": 0.006210100000316743
+      },
+      "excluded_by_status": {
+        "insufficient_data": 260,
+        "not_applicable": 13
+      }
     },
-    "by_resource": {
-      "heat": 109,
-      "gas": 139,
-      "electricity": 161,
-      "cold_water": 31,
-      "hot_water": 31
+    "physical": {
+      "before": {
+        "total": 985,
+        "mean_per_office": 9.85,
+        "median_per_office": 10.0,
+        "max_per_office": 12,
+        "by_measure": {
+          "boiler_inspection": 100,
+          "envelope_improvement": 100,
+          "hvac_maintenance": 100,
+          "led_upgrade": 100,
+          "night_power_policy": 100,
+          "off_hours_audit": 58,
+          "temperature_audit": 100,
+          "thermal_curtain": 100,
+          "water_leak_inspection": 61,
+          "water_saving_fixtures": 100,
+          "weather_automation": 59,
+          "window_replacement": 7
+        },
+        "by_applicability": {
+          "insufficient_data": 354,
+          "requires_verification": 631
+        },
+        "clarification_requests": 0,
+        "quantitative_estimates": 0,
+        "seconds": 0.0184583999998722
+      },
+      "after": {
+        "total": 491,
+        "mean_per_office": 4.91,
+        "median_per_office": 5.0,
+        "max_per_office": 9,
+        "by_measure": {
+          "boiler_inspection": 9,
+          "envelope_improvement": 21,
+          "led_upgrade": 59,
+          "night_power_policy": 100,
+          "off_hours_audit": 57,
+          "passport_clarification": 100,
+          "temperature_audit": 22,
+          "water_leak_inspection": 60,
+          "weather_automation": 56,
+          "window_replacement": 7
+        },
+        "by_applicability": {
+          "requires_verification": 491
+        },
+        "clarification_requests": 100,
+        "quantitative_estimates": 0,
+        "seconds": 0.027529800001502736
+      },
+      "excluded_by_status": {
+        "insufficient_data": 768,
+        "not_applicable": 41
+      }
     },
-    "by_applicability": {
-      "requires_verification": 163,
-      "insufficient_data": 106
+    "research": {
+      "before": {
+        "total": 4970,
+        "mean_per_office": 9.94,
+        "median_per_office": 10.0,
+        "max_per_office": 12,
+        "by_measure": {
+          "boiler_inspection": 500,
+          "envelope_improvement": 500,
+          "hvac_maintenance": 500,
+          "led_upgrade": 500,
+          "night_power_policy": 500,
+          "off_hours_audit": 323,
+          "temperature_audit": 500,
+          "thermal_curtain": 500,
+          "water_leak_inspection": 329,
+          "water_saving_fixtures": 500,
+          "weather_automation": 283,
+          "window_replacement": 35
+        },
+        "by_applicability": {
+          "insufficient_data": 1763,
+          "requires_verification": 3207
+        },
+        "clarification_requests": 0,
+        "quantitative_estimates": 0,
+        "seconds": 0.18984720000116795
+      },
+      "after": {
+        "total": 2513,
+        "mean_per_office": 5.026,
+        "median_per_office": 5.0,
+        "max_per_office": 9,
+        "by_measure": {
+          "boiler_inspection": 47,
+          "envelope_improvement": 117,
+          "led_upgrade": 283,
+          "night_power_policy": 500,
+          "off_hours_audit": 321,
+          "passport_clarification": 500,
+          "temperature_audit": 120,
+          "water_leak_inspection": 324,
+          "weather_automation": 266,
+          "window_replacement": 35
+        },
+        "by_applicability": {
+          "requires_verification": 2513
+        },
+        "clarification_requests": 500,
+        "quantitative_estimates": 0,
+        "seconds": 0.16527789999963716
+      },
+      "excluded_by_status": {
+        "insufficient_data": 3770,
+        "not_applicable": 217
+      }
     },
-    "with_quantitative_estimate": 0,
-    "payback_months": [],
-    "seconds": 0.14083780000146362,
-    "note": "Target resources may overlap; no aggregate savings are computed."
-  },
-  "physical": {
-    "recommendations": 985,
-    "by_type": {
-      "diagnostic": 419,
-      "investment": 466,
-      "operational": 100
-    },
-    "by_resource": {
-      "electricity": 565,
-      "heat": 366,
-      "gas": 466,
-      "cold_water": 161,
-      "hot_water": 161
-    },
-    "by_applicability": {
-      "requires_verification": 631,
-      "insufficient_data": 354
-    },
-    "with_quantitative_estimate": 0,
-    "payback_months": [],
-    "seconds": 0.841534800001682,
-    "note": "Target resources may overlap; no aggregate savings are computed."
-  },
-  "research": {
-    "recommendations": 4970,
-    "by_type": {
-      "diagnostic": 2152,
-      "investment": 2318,
-      "operational": 500
-    },
-    "by_resource": {
-      "heat": 1818,
-      "gas": 2318,
-      "electricity": 2858,
-      "cold_water": 829,
-      "hot_water": 829
-    },
-    "by_applicability": {
-      "requires_verification": 3207,
-      "insufficient_data": 1763
-    },
-    "with_quantitative_estimate": 0,
-    "payback_months": [],
-    "seconds": 6.8577244999978575,
-    "note": "Target resources may overlap; no aggregate savings are computed."
-  },
-  "damaged_physical": {
-    "recommendations": 986,
-    "by_type": {
-      "diagnostic": 420,
-      "investment": 466,
-      "operational": 100
-    },
-    "by_resource": {
-      "electricity": 565,
-      "heat": 366,
-      "gas": 466,
-      "cold_water": 162,
-      "hot_water": 162
-    },
-    "by_applicability": {
-      "requires_verification": 632,
-      "insufficient_data": 354
-    },
-    "with_quantitative_estimate": 0,
-    "payback_months": [],
-    "seconds": 0.8929809000001114,
-    "note": "Target resources may overlap; no aggregate savings are computed."
+    "damaged_physical": {
+      "before": {
+        "total": 995,
+        "mean_per_office": 9.95,
+        "median_per_office": 10.0,
+        "max_per_office": 13,
+        "by_measure": {
+          "boiler_inspection": 100,
+          "data_quality_check": 9,
+          "envelope_improvement": 100,
+          "hvac_maintenance": 100,
+          "led_upgrade": 100,
+          "night_power_policy": 100,
+          "off_hours_audit": 58,
+          "temperature_audit": 100,
+          "thermal_curtain": 100,
+          "water_leak_inspection": 62,
+          "water_saving_fixtures": 100,
+          "weather_automation": 59,
+          "window_replacement": 7
+        },
+        "by_applicability": {
+          "insufficient_data": 354,
+          "requires_verification": 641
+        },
+        "clarification_requests": 0,
+        "quantitative_estimates": 0,
+        "seconds": 0.030680899999424582
+      },
+      "after": {
+        "total": 501,
+        "mean_per_office": 5.01,
+        "median_per_office": 5.0,
+        "max_per_office": 10,
+        "by_measure": {
+          "boiler_inspection": 9,
+          "data_quality_check": 9,
+          "envelope_improvement": 21,
+          "led_upgrade": 59,
+          "night_power_policy": 100,
+          "off_hours_audit": 57,
+          "passport_clarification": 100,
+          "temperature_audit": 22,
+          "water_leak_inspection": 61,
+          "weather_automation": 56,
+          "window_replacement": 7
+        },
+        "by_applicability": {
+          "requires_verification": 501
+        },
+        "clarification_requests": 100,
+        "quantitative_estimates": 0,
+        "seconds": 0.03151430000070832
+      },
+      "excluded_by_status": {
+        "insufficient_data": 767,
+        "not_applicable": 41
+      }
+    }
   }
 }
