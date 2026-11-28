@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import math
 import statistics
+
+from ml.periods import month_number, valid_readings, window
 from typing import Any
 
 try:
@@ -209,7 +211,9 @@ def analyze_network(
         return {"office_ratings": [], "detected_anomalies": [], "twin_benchmarks": {}, "network_summary": {}}
 
     office_by_id = {int(o["id"]): o for o in offices}
-    periods = sorted({str(r["period"]) for r in all_readings}) if all_readings else ["2026-11"]
+    all_readings = valid_readings([r for r in all_readings if int(r.get("office_id", -1)) in office_by_id])
+    periods = sorted({str(r["period"]) for r in all_readings}) if all_readings else [""]
+    annual_rows = {id(r) for r in window(all_readings)}
     latest_period = periods[-1]
     prev_period = periods[-2] if len(periods) >= 2 else latest_period
 
@@ -224,11 +228,22 @@ def analyze_network(
             continue
         r_code = str(r.get("resource_code") or RESOURCE_ID_TO_CODE.get(int(r.get("resource_type_id", 1)), "electricity"))
         per = str(r["period"])
-        reading_idx[(oid, r_code, per)] = r
+        key = (oid, r_code, per)
+        if key in reading_idx:
+            previous = reading_idx[key]
+            combined = dict(previous)
+            combined["consumption"] = float(previous["consumption"]) + float(r["consumption"])
+            reading_idx[key] = combined
+        else:
+            reading_idx[key] = dict(r)
 
         reg_id = int(office_by_id[oid].get("region_id", 1))
-        cost = float(r.get("cost_rub") or (float(r.get("consumption", 0.0)) * _unit_price(reg_id, r_code, tariff_map)))
-        annual_costs[oid][r_code] = round(annual_costs[oid].get(r_code, 0.0) + cost, 2)
+        raw_cost = r.get("cost_rub")
+        cost = float(raw_cost) if raw_cost is not None else float(r["consumption"]) * _unit_price(reg_id, r_code, tariff_map)
+        if not math.isfinite(cost) or cost < 0:
+            continue
+        if id(r) in annual_rows:
+            annual_costs[oid][r_code] = round(annual_costs[oid].get(r_code, 0.0) + cost, 2)
         if per == latest_period:
             month_costs[oid][r_code] = round(month_costs[oid].get(r_code, 0.0) + cost, 2)
 
@@ -296,7 +311,8 @@ def analyze_network(
 
     # Опциональное обогащение IsolationForest (если установлен scikit-learn)
     iforest_flags: set[int] = set()
-    if IsolationForest is not None and np is not None and len(offices) >= 10:
+    complete_offices = [o for o in offices if all((int(o["id"]), resource, latest_period) in reading_idx for resource in ("electricity", "heat", "cold_water"))]
+    if IsolationForest is not None and np is not None and len(complete_offices) >= 10:
         feat_matrix = np.array(
             [
                 [
@@ -304,13 +320,13 @@ def analyze_network(
                     heat_per_sqm_hdd[int(o["id"])],
                     water_per_person[int(o["id"])],
                 ]
-                for o in offices
+                for o in complete_offices
             ],
             dtype=float,
         )
         clf = IsolationForest(n_estimators=100, contamination=0.20, random_state=42)
         preds = clf.fit_predict(feat_matrix)
-        for o, pred in zip(offices, preds):
+        for o, pred in zip(complete_offices, preds):
             if pred == -1:
                 iforest_flags.add(int(o["id"]))
 
@@ -377,7 +393,7 @@ def analyze_network(
 
         # --- Проверка электроэнергии (illegal_tap_mining / it_no_sleep) ---
         r_elec = reading_idx.get((oid, "electricity", latest_period))
-        peer_elec_rates = [elec_per_sqm[pid] for pid in peer_ids if elec_per_sqm.get(pid, 0.0) > 0]
+        peer_elec_rates = [elec_per_sqm[pid] for pid in peer_ids if (pid, "electricity", latest_period) in reading_idx]
         if r_elec and peer_elec_rates:
             med_elec_rate = _median(peer_elec_rates)
             expected_kwh = med_elec_rate * area
@@ -443,7 +459,7 @@ def analyze_network(
 
         # --- Проверка тепловой энергии с погодной нормализацией ГСОП ---
         r_heat = reading_idx.get((oid, "heat", latest_period))
-        peer_heat_rates = [heat_per_sqm_hdd[pid] for pid in peer_ids if heat_per_sqm_hdd.get(pid, 0.0) > 0]
+        peer_heat_rates = [heat_per_sqm_hdd[pid] for pid in peer_ids if (pid, "heat", latest_period) in reading_idx]
         if r_heat and float(r_heat.get("consumption", 0.0)) > 0 and peer_heat_rates:
             t_out = float(r_heat.get("outdoor_temp_c", 0.0))
             t_in = float(r_heat.get("indoor_temp_c", 21.0))
@@ -546,7 +562,7 @@ def analyze_network(
 
         # --- Проверка ХВС (скрытая утечка воды) ---
         r_water = reading_idx.get((oid, "cold_water", latest_period))
-        peer_water_rates = [water_per_person[pid] for pid in peer_ids if water_per_person.get(pid, 0.0) > 0]
+        peer_water_rates = [water_per_person[pid] for pid in peer_ids if (pid, "cold_water", latest_period) in reading_idx]
         if r_water and peer_water_rates:
             people_equiv = max(1.0, float(off.get("staff_count", 3)) + float(off.get("monthly_visitors", 1000)) / 1200.0)
             expected_m3 = _median(peer_water_rates) * people_equiv
@@ -616,15 +632,16 @@ def analyze_network(
         visitors = max(1, int(off.get("monthly_visitors", 1000)))
         peer_ids = peers_by_office[oid]
 
-        peer_elec_med = _median([elec_per_sqm[pid] for pid in peer_ids if elec_per_sqm.get(pid, 0.0) > 0]) or max(elec_per_sqm[oid], 1.0)
-        peer_heat_med = _median([heat_per_sqm_hdd[pid] for pid in peer_ids if heat_per_sqm_hdd.get(pid, 0.0) > 0])
+        peer_elec_med = _median([elec_per_sqm[pid] for pid in peer_ids if (pid, "electricity", latest_period) in reading_idx]) or max(elec_per_sqm[oid], 1.0)
+        peer_heat_med = _median([heat_per_sqm_hdd[pid] for pid in peer_ids if (pid, "heat", latest_period) in reading_idx])
 
-        ratios = [elec_per_sqm[oid] / max(peer_elec_med, 0.1)]
+        ratios = [elec_per_sqm[oid] / max(peer_elec_med, 0.1)] if (oid, "electricity", latest_period) in reading_idx else []
         if heat_per_sqm_hdd[oid] > 0 and peer_heat_med > 0:
             ratios.append(heat_per_sqm_hdd[oid] / peer_heat_med)
         if anomalies_per_office.get(oid, 0) > 0:
-            ratios.append(max(ratios) * 1.12)
-        composite_ratio = sum(ratios) / len(ratios)
+            if ratios:
+                ratios.append(max(ratios) * 1.12)
+        composite_ratio = sum(ratios) / len(ratios) if ratios else 1.0
         eff_class, eff_score = _efficiency_class_from_ratio(composite_ratio)
 
         total_m_rub = round(sum(month_costs[oid].values()), 2)
@@ -672,6 +689,9 @@ def analyze_network(
             "total_cost_month_rub": total_m_rub,
             "annual_cost_rub": total_y_rub,
             "annual_costs_by_resource": dict(annual_costs[oid]),
+            "annual_cost_months_by_resource": {code: len({r["period"] for r in all_readings if int(r["office_id"]) == oid and (r.get("resource_code") or RESOURCE_ID_TO_CODE.get(int(r.get("resource_type_id", 1)), "electricity")) == code and id(r) in annual_rows}) for code in annual_costs[oid]},
+            "available_metrics": [code for code in ("electricity", "heat", "cold_water") if (oid, code, latest_period) in reading_idx],
+            "rating_has_comparable_data": bool(ratios),
             "weather_normalized_trend_pct": weather_trend_pct,
             "raw_heat_trend_pct": raw_trend_pct,
             "peer_office_ids": peer_ids,
