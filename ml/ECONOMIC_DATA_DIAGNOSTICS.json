@@ -1,0 +1,69 @@
+{
+  "legacy": {
+    "pairs": 115,
+    "complete": 115,
+    "incomplete": 0,
+    "tariff_months": {
+      "available": 1380
+    },
+    "quarantined_readings": 0,
+    "blocked_historical_cost": 0,
+    "seconds": 0.12538560000393772
+  },
+  "physical": {
+    "pairs": 385,
+    "complete": 385,
+    "incomplete": 0,
+    "tariff_months": {
+      "available": 4620
+    },
+    "quarantined_readings": 0,
+    "blocked_historical_cost": 0,
+    "seconds": 0.765320900005463
+  },
+  "research": {
+    "pairs": 1919,
+    "complete": 1919,
+    "incomplete": 0,
+    "tariff_months": {
+      "available": 23028
+    },
+    "quarantined_readings": 0,
+    "blocked_historical_cost": 0,
+    "seconds": 6.100988500002131
+  },
+  "damaged_physical": {
+    "pairs": 385,
+    "complete": 375,
+    "incomplete": 10,
+    "tariff_months": {
+      "available": 4610
+    },
+    "quarantined_readings": 10,
+    "blocked_historical_cost": 10,
+    "seconds": 0.8450513999996474
+  },
+  "scenarios": {
+    "LED": {
+      "physical_savings": 1200.0000000000002,
+      "effective_tariff_rub": 6,
+      "annual_gross_savings_rub": 7200.000000000002,
+      "annual_net_savings_rub": 7200.000000000002,
+      "capex_rub": 18000,
+      "additional_annual_opex_rub": 0,
+      "payback_months": 29.999999999999993,
+      "payback_status": "estimated"
+    },
+    "IT_sleep": {
+      "physical_savings": 600.0,
+      "effective_tariff_rub": 6,
+      "annual_gross_savings_rub": 3600.0,
+      "annual_net_savings_rub": 3600.0,
+      "capex_rub": 3000,
+      "additional_annual_opex_rub": 0,
+      "payback_months": 10.0,
+      "payback_status": "estimated"
+    },
+    "note": "Пользовательские сценарии, не измеренная экономия."
+  }
+}
