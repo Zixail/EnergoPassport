@@ -42,8 +42,8 @@ interface TwinAnalyticsProps {
 export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
   const navigate = useNavigate();
 
-  // Бэкенд строит тренд по теплу, а если тепла нет — по электроэнергии
-  const hasHeat = (office.meters ?? []).some((m) => m.resource_code === 'heat');
+  // Бэкенд строит тренд по теплу (если по нему есть показания), иначе — по электроэнергии
+  const hasHeat = benchmark.metrics_comparison.some((m) => m.resource_code === 'heat');
   const trendUnit = hasHeat ? 'Гкал' : 'кВт·ч';
   const trendTitle = hasHeat ? 'теплу' : 'электроэнергии';
   const hasOffSeasonZeros =

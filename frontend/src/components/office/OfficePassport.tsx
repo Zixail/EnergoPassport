@@ -142,7 +142,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
         </p>
       )}
 
-      <div role="tablist" aria-label="Разделы паспорта ОПС" className="flex flex-wrap gap-5 border-b border-post-border">
+      <div role="tablist" aria-label="Разделы паспорта ОПС" className="relative z-10 flex flex-wrap gap-5 border-b border-post-border">
         {TABS.map(([key, label]) => (
           <button
             key={key}
@@ -150,7 +150,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
             role="tab"
             aria-selected={tab === key}
             onClick={() => setTab(key)}
-            className={`-mb-px border-b-2 pb-2.5 text-xs transition ${
+            className={`-mb-px cursor-pointer border-b-2 pt-1 pb-2.5 text-xs transition ${
               tab === key
                 ? 'border-post-blue font-bold text-post-navy'
                 : 'border-transparent font-medium text-post-metal hover:text-post-black'

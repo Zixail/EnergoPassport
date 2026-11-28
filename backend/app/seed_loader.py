@@ -701,8 +701,10 @@ def _load_dataset_into_db(
 
     prefix_ru = {"electricity": "ЭЭ", "heat": "ТЭ", "cold_water": "ХВ", "hot_water": "ГВ", "gas": "ГЗ"}
     for off in office_by_postal.values():
-        default_codes = ["electricity", "heat", "cold_water"]
-        if off.heating_source == "own_gas_boiler":
+        default_codes = ["electricity", "cold_water"]
+        if off.heating_source == "central_tso":
+            default_codes.append("heat")
+        elif off.heating_source == "own_gas_boiler":
             default_codes.append("gas")
         for rcode in default_codes:
             rt = res_by_code[rcode]
