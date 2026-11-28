@@ -43,6 +43,19 @@ class HealthResponse(BaseModel):
     demo_mode: bool
 
 
+class DemoResetRequest(BaseModel):
+    office_count: int = Field(default=60, ge=10, le=150)
+    months: int = Field(default=18, ge=12, le=24)
+
+
+class DemoResetResponse(BaseModel):
+    status: str = "ok"
+    offices_count: int
+    months: int
+    readings_count: int
+    anomalies_count: int
+
+
 class RoleInfo(BaseModel):
     code: RoleCode
     label: str

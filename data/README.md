@@ -21,3 +21,20 @@ python -m data.generate_seed --profile demo --offices 100 --months 24 --output d
 Воспроизводимая сверка физических закономерностей: `python -B -m data.physical_diagnostics`; результаты seed 42 приведены в [PHYSICAL_DIAGNOSTICS.md](PHYSICAL_DIAGNOSTICS.md). Диагностика проверяет внутреннюю связность модельных формул и не является валидацией на реальных данных.
 
 Контролируемые синтетические нарушения и отдельные эталонные метки доступны через `python -B -m data.anomaly_injection --offices 100 --months 24 --summary-only`. Формат, формулы и ограничения описаны в [ANOMALY_MODEL.md](ANOMALY_MODEL.md).
+
+## Образцы квитанций и снимков счётчиков для проверки OCR (`data/sample_receipts/`)
+
+Скрипт `data/generate_receipt_images.py` формирует в `data/sample_receipts/` (и дублирует в `frontend/public/sample-receipts/`) 6 демонстрационных файлов для проверки локального движка `RapidOCR` (`POST /api/v1/readings/ocr`):
+- `01_teplo_183038_murmansk.png` — ведомость ТСО по отоплению (ОПС `183038` Мурманск, `332.80` Гкал);
+- `02_elektro_190013_spb.png` — акт показаний электроэнергии (ОПС `190013` Санкт-Петербург, `38250.5` кВт·ч);
+- `03_hvs_354000_sochi.png` — квитанция ХВС (ОПС `354000` Сочи, `584.20` м³);
+- `04_tablo_schetchika_24680.png` — крупный план табло счётчика (`24680.4`) без реквизитов отделения;
+- `05_vedomost_teplo_101004_moscow.txt` — текстовая выгрузка показаний тепла (ОПС `101004` Москва);
+- `06_pustoy_kadr_bez_pokazaniy.png` — пустой кадр без цифр для проверки честного статуса `recognized=false`.
+
+Повторная генерация образцов:
+```sh
+python -m data.generate_receipt_images
+```
+
+В веб-приложении при включённом `DEMO_MODE=true` объём загружаемого в СУБД датасета задаётся переменными `SEED_OFFICE_COUNT` и `SEED_MONTHS` (по умолчанию в Docker: `60 ОПС × 18 мес.`) и может быть перегенерирован на лету через кнопку **«Сброс демо»** (`POST /api/v1/system/demo-reset`).

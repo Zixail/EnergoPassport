@@ -1,9 +1,11 @@
 import { Suspense, useCallback, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useMatch } from 'react-router-dom';
-import { LogIn, LogOut, Menu, MessageSquareText, X } from 'lucide-react';
+import { LogIn, LogOut, Menu, MessageSquareText, RotateCcw, X } from 'lucide-react';
 import { DEMO_ROLES, type RoleCode } from '../../api/types';
+import { useHealth } from '../../hooks/queries';
 import { cleanDisplayText } from '../../lib/format';
 import { useRole } from '../../lib/role';
+import { DemoResetModal } from '../admin/DemoResetModal';
 import { AiAssistantDrawer } from '../AiAssistantDrawer';
 import { AiContext, type AiAskRequest } from '../ai/AiContext';
 import { LoginModal } from '../auth/LoginModal';
@@ -18,10 +20,12 @@ const HEADER_BUTTON =
 /** Общий каркас в эстетике портала pochta.ru: чистая белая шапка, лаконичное меню и рабочая область. */
 export function AppLayout() {
   const { role, user, setRole, logout } = useRole();
+  const health = useHealth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [aiRequest, setAiRequest] = useState<AiAskRequest | null>(null);
   const [loginOpen, setLoginOpen] = useState(false);
+  const [demoResetOpen, setDemoResetOpen] = useState(false);
   const requestCounter = useRef(0);
 
   const officeMatch = useMatch('/offices/:officeId');
@@ -130,6 +134,19 @@ export function AppLayout() {
                 </>
               )}
 
+              {health.data?.demo_mode && (!user || user.role === 'admin') && (
+                <button
+                  type="button"
+                  onClick={() => setDemoResetOpen(true)}
+                  className={HEADER_BUTTON}
+                  title="Сбросить демо-стенд и выбрать объём синтетических данных"
+                  aria-label="Сбросить демо-данные"
+                >
+                  <RotateCcw className="h-4 w-4 text-post-metal" />
+                  <span className="hidden lg:inline">Сброс демо</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setAiDrawerOpen(true)}
@@ -192,6 +209,7 @@ export function AppLayout() {
         <MobileTabBar onMenu={() => setMobileMenuOpen(true)} />
 
         {loginOpen && <LoginModal onClose={() => setLoginOpen(false)} />}
+        {demoResetOpen && <DemoResetModal onClose={() => setDemoResetOpen(false)} />}
 
         <AiAssistantDrawer
           isOpen={aiDrawerOpen}

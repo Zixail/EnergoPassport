@@ -243,3 +243,21 @@ def test_full_api_smoke_contract():
         r_audit = client.get("/api/v1/audit-logs", headers={"X-Demo-Role": "admin"})
         assert r_audit.status_code == 200
         assert len(r_audit.json()) >= 2
+
+        # 8. Сброс демо-стенда (доступен только admin в DEMO_MODE=true)
+        r_reset_forbidden = client.post(
+            "/api/v1/system/demo-reset",
+            headers={"X-Demo-Role": "office_staff"},
+            json={"office_count": 30, "months": 12},
+        )
+        assert r_reset_forbidden.status_code == 403
+
+        r_reset_ok = client.post(
+            "/api/v1/system/demo-reset",
+            headers={"X-Demo-Role": "admin"},
+            json={"office_count": 30, "months": 12},
+        )
+        assert r_reset_ok.status_code == 200
+        assert r_reset_ok.json()["offices_count"] == 30
+        assert r_reset_ok.json()["months"] == 12
+        assert r_reset_ok.json()["anomalies_count"] >= 1

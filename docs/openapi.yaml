@@ -30,6 +30,34 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/HealthResponse" }
 
+  /system/demo-reset:
+    post:
+      summary: Сброс и повторная генерация синтетических данных демонстрационного стенда (только при DEMO_MODE=true)
+      tags: [System]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DemoResetRequest" }
+      responses:
+        "200":
+          description: Демонстрационные данные пересозданы
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DemoResetResponse" }
+        "401":
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Доступно только администратору при включённом DEMO_MODE=true
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "422":
+          description: Ошибка валидации параметров объёма выборки
+
   /auth/login:
     post:
       summary: Аутентификация пользователя по логину и паролю с выдачей HS256 JWT
@@ -1956,3 +1984,32 @@ components:
         tasks:
           type: array
           items: { $ref: "#/components/schemas/MaintenanceTask" }
+
+    DemoResetRequest:
+      type: object
+      properties:
+        office_count:
+          type: integer
+          minimum: 10
+          maximum: 150
+          default: 60
+        months:
+          type: integer
+          minimum: 12
+          maximum: 24
+          default: 18
+
+    DemoResetResponse:
+      type: object
+      required:
+        - status
+        - offices_count
+        - months
+        - readings_count
+        - anomalies_count
+      properties:
+        status: { type: string }
+        offices_count: { type: integer }
+        months: { type: integer }
+        readings_count: { type: integer }
+        anomalies_count: { type: integer }

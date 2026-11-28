@@ -575,7 +575,7 @@ def _load_dataset_into_db(
         h_src = str(o_raw.get("heating_source", "central_tso"))
         cf_raw = dict(o_raw.get("custom_fields") or {})
         pcode_str = str(o_raw["postal_code"])
-        is_partial_1c = pcode_str in PARTIAL_1C_POSTAL_CODES
+        is_partial_1c = (pcode_str in PARTIAL_1C_POSTAL_CODES) or (idx > 30 and idx % 3 == 1)
         own_type = None if is_partial_1c else (
             o_raw.get("ownership_type") or (
                 "rented_mkd" if o_type == "mkd_builtin" else "own_building"
@@ -591,6 +591,8 @@ def _load_dataset_into_db(
             tso_sched = None
             floor_plan = None
             cf_raw.pop("tso_contract_number", None)
+            if idx > 30:
+                cf_raw["partial_1c_import"] = True
         else:
             tso_name = o_raw.get("tso_name") or (default_tso_name if h_src == "central_tso" else None)
             tso_contract = o_raw.get("tso_contract_number") or cf_raw.get("tso_contract_number") or (
@@ -964,10 +966,14 @@ def _backfill_hierarchy_and_tso(db: Session) -> None:
     for off in db.scalars(select(PostOffice)).all():
         reg = reg_by_id.get(off.region_id)
         reg_code = reg.code if reg else ""
-        if not off.ownership_type and off.postal_code not in PARTIAL_1C_POSTAL_CODES:
+        is_partial_office = (
+            off.postal_code in PARTIAL_1C_POSTAL_CODES
+            or bool((off.custom_fields or {}).get("partial_1c_import"))
+        )
+        if not off.ownership_type and not is_partial_office:
             off.ownership_type = "rented_mkd" if off.office_type == "mkd_builtin" else "own_building"
             changed = True
-        if off.heating_source == "central_tso" and off.postal_code not in PARTIAL_1C_POSTAL_CODES:
+        if off.heating_source == "central_tso" and not is_partial_office:
             default_tso_name, default_tso_sched = REGION_TSO_DEFAULTS.get(
                 reg_code, ("Региональная ТСО", "95/70")
             )
@@ -1079,6 +1085,7 @@ def _ensure_demo_users(
 
 def init_and_seed_db(db: Session) -> None:
     """Создаёт таблицы БД и наполняет стартовым демо-миром, если база пуста."""
+    settings = get_settings()
     bind = db.get_bind() or engine
     Base.metadata.create_all(bind=bind)
     _ensure_schema_columns(db)
@@ -1087,17 +1094,23 @@ def init_and_seed_db(db: Session) -> None:
 
     offices_cnt = db.scalar(select(func.count(PostOffice.id))) or 0
     if offices_cnt == 0:
+        seed_offices = max(4, min(150, int(settings.SEED_OFFICE_COUNT)))
+        seed_months = max(12, min(24, int(settings.SEED_MONTHS)))
         dataset: dict[str, Any] | None = None
         try:
             from data.generate_seed import generate_dataset  # type: ignore
 
-            candidate = generate_dataset()
+            candidate = generate_dataset(office_count=seed_offices, months=seed_months)
             if isinstance(candidate, dict) and (candidate.get("post_offices") or candidate.get("offices")):
                 dataset = candidate
-                logger.info("Загружен синтетический датасет из data.generate_seed.generate_dataset().")
+                logger.info(
+                    "Загружен синтетический датасет (%s ОПС × %s мес.) из data.generate_seed.",
+                    seed_offices,
+                    seed_months,
+                )
         except Exception as exc:
             logger.info(
-                "Модуль data.generate_seed пока не готов (%s) — загружается встроенный мини-сид на 4 ОПС.",
+                "Модуль data.generate_seed недоступен (%s) — загружается резервный сид.",
                 exc,
             )
 
@@ -1110,3 +1123,51 @@ def init_and_seed_db(db: Session) -> None:
         _ensure_demo_users(db)
 
     run_anomaly_detection(db)
+
+
+def reset_and_reseed_demo_db(
+    db: Session,
+    office_count: int = 60,
+    months: int = 18,
+) -> dict[str, int]:
+    """Очищает рабочие таблицы демо-стенда и заново наполняет БД синтетическим датасетом заданного объёма."""
+    from sqlalchemy import delete
+
+    safe_offices = max(10, min(150, int(office_count)))
+    safe_months = max(12, min(24, int(months)))
+
+    db.execute(delete(User))
+    db.execute(delete(MaintenanceTask))
+    db.execute(delete(Anomaly))
+    db.execute(delete(MeterReading))
+    db.execute(delete(Meter))
+    db.execute(delete(OfficeEquipment))
+    db.execute(delete(PostOffice))
+    db.execute(delete(Tariff))
+    db.execute(delete(Region))
+    db.execute(delete(CustomFieldDef))
+    db.execute(delete(DictionaryItem))
+    db.execute(delete(ResourceType).where(ResourceType.is_custom.is_(True)))
+    db.flush()
+    db.expunge_all()
+
+    res_by_code = _ensure_base_catalogs(db)
+    db.flush()
+
+    from data.generate_seed import generate_dataset  # type: ignore
+
+    dataset = generate_dataset(office_count=safe_offices, months=safe_months)
+    _load_dataset_into_db(db, dataset, res_by_code)
+    run_anomaly_detection(db)
+
+    offices_cnt = int(db.scalar(select(func.count(PostOffice.id))) or 0)
+    readings_cnt = int(db.scalar(select(func.count(MeterReading.id))) or 0)
+    anomalies_cnt = int(
+        db.scalar(select(func.count(Anomaly.id)).where(Anomaly.status.in_(["open", "in_progress"]))) or 0
+    )
+    return {
+        "offices_count": offices_cnt,
+        "months": safe_months,
+        "readings_count": readings_cnt,
+        "anomalies_count": anomalies_cnt,
+    }

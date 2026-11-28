@@ -31,6 +31,7 @@ import {
   getRegions,
   importReadingsFile,
   recognizeMeterOcr,
+  resetDemoStand,
   runWhatIfSimulation,
   updateMaintenanceTask,
   updateOffice,
@@ -42,6 +43,7 @@ import type {
   TariffCreate,
   TariffUpdate,
   CustomFieldDefCreate,
+  DemoResetRequest,
   DictionaryItemCreate,
   EquipmentCreate,
   MaintenanceFilterParams,
@@ -226,6 +228,16 @@ export function useImportReadings() {
 
 export function useOcr() {
   return useMutation({ mutationFn: (file: File) => recognizeMeterOcr(file) });
+}
+
+export function useDemoReset() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload?: DemoResetRequest) => resetDemoStand(payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries();
+    },
+  });
 }
 
 /** После записи данных обновляем всё, что от них зависит: сводку, реестр, паспорт, аномалии. */
