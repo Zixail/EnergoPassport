@@ -530,7 +530,11 @@ def _load_dataset_into_db(
                 resource_type_id=rt.id,
                 price_per_unit_rub=float(t_raw.get("price_per_unit_rub", DEFAULT_TARIFF_PRICES.get(rcode, 7.0))),
                 night_price_rub=float(t_raw["night_price_rub"]) if t_raw.get("night_price_rub") is not None else None,
-                valid_from=str(t_raw.get("valid_from", "2025-01-01")),
+                valid_from=(
+                    "2025-01-01"
+                    if str(t_raw.get("valid_from", "")) in ("", "2026-01-01")
+                    else str(t_raw["valid_from"])
+                ),
             )
             db.add(tf)
             db.flush()
@@ -977,6 +981,40 @@ def _backfill_hierarchy_and_tso(db: Session) -> None:
             if not off.tso_temp_schedule:
                 off.tso_temp_schedule = default_tso_sched
                 changed = True
+
+    # Выравнивание двухзонной стоимости ЭЭ и даты старта базовых тарифов на ранее созданных БД
+    all_tariffs = list(db.scalars(select(Tariff)).all())
+    tariffs_by_region_res: dict[tuple[int, int], list[Tariff]] = {}
+    for tf in all_tariffs:
+        tariffs_by_region_res.setdefault((tf.region_id, tf.resource_type_id), []).append(tf)
+    for grp in tariffs_by_region_res.values():
+        if len(grp) == 1 and grp[0].valid_from == "2026-01-01":
+            grp[0].valid_from = "2025-01-01"
+            changed = True
+
+    elec_rt = db.scalar(select(ResourceType).where(ResourceType.code == "electricity"))
+    if elec_rt is not None:
+        office_reg_map = {o.id: o.region_id for o in db.scalars(select(PostOffice)).all()}
+        seed_elec_readings = db.scalars(
+            select(MeterReading).where(
+                MeterReading.resource_type_id == elec_rt.id,
+                MeterReading.created_by == "seed_loader",
+            )
+        ).all()
+        for r in seed_elec_readings:
+            reg_id = office_reg_map.get(r.office_id)
+            if reg_id is None:
+                continue
+            tf = select_tariff_for_period(all_tariffs, reg_id, elec_rt.id, period=r.period)
+            if tf and tf.night_price_rub is not None and r.consumption is not None:
+                nf = max(0.0, min(100.0, float(r.night_share_pct or 0.0))) / 100.0
+                expected_cost = round(
+                    float(r.consumption) * ((1.0 - nf) * float(tf.price_per_unit_rub) + nf * float(tf.night_price_rub)),
+                    2,
+                )
+                if abs(float(r.cost_rub or 0.0) - expected_cost) > 0.02:
+                    r.cost_rub = expected_cost
+                    changed = True
 
     if changed:
         db.commit()

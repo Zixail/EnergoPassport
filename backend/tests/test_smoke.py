@@ -127,6 +127,7 @@ def test_full_api_smoke_contract():
         assert r_ml_diag.status_code == 200
         assert r_ml_diag.json()["profile"] == "summary"
         assert r_ml_diag.json()["module_status"]["data_quality"]["status"] == "ok"
+        assert r_ml_diag.json()["data_quality_summary"]["issues_by_severity"]["ERROR"] == 0
         assert r_ml_diag.json()["module_status"]["statistical_detector"]["status"] == "ok"
         assert r_ml_diag.json()["module_status"]["recommendations"]["status"] == "ok"
 
