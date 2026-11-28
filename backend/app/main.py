@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.database import SessionLocal
 from app.routers import ai, analytics, dictionaries, maintenance, offices, readings, system, tariffs
 from app.seed_loader import init_and_seed_db
+from app.services.analytics_engine import warmup_ml_pipeline
 
 logging.basicConfig(
     level=logging.INFO,
@@ -26,6 +27,7 @@ logging.basicConfig(
 async def lifespan(_app: FastAPI):
     with SessionLocal() as db:
         init_and_seed_db(db)
+        warmup_ml_pipeline(db)
     yield
 
 

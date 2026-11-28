@@ -6,9 +6,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libgomp1 fonts-dejavu-core && \
+    rm -rf /var/lib/apt/lists/*
+
 COPY backend/requirements.txt /app/backend/requirements.txt
+COPY ml/requirements.txt /app/ml/requirements.txt
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r /app/backend/requirements.txt
+    pip install --no-cache-dir -r /app/backend/requirements.txt -r /app/ml/requirements.txt
+
+RUN mkdir -p /opt/rapidocr && \
+    python -c "import urllib.request; urllib.request.urlretrieve('https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/eslav_PP-OCRv5_rec_mobile.onnx', '/opt/rapidocr/eslav_PP-OCRv5_rec_mobile.onnx')"
 
 COPY backend/ /app/backend/
 COPY ml/ /app/ml/

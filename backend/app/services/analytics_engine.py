@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from datetime import date
+import hashlib
 import html
 import io
+import json
 import logging
+import os
 import re
 from statistics import median
 from typing import Any
@@ -985,9 +988,10 @@ def run_anomaly_detection(db: Session) -> int:
     либо выполняет встроенную физико-когортную детекцию по эталонным правилам ТЗ.
     Возвращает количество активных аномалий в БД.
     """
-    existing_count = len(db.scalars(select(Anomaly.id)).all())
-    if existing_count > 0:
-        return existing_count
+    existing_anomalies = list(db.scalars(select(Anomaly)).all())
+    if existing_anomalies:
+        enrich_open_anomalies_with_ml(db, existing_anomalies)
+        return len(existing_anomalies)
 
     offices = load_offices_with_relations(db)
     if not offices:
@@ -1083,11 +1087,14 @@ def run_anomaly_detection(db: Session) -> int:
         readings_payload: list[dict[str, Any]] = []
         for o in offices:
             for r in o.readings:
+                rt_obj = res_by_id.get(r.resource_type_id)
                 r_item: dict[str, Any] = {
                     "id": r.id,
+                    "meter_id": r.meter_id,
                     "office_id": r.office_id,
                     "resource_type_id": r.resource_type_id,
-                    "resource_code": res_by_id[r.resource_type_id].code if r.resource_type_id in res_by_id else "",
+                    "resource_code": rt_obj.code if rt_obj else "",
+                    "unit": rt_obj.unit if rt_obj else "",
                     "period": r.period,
                     "reading_value": float(r.reading_value) if r.reading_value is not None else 0.0,
                     "consumption": float(r.consumption) if r.consumption is not None else 0.0,
@@ -1112,11 +1119,13 @@ def run_anomaly_detection(db: Session) -> int:
                 if tf is not None:
                     tariffs_payload.append(
                         {
+                            "id": tf.id,
                             "region_id": tf.region_id,
                             "resource_type_id": tf.resource_type_id,
                             "resource_code": rt.code,
                             "price_per_unit_rub": float(tf.price_per_unit_rub) if tf.price_per_unit_rub is not None else 0.0,
-                            "valid_from": tf.valid_from or "2026-01-01",
+                            "night_price_rub": float(tf.night_price_rub) if tf.night_price_rub is not None else None,
+                            "valid_from": tf.valid_from or "2025-01-01",
                         }
                     )
 
@@ -1160,6 +1169,8 @@ def run_anomaly_detection(db: Session) -> int:
                 mr.anomaly_detected = True
             created_from_ml += 1
         if created_from_ml > 0:
+            db.flush()
+            enrich_open_anomalies_with_ml(db)
             db.commit()
             return created_from_ml
     except Exception as exc:
@@ -1346,6 +1357,8 @@ def run_anomaly_detection(db: Session) -> int:
                 )
                 created += 1
 
+    db.flush()
+    enrich_open_anomalies_with_ml(db)
     db.commit()
     return created
 
@@ -1757,6 +1770,7 @@ def recalculate_anomalies_for_targets(
         return 0
 
     db.flush()
+    ml_confirmations = _build_ml_confirmation_lookup(db)
 
     all_offices = load_offices_with_relations(db)
     office_by_id = {o.id: o for o in all_offices}
@@ -1786,6 +1800,12 @@ def recalculate_anomalies_for_targets(
         # Если по одному ресурсу в ОПС несколько счётчиков, оцениваем последнее/наибольшее показание
         target_reading = max(period_readings, key=lambda r: (float(r.consumption or 0.0), r.id))
         detected = _evaluate_reading_anomaly(office, target_reading, rt, peers, tariffs)
+        if detected is not None:
+            ml_note = ml_confirmations.get((office_id, rt.code, period))
+            detected["explanation_ru"] = _append_ml_confirmation(
+                str(detected.get("explanation_ru") or ""),
+                ml_note,
+            )
 
         existing_non_af = list(
             db.scalars(
@@ -2317,3 +2337,315 @@ def build_anomaly_act_xlsx(db: Session, anomaly: Anomaly) -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+_ML_IFOREST_BUNDLE_INITIALIZED = False
+_ML_IFOREST_BUNDLE: dict[str, Any] | None = None
+_ML_PIPELINE_CACHE_KEY: str | None = None
+_ML_PIPELINE_CACHE_RESULT: dict[str, Any] | None = None
+_ML_CONFIRMATION_RE = re.compile(
+    r"\s*Подтверждено (?:ML-конвейером|статистической ML-моделью|моделью Isolation Forest)[^.]*\."
+)
+_ML_HEATING_BASE_C = 20.0
+
+
+def _get_trusted_isolation_forest_bundle() -> dict[str, Any] | None:
+    """Обучает и кеширует в памяти доверенный bundle ресурсного Isolation Forest (база ГСОП 20 °C)."""
+    global _ML_IFOREST_BUNDLE_INITIALIZED, _ML_IFOREST_BUNDLE
+    if _ML_IFOREST_BUNDLE_INITIALIZED:
+        return _ML_IFOREST_BUNDLE
+    _ML_IFOREST_BUNDLE_INITIALIZED = True
+    try:
+        from data.generate_seed import generate_dataset  # type: ignore
+        from ml.data_quality import validate_dataset  # type: ignore
+        from ml.feature_engineering import build_features  # type: ignore
+        from ml.isolation_forest_detector import fit_isolation_forest  # type: ignore
+
+        train_ds = generate_dataset(
+            777,
+            office_count=30,
+            months=24,
+            end_period="2024-11",
+            consumption_model="physical",
+        )
+        quality = validate_dataset(train_ds, config={"deduplicate_identical": True})
+        features = build_features(
+            train_ds,
+            config={"heating_base_c": _ML_HEATING_BASE_C},
+            quality_report=quality,
+        )
+        _ML_IFOREST_BUNDLE = fit_isolation_forest(features)
+    except Exception as exc:
+        logger.info("Ресурсный Isolation Forest недоступен в текущем окружении (%s)", type(exc).__name__)
+        _ML_IFOREST_BUNDLE = None
+    return _ML_IFOREST_BUNDLE
+
+
+def build_ml_dataset_from_db(db: Session) -> dict[str, list[dict[str, Any]]]:
+    """Собирает полный контракт dataset из таблиц БД для ml.integration_pipeline.analyze_dataset."""
+    regions = list(db.scalars(select(Region).order_by(Region.id)).all())
+    res_types = list(db.scalars(select(ResourceType).order_by(ResourceType.id)).all())
+    res_by_id = {rt.id: rt for rt in res_types}
+    offices = load_offices_with_relations(db)
+    tariffs = list(db.scalars(select(Tariff).order_by(Tariff.id)).all())
+
+    regions_out = [
+        {
+            "id": reg.id,
+            "code": reg.code,
+            "name": reg.name,
+            "macroregion": reg.macroregion,
+            "ufps_name": reg.ufps_name,
+            "climate_zone": reg.climate_zone,
+            "base_indoor_temp_c": float(reg.base_indoor_temp_c),
+            "heating_season_days": int(reg.heating_season_days),
+        }
+        for reg in regions
+    ]
+    res_out = [
+        {
+            "id": rt.id,
+            "code": rt.code,
+            "name": rt.name,
+            "unit": rt.unit,
+            "is_custom": bool(rt.is_custom),
+        }
+        for rt in res_types
+    ]
+    offices_out: list[dict[str, Any]] = []
+    equip_out: list[dict[str, Any]] = []
+    meters_out: list[dict[str, Any]] = []
+    readings_out: list[dict[str, Any]] = []
+
+    for off in sorted(offices, key=lambda o: o.id):
+        off_dict: dict[str, Any] = {
+            "id": off.id,
+            "postal_code": off.postal_code,
+            "name": off.name,
+            "region_id": off.region_id,
+            "office_type": off.office_type,
+            "ownership_type": off.ownership_type,
+            "tso_name": off.tso_name,
+            "tso_contract_number": off.tso_contract_number,
+            "tso_temp_schedule": off.tso_temp_schedule,
+            "area_sqm": float(off.area_sqm),
+            "ceiling_height_m": float(off.ceiling_height_m) if off.ceiling_height_m is not None else None,
+            "floors_total": int(off.floors_total) if off.floors_total is not None else None,
+            "floor_num": int(off.floor_num) if off.floor_num is not None else None,
+            "wall_material": off.wall_material,
+            "window_type": off.window_type,
+            "has_cold_extension": bool(off.has_cold_extension),
+            "heating_source": off.heating_source,
+            "has_weather_automation": bool(off.has_weather_automation),
+            "work_hours_per_week": float(off.work_hours_per_week) if off.work_hours_per_week is not None else None,
+            "staff_count": int(off.staff_count) if off.staff_count is not None else None,
+            "monthly_visitors": int(off.monthly_visitors) if off.monthly_visitors is not None else None,
+            "custom_fields": dict(off.custom_fields or {}),
+        }
+        offices_out.append(off_dict)
+
+        for eq in sorted(off.equipment, key=lambda item: item.id):
+            equip_out.append(
+                {
+                    "id": eq.id,
+                    "office_id": eq.office_id,
+                    "category": eq.category,
+                    "name": eq.name,
+                    "quantity": int(eq.quantity),
+                    "power_kw": float(eq.power_kw),
+                    "avg_hours_per_day": float(eq.avg_hours_per_day),
+                    "heat_emission_ratio": float(eq.heat_emission_ratio),
+                    "condition_status": eq.condition_status,
+                    "custom_fields": dict(eq.custom_fields or {}),
+                }
+            )
+
+        for m in sorted(off.meters, key=lambda item: item.id):
+            rt = res_by_id.get(m.resource_type_id)
+            meters_out.append(
+                {
+                    "id": m.id,
+                    "office_id": m.office_id,
+                    "resource_type_id": m.resource_type_id,
+                    "resource_code": rt.code if rt else None,
+                    "unit": rt.unit if rt else None,
+                    "serial_number": m.serial_number,
+                    "installed_at": m.installed_at,
+                    "next_verification_date": m.next_verification_date,
+                    "is_active": bool(m.is_active),
+                }
+            )
+
+        for r in sorted(off.readings, key=lambda item: item.id):
+            rt = res_by_id.get(r.resource_type_id)
+            readings_out.append(
+                {
+                    "id": r.id,
+                    "meter_id": r.meter_id,
+                    "office_id": r.office_id,
+                    "resource_type_id": r.resource_type_id,
+                    "resource_code": rt.code if rt else None,
+                    "unit": rt.unit if rt else None,
+                    "period": r.period,
+                    "reading_value": float(r.reading_value) if r.reading_value is not None else None,
+                    "consumption": float(r.consumption) if r.consumption is not None else None,
+                    "night_share_pct": float(r.night_share_pct) if r.night_share_pct is not None else None,
+                    "outdoor_temp_c": float(r.outdoor_temp_c) if r.outdoor_temp_c is not None else None,
+                    "indoor_temp_c": float(r.indoor_temp_c) if r.indoor_temp_c is not None else None,
+                    "supply_temp_c": float(r.supply_temp_c) if r.supply_temp_c is not None else None,
+                    "return_temp_c": float(r.return_temp_c) if r.return_temp_c is not None else None,
+                    "cost_rub": float(r.cost_rub) if r.cost_rub is not None else None,
+                }
+            )
+
+    tariffs_out = [
+        {
+            "id": tf.id,
+            "region_id": tf.region_id,
+            "resource_type_id": tf.resource_type_id,
+            "resource_code": res_by_id[tf.resource_type_id].code if tf.resource_type_id in res_by_id else None,
+            "price_per_unit_rub": float(tf.price_per_unit_rub),
+            "night_price_rub": float(tf.night_price_rub) if tf.night_price_rub is not None else None,
+            "valid_from": tf.valid_from,
+        }
+        for tf in tariffs
+    ]
+
+    return {
+        "regions": regions_out,
+        "resource_types": res_out,
+        "post_offices": offices_out,
+        "office_equipment": equip_out,
+        "meters": meters_out,
+        "meter_readings": readings_out,
+        "tariffs": tariffs_out,
+    }
+
+
+def _compute_ml_dataset_digest(dataset: dict[str, list[dict[str, Any]]]) -> str:
+    """Вычисляет детерминированный SHA-256 отпечаток всех значимых полей датасета."""
+    canonical = json.dumps(dataset, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _ensure_ml_pipeline_cache(db: Session) -> dict[str, Any]:
+    """Возвращает актуальный результат analyze_dataset, пересчитывая его при любом изменении SHA-256."""
+    global _ML_PIPELINE_CACHE_KEY, _ML_PIPELINE_CACHE_RESULT
+
+    dataset = build_ml_dataset_from_db(db)
+    cache_key = _compute_ml_dataset_digest(dataset)
+
+    if _ML_PIPELINE_CACHE_KEY != cache_key or _ML_PIPELINE_CACHE_RESULT is None:
+        from ml.integration_pipeline import analyze_dataset  # type: ignore
+
+        bundle = _get_trusted_isolation_forest_bundle()
+        _ML_PIPELINE_CACHE_RESULT = analyze_dataset(
+            dataset,
+            isolation_forest_bundle=bundle,
+            config={
+                "isolation_forest": {"mode": "directional"},
+                "feature_engineering": {"heating_base_c": _ML_HEATING_BASE_C},
+            },
+        )
+        _ML_PIPELINE_CACHE_KEY = cache_key
+
+    return _ML_PIPELINE_CACHE_RESULT
+
+
+def _append_ml_confirmation(explanation_ru: str, ml_note: str | None) -> str:
+    cleaned = _ML_CONFIRMATION_RE.sub("", explanation_ru or "").rstrip()
+    if not ml_note:
+        return cleaned
+    return f"{cleaned} {ml_note}".strip()
+
+
+def _build_ml_confirmation_lookup(db: Session) -> dict[tuple[int, str, str], str]:
+    """Строит индекс подтверждений статмодели и Isolation Forest по ключу (office_id, resource_code, period)."""
+    try:
+        raw_ml = _ensure_ml_pipeline_cache(db)
+    except Exception:
+        return {}
+
+    stat_by_key: dict[tuple[int, str, str], float] = {}
+    for pred in raw_ml.get("statistical_predictions") or []:
+        if pred.get("status") in ("anomaly", "suspicious") and pred.get("anomaly_score") is not None:
+            key = (int(pred["office_id"]), str(pred["resource_code"]), str(pred["period"]))
+            stat_by_key[key] = float(pred["anomaly_score"])
+
+    if_by_key: dict[tuple[int, str, str], float] = {}
+    for pred in raw_ml.get("isolation_forest_predictions") or []:
+        if (
+            pred.get("prediction_available")
+            and pred.get("status") == "anomaly"
+            and pred.get("anomaly_score") is not None
+        ):
+            key = (int(pred["office_id"]), str(pred["resource_code"]), str(pred["period"]))
+            if_by_key[key] = float(pred["anomaly_score"])
+
+    notes: dict[tuple[int, str, str], str] = {}
+    for key in set(stat_by_key) | set(if_by_key):
+        s_score = stat_by_key.get(key)
+        f_score = if_by_key.get(key)
+        if s_score is not None and f_score is not None:
+            notes[key] = (
+                f"Подтверждено ML-конвейером (стат. детектор: {s_score:.2f}, Isolation Forest: {f_score:.2f})."
+            )
+        elif s_score is not None:
+            notes[key] = f"Подтверждено статистической ML-моделью (скор {s_score:.2f})."
+        elif f_score is not None:
+            notes[key] = f"Подтверждено моделью Isolation Forest (скор {f_score:.2f})."
+    return notes
+
+
+def enrich_open_anomalies_with_ml(db: Session, anomalies: list[Anomaly] | None = None) -> None:
+    """Идемпотентно дополняет карточки открытых не-антифрод аномалий подтверждениями ML-моделей."""
+    rows = anomalies if anomalies is not None else list(db.scalars(select(Anomaly)).all())
+    candidates = [
+        a
+        for a in rows
+        if a.status in ("open", "in_progress")
+        and a.anomaly_code not in ANTIFRAUD_ANOMALY_CODES
+        and "Подтверждено " not in (a.explanation_ru or "")
+    ]
+    if not candidates:
+        return
+
+    res_code_by_id = {rt.id: rt.code for rt in db.scalars(select(ResourceType)).all()}
+    confirmations = _build_ml_confirmation_lookup(db)
+    if not confirmations:
+        return
+
+    updated = False
+    for anom in candidates:
+        rcode = res_code_by_id.get(anom.resource_type_id, "")
+        note = confirmations.get((anom.office_id, rcode, anom.period))
+        if note:
+            anom.explanation_ru = _append_ml_confirmation(anom.explanation_ru, note)
+            updated = True
+    if updated and anomalies is not None:
+        db.commit()
+
+
+def warmup_ml_pipeline(db: Session) -> None:
+    """Прогревает доверенный bundle Isolation Forest и кеш ML-конвейера при старте сервера."""
+    _get_trusted_isolation_forest_bundle()
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            _ensure_ml_pipeline_cache(db)
+        except Exception as exc:
+            logger.warning("Не удалось прогреть кеш ML-конвейера на старте: %s", type(exc).__name__)
+
+
+def get_ml_pipeline_diagnostics(db: Session, office_id: int | None = None) -> dict[str, Any]:
+    """Возвращает профиль summary или office единого ML-конвейера (Data Quality, Statistical, IF, R01..R12)."""
+    if office_id is not None:
+        exists = db.scalar(select(PostOffice.id).where(PostOffice.id == office_id))
+        if exists is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Отделение не найдено.")
+
+    from ml.result_views import build_result_view  # type: ignore
+
+    raw_result = _ensure_ml_pipeline_cache(db)
+    if office_id is not None:
+        return build_result_view(raw_result, profile="office", office_id=office_id)
+    return build_result_view(raw_result, profile="summary")

@@ -21,6 +21,8 @@ import type {
   MaintenanceTaskUpdate,
   MeterReading,
   MeterReadingCreate,
+  MlDiagnosticsOffice,
+  MlDiagnosticsSummary,
   NetworkOverview,
   OcrResult,
   OfficesFilterParams,
@@ -419,6 +421,14 @@ export function runWhatIfSimulation(payload: WhatIfRequest): Promise<WhatIfRespo
     method: 'POST',
     body: payload,
   });
+}
+
+export function getMlDiagnosticsSummary(): Promise<MlDiagnosticsSummary> {
+  return request<MlDiagnosticsSummary>('/analytics/ml-diagnostics');
+}
+
+export function getMlDiagnosticsOffice(officeId: number): Promise<MlDiagnosticsOffice> {
+  return request<MlDiagnosticsOffice>('/analytics/ml-diagnostics', { query: { office_id: officeId } });
 }
 
 /* ================= Maintenance Calendar & Logs ================= */

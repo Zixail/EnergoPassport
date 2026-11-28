@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import type { MaintenanceTaskCreate, MaintenanceTaskType } from '../../api/types';
 import { useCreateTask, useOffices } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
-import { TASK_TYPE_LABELS } from '../../lib/labels';
+import { ENERGY_TASK_TYPE_LABELS } from '../../lib/labels';
 import { useRole } from '../../lib/role';
 import { Button } from '../ui/Button';
 import { OptionSelect, optionsFromMap } from '../ui/Controls';
@@ -116,7 +116,7 @@ export function TaskFormModal({ onClose, defaults }: TaskFormModalProps) {
           <Field label="Вид работы" required>
             <OptionSelect
               value={taskType}
-              options={optionsFromMap(TASK_TYPE_LABELS)}
+              options={optionsFromMap(ENERGY_TASK_TYPE_LABELS)}
               onChange={(e) => setTaskType(e.target.value as MaintenanceTaskType)}
             />
           </Field>

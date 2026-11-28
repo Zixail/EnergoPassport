@@ -115,6 +115,14 @@ def _measure_office_effect(
     return 0.0, {}
 
 
+def _payback_months(capex: float | None, annual_savings: float | None) -> float | None:
+    """None means the payback is unknown or there is no positive saving."""
+    import math
+    if capex is None or annual_savings is None or not math.isfinite(capex) or not math.isfinite(annual_savings) or capex < 0 or annual_savings <= 0:
+        return None
+    return round(capex / annual_savings * 12, 1)
+
+
 def simulate_measures(
     offices: list[dict[str, Any]],
     annual_costs_by_office: dict[int, dict[str, float]] | list[str] | None = None,
@@ -154,7 +162,11 @@ def simulate_measures(
 
     for off in offices:
         oid = int(off["id"])
-        off_costs = costs_lookup.get(oid) or _estimate_default_annual_costs(off)
+        off_costs = (
+            costs_lookup[oid]
+            if (isinstance(annual_costs_by_office, dict) and oid in costs_lookup)
+            else _estimate_default_annual_costs(off)
+        )
 
         # Собираем индивидуальные доли экономии по ресурсам для мультипликативной свёртки
         per_res_fracs: dict[str, list[tuple[str, float]]] = {}
@@ -190,7 +202,9 @@ def simulate_measures(
     for code in valid_codes:
         m_cap = round(measure_capex[code], 0)
         m_sav = round(measure_saving[code], 0)
-        m_payback = round(m_cap / (m_sav / 12.0), 1) if m_sav > 0 else 0.0
+        m_payback = _payback_months(m_cap, m_sav)
+        if m_payback is None:
+            m_payback = 0.0  # Legacy backend requires float; see contract limitation.
         breakdown.append(
             {
                 "measure_code": code,
@@ -205,7 +219,9 @@ def simulate_measures(
 
     total_capex = round(sum(item["capex_rub"] for item in breakdown), 0)
     annual_saving = round(sum(item["annual_saving_rub"] for item in breakdown), 0)
-    payback_months = round(total_capex / (annual_saving / 12.0), 1) if annual_saving > 0 else 0.0
+    payback_months = _payback_months(total_capex, annual_saving)
+    if payback_months is None:
+        payback_months = 0.0  # Legacy backend requires float.
 
     offices_count = len(offices)
     scale_ratio = (float(scale_to_network_size) / offices_count) if (scale_to_network_size and offices_count > 0) else 0.0

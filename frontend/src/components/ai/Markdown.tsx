@@ -18,7 +18,7 @@ type Block =
   | { type: 'list'; items: ListItem[] }
   | { type: 'table'; headers: string[]; rows: string[][] };
 
-const HEADING_RE = /^#{1,4}\s+(.*)$/;
+const HEADING_RE = /^\s*#{1,4}\s+(.*)$/;
 const ITEM_RE = /^(\s*)([-*•]|\d+[.)])\s+(.*)$/;
 const TABLE_SEP_RE = /^\|?\s*:?-{2,}:?(?:\s*\|\s*:?-{2,}:?)+\s*\|?$/;
 const INLINE_RE = /(\*\*(?:(?!\*\*).)+\*\*|`[^`]+`)/g;
@@ -31,9 +31,10 @@ function splitTableRow(line: string): string[] {
 function normalizeInlineLists(raw: string): string {
   return raw
     .replace(/\r/g, '')
+    .replace(/[ \t]+(#{1,4}\s+)/g, '\n\n$1')
     .replace(/([.!?;])[ \t]+(\d+[.)])[ \t]+(?=[А-ЯЁA-Z*`])/g, '$1\n$2 ')
     .replace(/(:)[ \t]+-[ \t]+(?=[А-ЯЁA-Z*`])/g, '$1\n  - ')
-    .replace(/([.;])[ \t]+-[ \t]+(?=[А-ЯЁA-Z*`])/g, '$1\n  - ');
+    .replace(/([.;)])[ \t]+-[ \t]+(?=[А-ЯЁA-Z*`])/g, '$1\n  - ');
 }
 
 function parse(source: string): Block[] {

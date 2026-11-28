@@ -1143,17 +1143,48 @@ def test_t1_f12_03_batch_import_csv_semicolon_and_xlsx(
 
 
 def test_t1_f12_04_ocr_upload_returns_structured_ocr_result(client):
-    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    import io
+    from pathlib import Path
+    from PIL import Image, ImageDraw, ImageFont
+
+    font = ImageFont.load_default()
+    for font_candidate in (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+    ):
+        if Path(font_candidate).is_file():
+            font = ImageFont.truetype(font_candidate, 28)
+            break
+
+    img = Image.new("RGB", (780, 240), "white")
+    draw = ImageDraw.Draw(img)
+    draw.text(
+        (24, 24),
+        "АО Почта России ОПС 183038\nОтопление Гкал Период 2026-11\nПоказание: 214.65",
+        fill="black",
+        font=font,
+        spacing=12,
+    )
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+
     resp = client.post(
         "/api/v1/readings/ocr",
-        files={"file": ("heat_183038_2026-11.png", png_bytes, "image/png")},
+        files={"file": ("heat_receipt.png", buf.getvalue(), "image/png")},
     )
     assert resp.status_code == 200
     data = resp.json()
     assert data["recognized"] is True
     assert data["resource_code"] == "heat"
-    assert data["reading_value"] > 0
+    assert abs(data["reading_value"] - 214.65) < 0.05
     assert data["serial_number"]
+
+    bad_resp = client.post(
+        "/api/v1/readings/ocr",
+        files={"file": ("corrupt_183038.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 64, "image/png")},
+    )
+    assert bad_resp.status_code == 200
+    assert bad_resp.json()["recognized"] is False
 
 
 def test_t1_f12_05_export_readings_csv_and_xlsx_for_1c(client, parse_xlsx_bytes):

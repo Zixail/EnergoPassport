@@ -14,7 +14,7 @@ import { useCheckVerifications, useMaintenanceTasks } from '../hooks/queries';
 import { todayIso } from '../lib/dates';
 import { errorMessage } from '../lib/errors';
 import { cleanDisplayText, cleanTaskTitle, formatDate } from '../lib/format';
-import { TASK_TYPE_LABELS, labelOf } from '../lib/labels';
+import { ENERGY_TASK_TYPE_LABELS, TASK_TYPE_LABELS, labelOf } from '../lib/labels';
 import { useRole } from '../lib/role';
 import { useToast } from '../components/ui/Toast';
 
@@ -40,13 +40,12 @@ export function MaintenancePage() {
   const verification = useCheckVerifications();
 
   const all = useMemo(() => tasks.data ?? [], [tasks.data]);
-  // Уборка не относится к энергохозяйству: она видна только по явному выбору в фильтре
   const core = useMemo(() => all.filter((task) => task.task_type !== 'cleaning'), [all]);
   const today = todayIso();
 
   const visible = useMemo(
     () =>
-      (typeFilter === 'cleaning' ? all : core)
+      core
         .filter((task) => {
           if (typeFilter && task.task_type !== typeFilter) return false;
           if (statusFilter === 'open') return task.status !== 'done';
@@ -55,7 +54,7 @@ export function MaintenancePage() {
           return true;
         })
         .sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date)),
-    [all, core, statusFilter, typeFilter, today],
+    [core, statusFilter, typeFilter, today],
   );
 
   const runVerificationCheck = () =>
@@ -112,7 +111,7 @@ export function MaintenancePage() {
       {tasks.isLoading ? <Skeleton className="h-32" /> : <RemindersPanel tasks={core} />}
 
       <section>
-        <CardTitle hint="Уборка вынесена из общего энергожурнала: выберите её при необходимости в фильтре справа">
+        <CardTitle hint="Энергосервисные ремонты по выявленным аномалиям, регламентное ТО ИТП/ВРУ и метрологическая поверка ПУ">
           План-график ремонтов, планового ТО и поверок
         </CardTitle>
 
@@ -135,9 +134,9 @@ export function MaintenancePage() {
           <div className="ml-auto w-full sm:w-52">
             <OptionSelect
               aria-label="Вид работы"
-              placeholder="Ремонты, ТО и поверки"
+              placeholder="Все виды работ"
               value={typeFilter}
-              options={optionsFromMap(TASK_TYPE_LABELS)}
+              options={optionsFromMap(ENERGY_TASK_TYPE_LABELS)}
               onChange={(e) => setTypeFilter(e.target.value as '' | MaintenanceTaskType)}
               className="!py-1.5 text-xs"
             />
