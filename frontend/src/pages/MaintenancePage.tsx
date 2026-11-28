@@ -13,7 +13,7 @@ import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { useCheckVerifications, useMaintenanceTasks } from '../hooks/queries';
 import { todayIso } from '../lib/dates';
 import { errorMessage } from '../lib/errors';
-import { formatDate } from '../lib/format';
+import { cleanDisplayText, cleanTaskTitle, formatDate } from '../lib/format';
 import { TASK_TYPE_LABELS, labelOf } from '../lib/labels';
 import { useRole } from '../lib/role';
 import { useToast } from '../components/ui/Toast';
@@ -158,12 +158,14 @@ export function MaintenancePage() {
                   <span className="rounded bg-post-surface px-2 py-0.5 text-xs font-semibold text-post-black">
                     ОПС {task.postal_code}
                   </span>
-                  <span className="text-sm font-semibold text-post-black">{task.title}</span>
+                  <span className="text-sm font-semibold text-post-black">
+                    {cleanTaskTitle(task.title, task.postal_code)}
+                  </span>
                 </div>
                 <div className="mt-1 text-xs text-post-metal">
                   {labelOf(TASK_TYPE_LABELS, task.task_type)} · План: {formatDate(task.scheduled_date)}
                   {task.completed_date && <> · Выполнено: {formatDate(task.completed_date)}</>} ·
-                  Подрядчик: {task.contractor_name ?? 'Собственная служба'}
+                  Подрядчик: {cleanDisplayText(task.contractor_name) || 'Собственная служба'}
                 </div>
               </div>
               <div className="flex items-center gap-2">

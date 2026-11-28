@@ -28,11 +28,19 @@ function splitTableRow(line: string): string[] {
   return trimmed.split('|').map((cell) => cell.trim());
 }
 
+function normalizeInlineLists(raw: string): string {
+  return raw
+    .replace(/\r/g, '')
+    .replace(/([.!?;])[ \t]+(\d+[.)])[ \t]+(?=[А-ЯЁA-Z*`])/g, '$1\n$2 ')
+    .replace(/(:)[ \t]+-[ \t]+(?=[А-ЯЁA-Z*`])/g, '$1\n  - ')
+    .replace(/([.;])[ \t]+-[ \t]+(?=[А-ЯЁA-Z*`])/g, '$1\n  - ');
+}
+
 function parse(source: string): Block[] {
   const blocks: Block[] = [];
   let paragraph: string[] = [];
   let list: ListItem[] | null = null;
-  const lines = source.replace(/\r/g, '').split('\n');
+  const lines = normalizeInlineLists(source).split('\n');
 
   const flushParagraph = () => {
     if (paragraph.length) {

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useBenchmark, useOffice } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
-import { cleanDisplayText, formatDate, formatNumber } from '../../lib/format';
+import { cleanDisplayText, formatDate, formatDecimal, formatNumber, formatRuProse } from '../../lib/format';
 import {
   EQUIPMENT_CATEGORY_LABELS,
   EQUIPMENT_CONDITION_LABELS,
@@ -142,11 +142,13 @@ export function OfficePassport({ officeId }: { officeId: number }) {
         </p>
       )}
 
-      <div className="flex flex-wrap gap-5 border-b border-post-border">
+      <div role="tablist" aria-label="Разделы паспорта ОПС" className="flex flex-wrap gap-5 border-b border-post-border">
         {TABS.map(([key, label]) => (
           <button
             key={key}
             type="button"
+            role="tab"
+            aria-selected={tab === key}
             onClick={() => setTab(key)}
             className={`-mb-px border-b-2 pb-2.5 text-xs transition ${
               tab === key
@@ -166,20 +168,26 @@ export function OfficePassport({ officeId }: { officeId: number }) {
               <h3 className="mb-1 text-xs font-bold text-post-black">Здание и режим эксплуатации</h3>
               <dl className="divide-y divide-post-border">
                 <SpecRow label="Площадь и потолки">
-                  {office.area_sqm} м² · {office.ceiling_height_m ?? 3} м
+                  {formatDecimal(office.area_sqm, 1)} м² · {formatDecimal(office.ceiling_height_m ?? 3, 1)} м
                 </SpecRow>
                 <SpecRow label="Стены и остекление">
                   {labelOf(WALL_MATERIAL_LABELS, office.wall_material)} ·{' '}
                   {labelOf(WINDOW_TYPE_LABELS, office.window_type)}
                 </SpecRow>
                 <SpecRow label="Форма размещения">
-                  {labelOf(OWNERSHIP_LABELS, office.ownership_type, 'Не указана')}
+                  {office.ownership_type ? (
+                    labelOf(OWNERSHIP_LABELS, office.ownership_type)
+                  ) : (
+                    <span className="font-normal text-post-metal">Не заполнено</span>
+                  )}
                 </SpecRow>
                 <SpecRow label="Поток посетителей">
                   {formatNumber(office.monthly_visitors)} чел./мес
                 </SpecRow>
                 <SpecRow label="Ответственный">
-                  {cleanDisplayText(office.responsible_name) || 'Не указан'}
+                  {cleanDisplayText(office.responsible_name) || (
+                    <span className="font-normal text-post-metal">Не заполнено</span>
+                  )}
                 </SpecRow>
               </dl>
             </div>
@@ -194,16 +202,20 @@ export function OfficePassport({ officeId }: { officeId: number }) {
                   {office.has_weather_automation ? 'Установлена' : 'Нет'}
                 </SpecRow>
                 <SpecRow label="Поставщик тепла (ТСО)">
-                  {office.tso_name || <span className="font-normal text-post-metal">Не указан</span>}
+                  {cleanDisplayText(office.tso_name) || (
+                    <span className="font-normal text-post-metal">Не заполнено</span>
+                  )}
                 </SpecRow>
                 <SpecRow label="Номер договора ТСО">
-                  {office.tso_contract_number || <span className="font-normal text-post-metal">Не указан</span>}
+                  {office.tso_contract_number || (
+                    <span className="font-normal text-post-metal">Не заполнено</span>
+                  )}
                 </SpecRow>
                 <SpecRow label="Температурный график">
                   {office.tso_temp_schedule ? (
                     `${office.tso_temp_schedule} °C`
                   ) : (
-                    <span className="font-normal text-post-metal">Не указан</span>
+                    <span className="font-normal text-post-metal">Не заполнено</span>
                   )}
                 </SpecRow>
               </dl>
@@ -211,11 +223,8 @@ export function OfficePassport({ officeId }: { officeId: number }) {
           </div>
 
           <CustomFieldsView
-            values={{
-              ...(office.tso_name ? { uk_company_name: office.tso_name } : {}),
-              ...(office.tso_contract_number ? { tso_contract_number: office.tso_contract_number } : {}),
-              ...(office.custom_fields ?? {}),
-            }}
+            values={office.custom_fields ?? {}}
+            tsoName={office.tso_name}
           />
 
           <EfficiencyLevels office={office} />
@@ -231,20 +240,24 @@ export function OfficePassport({ officeId }: { officeId: number }) {
               Перечень оборудования ({office.equipment?.length ?? 0})
             </span>
             <span className="font-medium text-post-metal">
-              Внутренние теплопритоки: <b className="text-post-black">{office.internal_heat_gain_kw ?? 0} кВт</b>
+              Внутренние теплопритоки:{' '}
+              <b className="tabular-nums text-post-black">
+                {formatDecimal(office.internal_heat_gain_kw ?? 0, 2)} кВт
+              </b>
             </span>
           </div>
           <ul className="divide-y divide-post-border text-xs">
             {(office.equipment ?? []).map((eq) => (
               <li key={eq.id} className="flex flex-wrap justify-between gap-x-3 py-2.5">
                 <span>
-                  <b className="text-post-black">{eq.name}</b>{' '}
+                  <b className="text-post-black">{formatRuProse(eq.name)}</b>{' '}
                   <span className="text-post-metal">
                     ({labelOf(EQUIPMENT_CATEGORY_LABELS, eq.category)}) × {eq.quantity} шт.
                   </span>
                 </span>
                 <span className="tabular-nums text-post-metal">
-                  {eq.power_kw} кВт · {labelOf(EQUIPMENT_CONDITION_LABELS, eq.condition_status ?? 'ok')}
+                  {formatDecimal(eq.power_kw, 3)} кВт ·{' '}
+                  {labelOf(EQUIPMENT_CONDITION_LABELS, eq.condition_status ?? 'ok')}
                 </span>
               </li>
             ))}

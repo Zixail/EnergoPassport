@@ -328,7 +328,7 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
               <Field label="Название" required error={err('name')}>
                 <Input
                   value={form.name}
-                  placeholder="ОПС № 190000 Центральное"
+                  placeholder="Например, ОПС № 101000 Центральное"
                   onChange={(e) => set('name', e.target.value)}
                 />
               </Field>
@@ -337,7 +337,7 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
               <Input
                 value={form.postal_code}
                 disabled={isEdit}
-                placeholder="190000"
+                placeholder="6 цифр индекса"
                 onChange={(e) => set('postal_code', e.target.value)}
               />
             </Field>
@@ -362,16 +362,16 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
               <Field label="Адрес" required error={err('address')}>
                 <Input
                   value={form.address}
-                  placeholder="г. Санкт-Петербург, ул. Гороховая, д. 1"
+                  placeholder="Населённый пункт, улица, дом"
                   onChange={(e) => set('address', e.target.value)}
                 />
               </Field>
             </div>
-            <Field label="Широта" hint="Геокоордината объекта, ° с. ш.">
-              <Input type="number" step="any" value={form.lat} onChange={(e) => set('lat', e.target.value)} />
+            <Field label="Широта (необязательно)" hint="Десятичные градусы с. ш.">
+              <Input type="number" step="any" placeholder="55,75" value={form.lat} onChange={(e) => set('lat', e.target.value)} />
             </Field>
-            <Field label="Долгота" hint="Геокоордината объекта, ° в. д.">
-              <Input type="number" step="any" value={form.lon} onChange={(e) => set('lon', e.target.value)} />
+            <Field label="Долгота (необязательно)" hint="Десятичные градусы в. д.">
+              <Input type="number" step="any" placeholder="37,61" value={form.lon} onChange={(e) => set('lon', e.target.value)} />
             </Field>
           </div>
         </section>

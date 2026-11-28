@@ -1,19 +1,19 @@
-import { Building2, CalendarClock, LayoutDashboard, Menu, ScanLine } from 'lucide-react';
+import { Building2, Gauge, LayoutDashboard, Menu, SlidersHorizontal } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 
 const TABS = [
   { path: '/', end: true, label: 'Сводка', icon: LayoutDashboard },
-  { path: '/offices', end: false, label: 'Реестр', icon: Building2 },
-  { path: '/rounds', end: false, label: 'Обход ПУ', icon: ScanLine },
-  { path: '/maintenance', end: false, label: 'Работы', icon: CalendarClock },
+  { path: '/offices', end: false, label: 'Паспорта', icon: Building2 },
+  { path: '/anomalies', end: false, label: 'Аномалии', icon: SlidersHorizontal },
+  { path: '/readings', end: false, label: 'Показания', icon: Gauge },
 ];
 
-/** Нижнее меню для телефона и планшета: главные действия под большим пальцем. */
+/** Нижнее меню для узких мобильных экранов (< 768px): те же разделы, что и в боковом меню. */
 export function MobileTabBar({ onMenu }: { onMenu: () => void }) {
   return (
     <nav
       aria-label="Быстрая навигация"
-      className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden"
     >
       {TABS.map(({ path, end, label, icon: Icon }) => (
         <NavLink

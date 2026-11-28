@@ -92,9 +92,10 @@ export function CustomFieldForm() {
             onChange={(e) => setLabel(e.target.value)}
           />
         </Field>
-        <Field label="Ключ" required error={err('key')} hint="Формируется из названия, можно изменить">
+        <Field label="Системный код" required error={err('key')} hint="Заполняется автоматически латиницей">
           <Input
             value={effectiveKey}
+            placeholder="god_kapremonta_krovli"
             onChange={(e) => {
               setKey(e.target.value);
               setKeyEdited(true);
@@ -102,14 +103,16 @@ export function CustomFieldForm() {
           />
         </Field>
       </div>
-      <CheckboxField
-        label="Обязательное поле"
-        checked={required}
-        onChange={(e) => setRequired(e.target.checked)}
-      />
-      <Button type="submit" size="sm" loading={create.isPending} icon={<Plus className="h-4 w-4" />}>
-        Создать поле
-      </Button>
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <CheckboxField
+          label="Обязательное поле"
+          checked={required}
+          onChange={(e) => setRequired(e.target.checked)}
+        />
+        <Button type="submit" size="sm" loading={create.isPending} icon={<Plus className="h-4 w-4" />}>
+          Создать поле
+        </Button>
+      </div>
     </form>
   );
 }

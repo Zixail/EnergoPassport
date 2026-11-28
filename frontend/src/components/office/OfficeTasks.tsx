@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { useMaintenanceTasks } from '../../hooks/queries';
 import { todayIso } from '../../lib/dates';
 import { errorMessage } from '../../lib/errors';
-import { formatDate } from '../../lib/format';
+import { cleanTaskTitle, formatDate } from '../../lib/format';
 import { TASK_TYPE_LABELS, labelOf } from '../../lib/labels';
 import { CompleteTaskButton } from '../maintenance/CompleteTaskButton';
 import { isOverdue } from '../maintenance/RemindersPanel';
@@ -29,7 +29,7 @@ export function OfficeTasks({ officeId }: { officeId: number }) {
         {rows.map((task) => (
           <li key={task.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
             <span className="min-w-0">
-              <b className="text-post-black">{task.title}</b>
+              <b className="text-post-black">{cleanTaskTitle(task.title, task.postal_code)}</b>
               <span className="block text-post-metal">
                 {labelOf(TASK_TYPE_LABELS, task.task_type)} · план {formatDate(task.scheduled_date)}
               </span>

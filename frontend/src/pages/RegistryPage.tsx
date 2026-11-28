@@ -13,7 +13,7 @@ import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { useDebounced } from '../hooks/useDebounced';
 import { useOffices, useRegions } from '../hooks/queries';
 import { errorMessage } from '../lib/errors';
-import { cleanDisplayText, formatNumber, formatRub } from '../lib/format';
+import { cleanDisplayText, formatDecimal, formatNumber, formatRub } from '../lib/format';
 import { COMPLETENESS_MIN } from '../lib/score';
 
 const INITIAL_VISIBLE = 8;
@@ -26,6 +26,8 @@ function shortRegionLabel(name: string): string {
   return name;
 }
 
+type SortMode = 'score_asc' | 'postal' | 'cost_desc';
+
 export function RegistryPage() {
   const navigate = useNavigate();
   const { officeId } = useParams();
@@ -33,6 +35,7 @@ export function RegistryPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [regionFilter, setRegionFilter] = useState<number>(0);
+  const [sortMode, setSortMode] = useState<SortMode>('postal');
   const [showAll, setShowAll] = useState(false);
 
   const debouncedSearch = useDebounced(search.trim(), 300);
@@ -41,8 +44,17 @@ export function RegistryPage() {
 
   const filtered = useMemo(() => {
     const all = offices.data ?? [];
-    return regionFilter ? all.filter((o) => o.region_id === regionFilter) : all;
-  }, [offices.data, regionFilter]);
+    const byReg = regionFilter ? all.filter((o) => o.region_id === regionFilter) : all;
+    return [...byReg].sort((a, b) => {
+      if (sortMode === 'score_asc') {
+        return (a.efficiency_score ?? 100) - (b.efficiency_score ?? 100) || a.postal_code.localeCompare(b.postal_code);
+      }
+      if (sortMode === 'cost_desc') {
+        return b.total_cost_month_rub - a.total_cost_month_rub || a.postal_code.localeCompare(b.postal_code);
+      }
+      return a.postal_code.localeCompare(b.postal_code);
+    });
+  }, [offices.data, regionFilter, sortMode]);
 
   const routeId = officeId ? Number(officeId) : undefined;
   const selectedId =
@@ -85,15 +97,27 @@ export function RegistryPage() {
       {/* Двухпанельный сплит без внутреннего скроллбара: слева — целые карточки строк, справа — липкий паспорт */}
       <div className="grid grid-cols-1 items-start gap-6 border-t border-post-border pt-5 xl:grid-cols-12 xl:gap-0">
         <div className="xl:col-span-5 xl:border-r xl:border-post-border xl:pr-6">
-          <div className="relative mb-2.5">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-post-metal" />
-            <Input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Индекс ОПС или адрес..."
-              className="pl-9"
-            />
+          <div className="mb-2.5 flex gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-post-metal" />
+              <Input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Индекс ОПС или адрес..."
+                className="pl-9"
+              />
+            </div>
+            <select
+              aria-label="Сортировка отделений"
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as SortMode)}
+              className="rounded-[10px] border-[1.5px] border-post-inputBorder bg-white px-2.5 py-2 text-xs font-medium text-post-black focus:border-post-navy focus:outline-none"
+            >
+              <option value="postal">По индексу</option>
+              <option value="score_asc">Сначала проблемные</option>
+              <option value="cost_desc">По затратам/мес</option>
+            </select>
           </div>
 
           {(regions.data?.length ?? 0) > 1 && (
@@ -168,7 +192,7 @@ export function RegistryPage() {
                   <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-post-metal">
                     <span className="inline-flex items-center gap-2 tabular-nums">
                       <ScoreValue score={office.efficiency_score} />
-                      <span>· {office.area_sqm} м²</span>
+                      <span>· {formatDecimal(office.area_sqm, 1)} м²</span>
                       <span>· {formatNumber(office.specific_kwh_per_sqm, 1)} кВт·ч/м²</span>
                     </span>
                     <span className="inline-flex items-center gap-1.5">

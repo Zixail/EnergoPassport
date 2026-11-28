@@ -3,7 +3,7 @@ import { Camera, CheckCircle2 } from 'lucide-react';
 import type { Meter, MeterReading } from '../../api/types';
 import { useCreateReading, useOcr } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
-import { formatNumber, formatPeriod, formatRub } from '../../lib/format';
+import { formatNumber, formatPeriod, formatPeriodAccusative, formatRub } from '../../lib/format';
 import { currentPeriod, nextPeriod, parseNumber } from '../../lib/periods';
 import { useRole } from '../../lib/role';
 import { Badge } from '../ui/Badges';
@@ -27,6 +27,7 @@ export function MeterRoundCard({ meter, latest }: MeterRoundCardProps) {
   const [fromPhoto, setFromPhoto] = useState(false);
   const [photoNote, setPhotoNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showNextForm, setShowNextForm] = useState(false);
 
   const month = currentPeriod();
   const monthDone = latest !== undefined && latest.period >= month;
@@ -108,7 +109,8 @@ export function MeterRoundCard({ meter, latest }: MeterRoundCardProps) {
       <div className="mt-2 text-xs text-slate-600">
         {latest ? (
           <>
-            Прошлое: <b>{formatNumber(latest.reading_value, 1)}</b> {meter.unit} ({formatPeriod(latest.period)})
+            Текущее показание: <b>{formatNumber(latest.reading_value, 1)}</b> {meter.unit} (за{' '}
+            {formatPeriodAccusative(latest.period)})
           </>
         ) : (
           'Это первое показание счётчика'
@@ -116,65 +118,73 @@ export function MeterRoundCard({ meter, latest }: MeterRoundCardProps) {
       </div>
 
       {canCreate ? (
-        <form onSubmit={handleSubmit} className="mt-3 space-y-2">
-          <label className="block text-xs font-semibold text-slate-700">
-            Показание за {formatPeriod(period)}
-            <input
-              type="number"
-              inputMode="decimal"
-              step="any"
-              min={0}
-              value={value}
-              onChange={(e) => {
-                setValue(e.target.value);
-                setFromPhoto(false);
-                setPhotoNote(null);
-              }}
-              placeholder="Введите цифры со счётчика"
-              className="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3 text-xl font-semibold text-slate-900 placeholder:text-sm placeholder:font-normal focus:border-post-blue focus:outline-none focus:ring-2 focus:ring-post-blue/20"
-            />
-          </label>
-
-          {consumption !== undefined && !tooLow && (
-            <div className="text-xs text-post-navy">
-              Расход: <b>{formatNumber(consumption, 1)}</b> {meter.unit}
-            </div>
-          )}
-          {tooLow && (
-            <div className="text-xs font-medium text-rose-700">
-              Меньше прошлого показания. Если счётчик заменили, внесите показание в разделе «Показания».
-            </div>
-          )}
-          {photoNote && <div className="text-xs text-amber-800">{photoNote}</div>}
-          {error && <div className="text-xs font-medium text-rose-700">{error}</div>}
-
-          <div className="grid grid-cols-2 gap-2">
-            <label
-              className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-post-blue py-3 text-sm font-semibold text-post-blue ${
-                ocr.isPending ? 'opacity-60' : 'hover:bg-post-light'
-              }`}
-            >
-              <Camera className="h-4 w-4" />
-              {ocr.isPending ? 'Читаем…' : 'Фото'}
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                disabled={ocr.isPending}
-                onChange={handlePhoto}
-                className="hidden"
-              />
-            </label>
-            <Button
-              type="submit"
-              className="!py-3"
-              disabled={valueNum === undefined || tooLow}
-              loading={createReading.isPending}
-            >
-              Сохранить
+        monthDone && !showNextForm ? (
+          <div className="mt-3">
+            <Button variant="secondary" size="sm" onClick={() => setShowNextForm(true)}>
+              Внести показание за {formatPeriodAccusative(period)}
             </Button>
           </div>
-        </form>
+        ) : (
+          <form onSubmit={handleSubmit} className="mt-3 space-y-2">
+            <label className="block text-xs font-semibold text-slate-700">
+              Показание за {formatPeriodAccusative(period)}
+              <input
+                type="number"
+                inputMode="decimal"
+                step="any"
+                min={0}
+                value={value}
+                onChange={(e) => {
+                  setValue(e.target.value);
+                  setFromPhoto(false);
+                  setPhotoNote(null);
+                }}
+                placeholder="Введите показание счётчика"
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-lg font-semibold text-slate-900 placeholder:text-sm placeholder:font-normal focus:border-post-blue focus:outline-none focus:ring-2 focus:ring-post-blue/20"
+              />
+            </label>
+
+            {consumption !== undefined && !tooLow && (
+              <div className="text-xs text-post-navy">
+                Расход: <b>{formatNumber(consumption, 1)}</b> {meter.unit}
+              </div>
+            )}
+            {tooLow && (
+              <div className="text-xs font-medium text-rose-700">
+                Меньше прошлого показания. Если счётчик заменили, внесите показание в разделе «Показания и 1С».
+              </div>
+            )}
+            {photoNote && <div className="text-xs text-amber-800">{photoNote}</div>}
+            {error && <div className="text-xs font-medium text-rose-700">{error}</div>}
+
+            <div className="grid grid-cols-2 gap-2">
+              <label
+                className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-post-blue py-2.5 text-sm font-semibold text-post-blue ${
+                  ocr.isPending ? 'opacity-60' : 'hover:bg-post-light'
+                }`}
+              >
+                <Camera className="h-4 w-4" />
+                {ocr.isPending ? 'Читаем…' : 'Фото'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  disabled={ocr.isPending}
+                  onChange={handlePhoto}
+                  className="hidden"
+                />
+              </label>
+              <Button
+                type="submit"
+                className="!py-2.5"
+                disabled={valueNum === undefined || tooLow}
+                loading={createReading.isPending}
+              >
+                Сохранить
+              </Button>
+            </div>
+          </form>
+        )
       ) : (
         <p className="mt-2 text-xs text-slate-500">Ввод показаний недоступен для выбранной роли.</p>
       )}

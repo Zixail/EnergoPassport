@@ -26,7 +26,12 @@ const average = (values: number[]) =>
   values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
 
 /** Группирует отделения по регионам и располагает регионы с севера на юг. */
-function summarize(offices: PostOfficeSummary[], regions: Region[], contour: Contour): RegionSummary[] {
+function summarize(
+  offices: PostOfficeSummary[],
+  regions: Region[],
+  contour: Contour,
+  flagged: Set<number>,
+): RegionSummary[] {
   const groups = new Map<number, PostOfficeSummary[]>();
   for (const office of offices) {
     groups.set(office.region_id, [...(groups.get(office.region_id) ?? []), office]);
@@ -41,9 +46,10 @@ function summarize(offices: PostOfficeSummary[], regions: Region[], contour: Con
       id,
       region,
       name: region?.name ?? list[0].region_name,
-      // Сначала отделения с худшим индексом
+      // Сначала отделения с активной аномалией контура, затем по возрастанию индекса
       offices: [...list].sort(
         (a, b) =>
+          Number(flagged.has(b.id)) - Number(flagged.has(a.id)) ||
           (contourScore(contour, a) ?? 100) - (contourScore(contour, b) ?? 100) ||
           a.postal_code.localeCompare(b.postal_code),
       ),
@@ -67,6 +73,7 @@ function OfficeTile({
   onSelect: (officeId: number) => void;
 }) {
   const score = contourScore(contour, office) ?? 100;
+  const dotColor = flagged ? LIGHT_COLORS.red : LIGHT_COLORS[scoreLight(score)];
   const label = `ОПС ${office.postal_code}, индекс ${formatNumber(score, 0)} из 100${
     flagged ? ', есть активные аномалии' : ''
   }`;
@@ -76,18 +83,22 @@ function OfficeTile({
       onClick={() => onSelect(office.id)}
       title={`${office.name} · ${formatRub(office.total_cost_month_rub)}/мес`}
       aria-label={`${label}. Открыть паспорт`}
-      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-post-blue ${
+      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-post-blue ${
         flagged
-          ? 'bg-rose-100/90 text-rose-900 hover:bg-rose-200/80'
-          : 'bg-white text-post-black hover:bg-post-light hover:text-post-navy'
+          ? 'border-rose-300 bg-rose-100 text-rose-950 hover:bg-rose-200/80'
+          : 'border-transparent bg-white text-post-black hover:bg-post-light hover:text-post-navy'
       }`}
     >
-      <LightDot score={score} className="h-2 w-2" />
+      <span
+        className="inline-block h-2 w-2 shrink-0 rounded-full"
+        style={{ backgroundColor: dotColor }}
+        aria-hidden="true"
+      />
       <span className="font-semibold tabular-nums">{office.postal_code}</span>
-      <span className={`tabular-nums ${flagged ? 'text-rose-700' : 'text-slate-500'}`}>
+      <span className={`tabular-nums ${flagged ? 'font-semibold text-rose-800' : 'text-slate-500'}`}>
         {formatNumber(score, 0)}
       </span>
-      {flagged && <AlertTriangle className="h-3 w-3" aria-hidden="true" />}
+      {flagged && <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-700" aria-hidden="true" />}
     </button>
   );
 }
@@ -105,9 +116,11 @@ function RegionCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const { region, offices, score } = summary;
+  const tileLight = (o: PostOfficeSummary): Light =>
+    flagged.has(o.id) ? 'red' : scoreLight(contourScore(contour, o) ?? 100);
   const lights = LIGHTS.map((light) => ({
     light,
-    count: offices.filter((o) => scoreLight(contourScore(contour, o) ?? 100) === light).length,
+    count: offices.filter((o) => tileLight(o) === light).length,
   }));
   const visible = expanded ? offices : offices.slice(0, TILE_LIMIT);
   const problems = offices.filter((o) => flagged.has(o.id)).length;
@@ -186,7 +199,7 @@ interface RegionsPanelProps {
 
 /** «Светофор» сети: макрорегионы и регионы с севера на юг, отделения цветом по индексу. */
 export function RegionsPanel({ offices, regions, contour, flagged, onSelect }: RegionsPanelProps) {
-  const summaries = summarize(offices, regions, contour);
+  const summaries = summarize(offices, regions, contour, flagged);
   const macroregions = new Map<string, RegionSummary[]>();
   for (const summary of summaries) {
     const name = summary.region?.macroregion ?? 'Без макрорегиона';

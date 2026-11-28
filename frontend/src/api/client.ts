@@ -339,6 +339,53 @@ export function downloadAnomalyAct(anomalyId: number, format: 'html' | 'xlsx'): 
   return downloadFile(`/analytics/anomalies/${anomalyId}/act`, { format }, `akt_${anomalyId}.${format}`);
 }
 
+/** Открывает печатную форму Акта в новой вкладке браузера вместо принудительного скачивания файла. */
+export async function openAnomalyActPrintView(anomalyId: number): Promise<void> {
+  const previewWin = window.open('', '_blank');
+  const token = getAuthToken();
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_BASE_URL}/analytics/anomalies/${anomalyId}/act${buildQueryString({ format: 'html' })}`,
+      {
+        headers: {
+          'X-Demo-Role': activeDemoRole,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      },
+    );
+  } catch (err) {
+    previewWin?.close();
+    throw err;
+  }
+
+  if (!response.ok) {
+    previewWin?.close();
+    let message = `Не удалось сформировать Акт (${response.status})`;
+    try {
+      const payload = (await response.json()) as { detail?: unknown };
+      if (typeof payload.detail === 'string') {
+        message = payload.detail;
+      }
+    } catch {
+      // тело ошибки не в формате JSON
+    }
+    throw new ApiError(response.status, message);
+  }
+
+  const htmlText = await response.text();
+  if (previewWin && !previewWin.closed) {
+    previewWin.document.open();
+    previewWin.document.write(htmlText);
+    previewWin.document.close();
+    return;
+  }
+
+  const blobUrl = window.URL.createObjectURL(new Blob([htmlText], { type: 'text/html;charset=utf-8' }));
+  window.open(blobUrl, '_blank', 'noopener');
+  window.setTimeout(() => window.URL.revokeObjectURL(blobUrl), 60_000);
+}
+
 /* ================= Analytics, Twin Benchmark & What-If ================= */
 
 export function getNetworkOverview(params?: OverviewFilterParams): Promise<NetworkOverview> {

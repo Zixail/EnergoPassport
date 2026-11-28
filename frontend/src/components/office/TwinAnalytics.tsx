@@ -12,7 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import type { PostOfficeDetail, TwinBenchmarkResponse } from '../../api/types';
-import { formatNumber, formatPeriodShort, formatRub } from '../../lib/format';
+import { formatDecimal, formatNumber, formatPeriodShort, formatRub } from '../../lib/format';
 import { RESOURCE_LABELS, labelOf, humanizeCodes } from '../../lib/labels';
 import { Badge, EfficiencyBadge } from '../ui/Badges';
 
@@ -120,11 +120,28 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
         )}
         <div className="h-72">
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={data} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
+            <ComposedChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-              <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={14} />
-              <YAxis yAxisId="left" domain={[0, 'auto']} tick={{ fontSize: 11 }} width={44} />
-              <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11 }} width={34} unit="°" />
+              <XAxis
+                dataKey="label"
+                tick={{ fontSize: 11 }}
+                padding={{ left: 6, right: 10 }}
+                minTickGap={14}
+              />
+              <YAxis
+                yAxisId="left"
+                domain={[0, 'auto']}
+                tick={{ fontSize: 11 }}
+                tickFormatter={(val: number) => formatDecimal(val, 2)}
+                width={48}
+              />
+              <YAxis
+                yAxisId="right"
+                orientation="right"
+                tick={{ fontSize: 11 }}
+                tickFormatter={(val: number) => `${formatDecimal(val, 1)}°`}
+                width={40}
+              />
               <Tooltip
                 formatter={(value: number, name: string) => [
                   name.startsWith('Температура') ? `${formatNumber(value, 1)} °C` : `${formatNumber(value, 2)} ${trendUnit}`,
