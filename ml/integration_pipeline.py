@@ -28,8 +28,13 @@ def analyze_dataset(dataset, *, config=None, isolation_forest_bundle=None):
         raise ValueError('dataset sections must be lists or null')
     if config is None:
         config = {}
-    if not isinstance(config, dict) or set(config) - {'recommendations'}:
+    if not isinstance(config, dict) or set(config) - {'recommendations', 'isolation_forest'}:
         raise ValueError('invalid pipeline configuration')
+    forest_config = config.get('isolation_forest', {})
+    if (not isinstance(forest_config, dict) or set(forest_config) - {'mode'}
+            or forest_config.get('mode', 'raw') not in ('raw', 'directional')):
+        raise ValueError('invalid isolation forest configuration')
+    forest_mode = forest_config.get('mode', 'raw')
     recommendation_config = config.get('recommendations')
     if recommendation_config is not None and not isinstance(recommendation_config, dict):
         raise ValueError('recommendations configuration must be a dictionary')
@@ -101,7 +106,7 @@ def analyze_dataset(dataset, *, config=None, isolation_forest_bundle=None):
     forest = None
     if isolation_forest_bundle is None:
         statuses['isolation_forest'] = {'status': 'unavailable', 'reason': 'no trained bundle supplied',
-                                        'configuration': {'mode': 'raw', 'thresholds': 'bundle'}}
+                                        'configuration': {'mode': forest_mode, 'thresholds': 'bundle'}}
     elif features is None:
         statuses['isolation_forest'] = {'status': 'skipped', 'reason': 'features unavailable'}
     else:
@@ -114,9 +119,9 @@ def analyze_dataset(dataset, *, config=None, isolation_forest_bundle=None):
                     or not isinstance(bundle.get('models'), dict) or not bundle['models']
                     or not bundle.get('model_version')):
                 raise ValueError('incompatible model bundle')
-            return _json_checked(predict_isolation_forest(bundle, features))
+            return _json_checked(predict_isolation_forest(bundle, features, config={'mode': forest_mode}))
         forest = run('isolation_forest', predict)
-        statuses['isolation_forest']['configuration'] = {'mode': 'raw', 'thresholds': 'bundle'}
+        statuses['isolation_forest']['configuration'] = {'mode': forest_mode, 'thresholds': 'bundle'}
         if forest is not None:
             result['isolation_forest_predictions'] = forest
             if not any(p.get('prediction_available') for p in forest):

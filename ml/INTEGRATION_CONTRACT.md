@@ -20,3 +20,44 @@ Bundle передаётся как объект, заранее полученн
 Строгий `passport_benchmark.analyze_network` сейчас всегда возвращает unavailable; переключения на legacy нет. Рейтинг и сравнения близнецов не сформированы даже для полного входа.
 
 Для backend необходимо отдельно: в `backend/app/services/analytics_engine.py:run_anomaly_detection` собрать dataset, передать `meter_id`, все тарифы и nullable-значения, вызвать pipeline и не сохранять predictions как подтверждённые аварии; в `backend/app/models.py:MeterReading` и соответствующих схемах определить представление отсутствующих значений, которые сегодня имеют non-null/default; в `backend/app/schemas.py` добавить согласованный контракт статусов и nullable-экономики; в `backend/app/services/analytics_engine.py:run_what_if_simulation` согласовать сценарные значения и не заменять неизвестную окупаемость нулём. Docker должен устанавливать необходимые ML-зависимости до подключения IF. Backend в этом патче не изменён.
+
+## Профили и эксплуатация
+
+```python
+from ml.integration_pipeline import analyze_dataset
+from ml.result_views import build_result_view
+
+result = analyze_dataset(dataset, isolation_forest_bundle=bundle,
+                         config={"isolation_forest": {"mode": "directional"}})
+summary = build_result_view(result, profile="summary")
+office = build_result_view(result, profile="office", office_id=42)
+full = build_result_view(result, profile="full")
+```
+
+Режим IF по умолчанию `raw`; допускается `directional`. В обоих режимах используются пороги bundle, без переобучения и без интерпретации score как вероятности. `summary` группирует статусы и считает доступные оценки, не суммируя потенциально пересекающуюся экономию. `office` содержит только связанные с указанным идентификатором записи; `unknown_or_unavailable` означает отсутствие подтверждения в результате, а не доказательство отсутствия отделения: pipeline не экспортирует полный реестр офисов. Профиль не выполняет авторизацию; backend обязан отдельно проверять права доступа. `full` выдаёт копию полного результата и предназначен для контролируемой диагностики, а не каждого frontend-запроса. Недоступные показатели остаются null, причины и предупреждения сохраняются.
+
+Измерения синтетических данных в `INTEGRATION_DIAGNOSTICS.md` и подробные повторы в JSON: например, Physical 100×24, без IF — медиана около 1,115 с и полный JSON 10 608 657 байт, summary 3282 байта, office 122 044 байта. Это измерения конкретной машины, не SLA и не подтверждение производительности 30 000 объектов. Результат стоит рассчитывать периодически или по изменению входных данных и кешировать на backend с явной версией данных/модели и статусами; в данном патче задачи и кеш не реализованы. Измеренные размеры относятся к конкретному первому отделению и `json.dumps(ensure_ascii=False)`, а не ко всем офисам.
+
+### Подготовка доверенного bundle
+
+Зафиксированное диагностическое окружение: Windows, Python 3.12.10, NumPy 2.5.5, scikit-learn 1.9.1. Обучение выполнялось на physical seed 777, 30 отделений × 24 месяца до 2024-11; inference — на отдельно сгенерированном physical seed 42, 100 × 24 месяца до 2026-11. ID отделений могут совпадать; это синтетическая проверка исполнения, не внешняя проверка качества. Использовалась конфигурация `fit_isolation_forest` по умолчанию: 150 деревьев, max_samples=512, contamination=auto, random_state=42, n_jobs=1, min_train_samples=100. Для ресурсов с недостаточной историей модель не создаётся.
+
+```python
+from data.generate_seed import generate_dataset
+from ml.data_quality import validate_dataset
+from ml.feature_engineering import build_features
+from ml.isolation_forest_detector import fit_isolation_forest, save_model_bundle, load_model_bundle
+from ml.integration_pipeline import analyze_dataset
+
+train = generate_dataset(777, office_count=30, months=24,
+                         end_period="2024-11", consumption_model="physical")
+quality = validate_dataset(train, config={"deduplicate_identical": True})
+features = build_features(train, quality_report=quality)
+bundle = fit_isolation_forest(features)
+save_model_bundle(bundle, "trusted_model.pkl")  # новый файл вне Git
+# Один раз при старте backend, только из доверенного хранилища:
+bundle = load_model_bundle("trusted_model.pkl")
+result = analyze_dataset(dataset, isolation_forest_bundle=bundle)
+```
+
+Измеренные подготовка признаков и обучение заняли около 0,342 с и 0,443 с; сериализованный bundle — 12 146 407 байт. Пиковый working set процесса полного сценария — 278 978 560 байт, включая обучение и оба inference, а не только память модели. Требования растут с набором; используйте результаты нагрузочных испытаний конкретной инфраструктуры. Загрузчик проверяет точное совпадение версии scikit-learn; зависимости и Python следует фиксировать и проверять при развёртывании. Pickle может исполнить произвольный код: никогда не загружайте недоверенные или неподписанные артефакты; ограничьте запись в хранилище и проверяйте происхождение. Бинарная модель в репозиторий не добавлена.

@@ -1,0 +1,1015 @@
+{
+  "python": "3.12.10",
+  "numpy": "2.5.5",
+  "sklearn": "1.9.1",
+  "platform": "Windows-10-10.0.17763-SP0",
+  "memory_definition": "process lifetime peak working set in each subprocess; includes Python and native allocations; not tracemalloc",
+  "cases": {
+    "legacy": {
+      "runs": [
+        {
+          "offices": 30,
+          "meters": 115,
+          "readings": 1380,
+          "observations": 1380,
+          "generation_seconds": 0.0064497000003029825,
+          "pipeline_seconds": 0.16833179999957792,
+          "stage_seconds": {
+            "validate_dataset": 0.011328399999911198,
+            "build_features": 0.09967179999966902,
+            "analyze_network": 3.5999992178403772e-06,
+            "detect_statistical_anomalies": 0.012339699999756704,
+            "prepare_economic_data": 0.002071599999908358,
+            "annual_baseline": 0.010372499996265105,
+            "generate_recommendations": 0.004795099999682861
+          },
+          "serialization_seconds": 0.014047800000298594,
+          "full_json_bytes": 1530316,
+          "summary_json_bytes": 3019,
+          "office_json_bytes": 65676,
+          "data_quality_errors": 0,
+          "quarantined_readings": 0,
+          "statistical_predictions": 1380,
+          "isolation_forest_predictions": 0,
+          "recommendations": 269,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 133984256
+        },
+        {
+          "offices": 30,
+          "meters": 115,
+          "readings": 1380,
+          "observations": 1380,
+          "generation_seconds": 0.006426799999644572,
+          "pipeline_seconds": 0.16525109999929555,
+          "stage_seconds": {
+            "validate_dataset": 0.011227299999518436,
+            "build_features": 0.09862650000013673,
+            "analyze_network": 3.2999996619764715e-06,
+            "detect_statistical_anomalies": 0.01172229999974661,
+            "prepare_economic_data": 0.00215329999991809,
+            "annual_baseline": 0.009289600002375664,
+            "generate_recommendations": 0.004659299999730138
+          },
+          "serialization_seconds": 0.013939200000095298,
+          "full_json_bytes": 1530316,
+          "summary_json_bytes": 3019,
+          "office_json_bytes": 65676,
+          "data_quality_errors": 0,
+          "quarantined_readings": 0,
+          "statistical_predictions": 1380,
+          "isolation_forest_predictions": 0,
+          "recommendations": 269,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 133898240
+        },
+        {
+          "offices": 30,
+          "meters": 115,
+          "readings": 1380,
+          "observations": 1380,
+          "generation_seconds": 0.0065172000004167785,
+          "pipeline_seconds": 0.16597030000048107,
+          "stage_seconds": {
+            "validate_dataset": 0.011501400000270223,
+            "build_features": 0.09860949999983859,
+            "analyze_network": 3.7999998312443495e-06,
+            "detect_statistical_anomalies": 0.012048699999468226,
+            "prepare_economic_data": 0.0020453999995879713,
+            "annual_baseline": 0.009393900001668953,
+            "generate_recommendations": 0.004682299999331008
+          },
+          "serialization_seconds": 0.013821799999277573,
+          "full_json_bytes": 1530316,
+          "summary_json_bytes": 3019,
+          "office_json_bytes": 65676,
+          "data_quality_errors": 0,
+          "quarantined_readings": 0,
+          "statistical_predictions": 1380,
+          "isolation_forest_predictions": 0,
+          "recommendations": 269,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 133402624
+        }
+      ],
+      "minimum_pipeline_seconds": 0.16525109999929555,
+      "median_pipeline_seconds": 0.16597030000048107
+    },
+    "physical": {
+      "runs": [
+        {
+          "offices": 100,
+          "meters": 385,
+          "readings": 9240,
+          "observations": 9240,
+          "generation_seconds": 0.45281900000009045,
+          "pipeline_seconds": 1.1146830000006958,
+          "stage_seconds": {
+            "validate_dataset": 0.08777480000026117,
+            "build_features": 0.6197857000006479,
+            "analyze_network": 4.300000000512227e-06,
+            "detect_statistical_anomalies": 0.09851669999989099,
+            "prepare_economic_data": 0.03810920000069018,
+            "annual_baseline": 0.03187300000809046,
+            "generate_recommendations": 0.01865170000019134
+          },
+          "serialization_seconds": 0.11269780000020546,
+          "full_json_bytes": 10608657,
+          "summary_json_bytes": 3282,
+          "office_json_bytes": 122044,
+          "data_quality_errors": 0,
+          "quarantined_readings": 0,
+          "statistical_predictions": 9240,
+          "isolation_forest_predictions": 0,
+          "recommendations": 985,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 212819968
+        },
+        {
+          "offices": 100,
+          "meters": 385,
+          "readings": 9240,
+          "observations": 9240,
+          "generation_seconds": 0.45353479999994306,
+          "pipeline_seconds": 1.1301806000001307,
+          "stage_seconds": {
+            "validate_dataset": 0.08839439999974275,
+            "build_features": 0.6272122999998828,
+            "analyze_network": 4.499999704421498e-06,
+            "detect_statistical_anomalies": 0.09890399999949295,
+            "prepare_economic_data": 0.03802300000006653,
+            "annual_baseline": 0.03135299999212293,
+            "generate_recommendations": 0.01874889999999141
+          },
+          "serialization_seconds": 0.11425270000017917,
+          "full_json_bytes": 10608657,
+          "summary_json_bytes": 3282,
+          "office_json_bytes": 122044,
+          "data_quality_errors": 0,
+          "quarantined_readings": 0,
+          "statistical_predictions": 9240,
+          "isolation_forest_predictions": 0,
+          "recommendations": 985,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 213630976
+        },
+        {
+          "offices": 100,
+          "meters": 385,
+          "readings": 9240,
+          "observations": 9240,
+          "generation_seconds": 0.45121190000008937,
+          "pipeline_seconds": 1.11289669999951,
+          "stage_seconds": {
+            "validate_dataset": 0.08747409999978117,
+            "build_features": 0.6187259999996968,
+            "analyze_network": 4.300000000512227e-06,
+            "detect_statistical_anomalies": 0.09911209999972925,
+            "prepare_economic_data": 0.03734160000021802,
+            "annual_baseline": 0.031465000006392074,
+            "generate_recommendations": 0.018726400000559806
+          },
+          "serialization_seconds": 0.11348499999985506,
+          "full_json_bytes": 10608657,
+          "summary_json_bytes": 3282,
+          "office_json_bytes": 122044,
+          "data_quality_errors": 0,
+          "quarantined_readings": 0,
+          "statistical_predictions": 9240,
+          "isolation_forest_predictions": 0,
+          "recommendations": 985,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 213889024
+        }
+      ],
+      "minimum_pipeline_seconds": 1.11289669999951,
+      "median_pipeline_seconds": 1.1146830000006958
+    },
+    "research": {
+      "runs": [
+        {
+          "offices": 500,
+          "meters": 1919,
+          "readings": 69084,
+          "observations": 69084,
+          "generation_seconds": 3.5250312999996822,
+          "pipeline_seconds": 8.800641499999983,
+          "stage_seconds": {
+            "validate_dataset": 0.5861506999999619,
+            "build_features": 5.068343699999787,
+            "analyze_network": 6.399999620043673e-06,
+            "detect_statistical_anomalies": 0.9492910999997548,
+            "prepare_economic_data": 0.17094790000010107,
+            "annual_baseline": 0.17996960000891704,
+            "generate_recommendations": 0.11213849999967351
+          },
+          "serialization_seconds": 0.880107300000418,
+          "full_json_bytes": 78201343,
+          "summary_json_bytes": 3306,
+          "office_json_bytes": 176271,
+          "data_quality_errors": 0,
+          "quarantined_readings": 0,
+          "statistical_predictions": 69084,
+          "isolation_forest_predictions": 0,
+          "recommendations": 4970,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 822263808
+        },
+        {
+          "offices": 500,
+          "meters": 1919,
+          "readings": 69084,
+          "observations": 69084,
+          "generation_seconds": 3.5313326000004963,
+          "pipeline_seconds": 8.722024099999544,
+          "stage_seconds": {
+            "validate_dataset": 0.5875330999997459,
+            "build_features": 4.974670300000071,
+            "analyze_network": 3.899999683198985e-06,
+            "detect_statistical_anomalies": 0.9587416000003941,
+            "prepare_economic_data": 0.1707289000005403,
+            "annual_baseline": 0.16150000000016007,
+            "generate_recommendations": 0.10898290000022826
+          },
+          "serialization_seconds": 0.8894266999996034,
+          "full_json_bytes": 78201343,
+          "summary_json_bytes": 3306,
+          "office_json_bytes": 176271,
+          "data_quality_errors": 0,
+          "quarantined_readings": 0,
+          "statistical_predictions": 69084,
+          "isolation_forest_predictions": 0,
+          "recommendations": 4970,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 821657600
+        },
+        {
+          "offices": 500,
+          "meters": 1919,
+          "readings": 69084,
+          "observations": 69084,
+          "generation_seconds": 3.651999500000784,
+          "pipeline_seconds": 8.832669600000372,
+          "stage_seconds": {
+            "validate_dataset": 0.6062762000001385,
+            "build_features": 5.111564700000599,
+            "analyze_network": 5.600000804406591e-06,
+            "detect_statistical_anomalies": 0.9444803999995202,
+            "prepare_economic_data": 0.17063940000025468,
+            "annual_baseline": 0.1604727999510942,
+            "generate_recommendations": 0.1073605999999927
+          },
+          "serialization_seconds": 0.8673936000004687,
+          "full_json_bytes": 78201343,
+          "summary_json_bytes": 3306,
+          "office_json_bytes": 176271,
+          "data_quality_errors": 0,
+          "quarantined_readings": 0,
+          "statistical_predictions": 69084,
+          "isolation_forest_predictions": 0,
+          "recommendations": 4970,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 821596160
+        }
+      ],
+      "minimum_pipeline_seconds": 8.722024099999544,
+      "median_pipeline_seconds": 8.800641499999983
+    },
+    "damaged_physical": {
+      "runs": [
+        {
+          "offices": 100,
+          "meters": 385,
+          "readings": 9241,
+          "observations": 9230,
+          "generation_seconds": 0.5413190999997823,
+          "pipeline_seconds": 1.1083386999998766,
+          "stage_seconds": {
+            "validate_dataset": 0.06926709999970626,
+            "build_features": 0.6175082999998267,
+            "analyze_network": 4.400000761961564e-06,
+            "detect_statistical_anomalies": 0.1232534000000669,
+            "prepare_economic_data": 0.013022299999647657,
+            "annual_baseline": 0.03549010000642738,
+            "generate_recommendations": 0.019728099999156257
+          },
+          "serialization_seconds": 0.11691229999996722,
+          "full_json_bytes": 10617992,
+          "summary_json_bytes": 3656,
+          "office_json_bytes": 122108,
+          "data_quality_errors": 13,
+          "quarantined_readings": 10,
+          "statistical_predictions": 9238,
+          "isolation_forest_predictions": 0,
+          "recommendations": 995,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 218193920
+        },
+        {
+          "offices": 100,
+          "meters": 385,
+          "readings": 9241,
+          "observations": 9230,
+          "generation_seconds": 0.5423909999999523,
+          "pipeline_seconds": 1.0799418999995396,
+          "stage_seconds": {
+            "validate_dataset": 0.06855540000015026,
+            "build_features": 0.6208263999997143,
+            "analyze_network": 4.70000031782547e-06,
+            "detect_statistical_anomalies": 0.11864319999949657,
+            "prepare_economic_data": 0.012500400000135414,
+            "annual_baseline": 0.029989900003783987,
+            "generate_recommendations": 0.017981500000132655
+          },
+          "serialization_seconds": 0.11139380000076926,
+          "full_json_bytes": 10617992,
+          "summary_json_bytes": 3656,
+          "office_json_bytes": 122108,
+          "data_quality_errors": 13,
+          "quarantined_readings": 10,
+          "statistical_predictions": 9238,
+          "isolation_forest_predictions": 0,
+          "recommendations": 995,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 216399872
+        },
+        {
+          "offices": 100,
+          "meters": 385,
+          "readings": 9241,
+          "observations": 9230,
+          "generation_seconds": 0.5613554999999906,
+          "pipeline_seconds": 1.1174119999996037,
+          "stage_seconds": {
+            "validate_dataset": 0.07026099999984581,
+            "build_features": 0.6331339999996999,
+            "analyze_network": 4.499999704421498e-06,
+            "detect_statistical_anomalies": 0.12568410000039876,
+            "prepare_economic_data": 0.013091699999677076,
+            "annual_baseline": 0.031738200005747785,
+            "generate_recommendations": 0.0187937000000602
+          },
+          "serialization_seconds": 0.11857430000054592,
+          "full_json_bytes": 10617992,
+          "summary_json_bytes": 3656,
+          "office_json_bytes": 122108,
+          "data_quality_errors": 13,
+          "quarantined_readings": 10,
+          "statistical_predictions": 9238,
+          "isolation_forest_predictions": 0,
+          "recommendations": 995,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 217853952
+        }
+      ],
+      "minimum_pipeline_seconds": 1.0799418999995396,
+      "median_pipeline_seconds": 1.1083386999998766
+    },
+    "physical_1000": {
+      "runs": [
+        {
+          "offices": 1000,
+          "meters": 3833,
+          "readings": 137988,
+          "observations": 137988,
+          "generation_seconds": 6.724752299999636,
+          "pipeline_seconds": 19.4138025000002,
+          "stage_seconds": {
+            "validate_dataset": 1.3680146999995486,
+            "build_features": 11.149083900000733,
+            "analyze_network": 4.5000006139162e-06,
+            "detect_statistical_anomalies": 2.088974600000256,
+            "prepare_economic_data": 0.4469938000002003,
+            "annual_baseline": 0.4087377000369088,
+            "generate_recommendations": 0.38558499999999185
+          },
+          "serialization_seconds": 1.7764422000000195,
+          "full_json_bytes": 155711923,
+          "summary_json_bytes": 3317,
+          "office_json_bytes": 170827,
+          "data_quality_errors": 0,
+          "quarantined_readings": 0,
+          "statistical_predictions": 137988,
+          "isolation_forest_predictions": 0,
+          "recommendations": 9882,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 1589444608
+        },
+        {
+          "offices": 1000,
+          "meters": 3833,
+          "readings": 137988,
+          "observations": 137988,
+          "generation_seconds": 6.740818899999795,
+          "pipeline_seconds": 17.39210329999969,
+          "stage_seconds": {
+            "validate_dataset": 1.223577099999602,
+            "build_features": 9.856801000000814,
+            "analyze_network": 4.19999923906289e-06,
+            "detect_statistical_anomalies": 1.7844259000003149,
+            "prepare_economic_data": 0.3266373999995267,
+            "annual_baseline": 0.3181868000256145,
+            "generate_recommendations": 0.3577465000007578
+          },
+          "serialization_seconds": 1.8207554999999047,
+          "full_json_bytes": 155711923,
+          "summary_json_bytes": 3317,
+          "office_json_bytes": 170827,
+          "data_quality_errors": 0,
+          "quarantined_readings": 0,
+          "statistical_predictions": 137988,
+          "isolation_forest_predictions": 0,
+          "recommendations": 9882,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 1588711424
+        },
+        {
+          "offices": 1000,
+          "meters": 3833,
+          "readings": 137988,
+          "observations": 137988,
+          "generation_seconds": 6.717757100000199,
+          "pipeline_seconds": 17.489405899999838,
+          "stage_seconds": {
+            "validate_dataset": 1.2207963999999265,
+            "build_features": 9.951706700000614,
+            "analyze_network": 4.800000169780105e-06,
+            "detect_statistical_anomalies": 1.7911984000002121,
+            "prepare_economic_data": 0.33173099999930855,
+            "annual_baseline": 0.3210397999955603,
+            "generate_recommendations": 0.3570435000001453
+          },
+          "serialization_seconds": 1.7888359999997192,
+          "full_json_bytes": 155711923,
+          "summary_json_bytes": 3317,
+          "office_json_bytes": 170827,
+          "data_quality_errors": 0,
+          "quarantined_readings": 0,
+          "statistical_predictions": 137988,
+          "isolation_forest_predictions": 0,
+          "recommendations": 9882,
+          "quantitative_economic_estimates": 0,
+          "status": "partial",
+          "module_status": {
+            "data_quality": {
+              "status": "ok"
+            },
+            "feature_engineering": {
+              "status": "ok"
+            },
+            "passport_benchmark": {
+              "status": "unavailable",
+              "reason": "Strict benchmark is not implemented."
+            },
+            "statistical_detector": {
+              "status": "ok"
+            },
+            "isolation_forest": {
+              "status": "unavailable",
+              "reason": "no trained bundle supplied",
+              "configuration": {
+                "mode": "raw",
+                "thresholds": "bundle"
+              }
+            },
+            "economic_data": {
+              "status": "ok"
+            },
+            "economic_summary": {
+              "status": "ok"
+            },
+            "recommendations": {
+              "status": "ok"
+            }
+          },
+          "peak_process_working_set_bytes": 1588367360
+        }
+      ],
+      "minimum_pipeline_seconds": 17.39210329999969,
+      "median_pipeline_seconds": 17.489405899999838
+    }
+  },
+  "if_comparison": {
+    "training_data": "physical seed=777, 30 offices, 24 months, end=2024-11",
+    "test_data": "physical seed=42, 100 offices, 24 months, end=2026-11",
+    "independence": "separate synthetic seeds and non-overlapping periods; office IDs may overlap",
+    "training_preparation_seconds": 0.341849600000387,
+    "fit_seconds": 0.44277340000007825,
+    "training_config": {
+      "n_estimators": 150,
+      "max_samples": 512,
+      "contamination": "auto",
+      "max_features": 1.0,
+      "bootstrap": false,
+      "random_state": 42,
+      "n_jobs": 1,
+      "min_train_samples": 100
+    },
+    "model_resources": [
+      "cold_water",
+      "electricity",
+      "heat",
+      "hot_water"
+    ],
+    "model_pickle_bytes": 12146407,
+    "pipeline_seconds": {
+      "without_bundle": 1.0935500999994474,
+      "raw": 1.369224000000031,
+      "directional": 1.3867035999992368
+    },
+    "if_status": {
+      "without_bundle": {
+        "status": "unavailable",
+        "reason": "no trained bundle supplied",
+        "configuration": {
+          "mode": "raw",
+          "thresholds": "bundle"
+        }
+      },
+      "raw": {
+        "status": "ok",
+        "configuration": {
+          "mode": "raw",
+          "thresholds": "bundle"
+        }
+      },
+      "directional": {
+        "status": "ok",
+        "configuration": {
+          "mode": "directional",
+          "thresholds": "bundle"
+        }
+      }
+    },
+    "if_predictions": {
+      "without_bundle": 0,
+      "raw": 9240,
+      "directional": 9240
+    },
+    "python": "3.12.10",
+    "sklearn": "1.9.1",
+    "peak_process_working_set_bytes": 278978560
+  }
+}
