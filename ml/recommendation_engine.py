@@ -30,14 +30,16 @@ def _applicability(kind, office, equipment, resources, evidence):
     return 'requires_verification' if office.get('wall_material') else 'insufficient_data'
 
 
-def generate_recommendations(dataset, *, feature_result=None, statistical_predictions=None, if_predictions=None, config=None):
+def generate_recommendations(dataset, *, feature_result=None, statistical_predictions=None, if_predictions=None, config=None, economic_context=None):
     """Return audit recommendations. Config scenarios must be explicit, keyed by R code.
 
     Scenario values: quantity, old_power_kw, new_power_kw, annual_hours, tariff,
     capex, opex, optional night_tariff and night_share. Each is an assumption.
     """
     cfg=config or {}; scenarios=cfg.get('scenarios',{})
-    economic=prepare_economic_data(dataset)
+    if economic_context is not None and (not isinstance(economic_context, dict) or economic_context.get('dataset') is not dataset):
+        raise ValueError('economic context must belong to the same dataset object')
+    economic=prepare_economic_data(dataset) if economic_context is None else economic_context
     features=feature_result if feature_result is not None else build_features(dataset)
     stats=statistical_predictions if statistical_predictions is not None else detect_statistical_anomalies(features)
     ifs=if_predictions or []

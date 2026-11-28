@@ -204,11 +204,24 @@ def analyze_network(
     equipment_by_office: dict[int, list[dict[str, Any]]] | list[dict[str, Any]] | None = None,
     readings: list[dict[str, Any]] | None = None,
     tariffs: dict[tuple[int, str], float] | list[dict[str, Any]] | None = None,
+    *,
+    enable_legacy_isolation_forest: bool = True,
+    strict_data: bool = False,
 ) -> dict[str, Any]:
     """Выполняет когортный бенчмаркинг сети ОПС с погодной нормализацией ГСОП и детекцией аномалий."""
+    if type(enable_legacy_isolation_forest) is not bool or type(strict_data) is not bool:
+        raise TypeError('benchmark options must be boolean')
+    if strict_data:
+        return {'office_ratings': [], 'detected_anomalies': [], 'twin_benchmarks': {},
+                'network_summary': {}, 'metadata': {'strict_data': True,
+                'legacy_isolation_forest': 'not_run', 'status': 'unavailable',
+                'reasons': ['Strict benchmark is unavailable: legacy calculations substitute missing inputs.']}}
     eq_map, all_readings, tariff_map = _normalize_inputs(offices, equipment_by_office, readings, tariffs)
     if not offices:
-        return {"office_ratings": [], "detected_anomalies": [], "twin_benchmarks": {}, "network_summary": {}}
+        result = {"office_ratings": [], "detected_anomalies": [], "twin_benchmarks": {}, "network_summary": {}}
+        if not enable_legacy_isolation_forest:
+            result["metadata"] = {"legacy_isolation_forest": "disabled"}
+        return result
 
     office_by_id = {int(o["id"]): o for o in offices}
     all_readings = valid_readings([r for r in all_readings if int(r.get("office_id", -1)) in office_by_id])
@@ -312,7 +325,7 @@ def analyze_network(
     # Опциональное обогащение IsolationForest (если установлен scikit-learn)
     iforest_flags: set[int] = set()
     complete_offices = [o for o in offices if all((int(o["id"]), resource, latest_period) in reading_idx for resource in ("electricity", "heat", "cold_water"))]
-    if IsolationForest is not None and np is not None and len(complete_offices) >= 10:
+    if enable_legacy_isolation_forest and IsolationForest is not None and np is not None and len(complete_offices) >= 10:
         feat_matrix = np.array(
             [
                 [
@@ -811,9 +824,13 @@ def analyze_network(
         "alerts_by_department": dept_counts,
     }
 
-    return {
+    result = {
         "office_ratings": office_ratings,
         "detected_anomalies": detected_anomalies,
         "twin_benchmarks": twin_benchmarks,
         "network_summary": network_summary,
     }
+
+    if not enable_legacy_isolation_forest:
+        result["metadata"] = {"legacy_isolation_forest": "disabled"}
+    return result

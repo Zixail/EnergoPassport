@@ -11,9 +11,28 @@ def _period(n):
     return f'{n//12:04d}-{n%12+1:02d}'
 
 
-def prepare_economic_data(dataset):
-    quality=validate_dataset(dataset,config={'deduplicate_identical':True})
-    features=build_features(dataset,quality_report=quality)
+def prepare_economic_data(dataset, *, quality_report=None, feature_result=None):
+    """Reuse reports only for the same unchanged dataset; provenance is caller's duty."""
+    quality = (validate_dataset(dataset, config={'deduplicate_identical': True})
+               if quality_report is None else quality_report)
+    reading_count = len(dataset.get('meter_readings') or [])
+    if (not isinstance(quality, dict)
+            or quality.get('summary', {}).get('checked_readings') != reading_count
+            or not all(k in quality for k in ('safe_reading_indexes', 'quarantine_reading_indexes', 'issues'))):
+        raise ValueError('quality report does not match dataset structure')
+    safe = quality['safe_reading_indexes']
+    quarantined = quality['quarantine_reading_indexes']
+    if (not isinstance(safe, list) or not isinstance(quarantined, list)
+            or any(type(i) is not int or i < 0 or i >= reading_count for i in safe + quarantined)
+            or set(safe) & set(quarantined)):
+        raise ValueError('invalid quality report indexes')
+    features = (build_features(dataset, quality_report=quality)
+                if feature_result is None else feature_result)
+    if (not isinstance(features, dict) or not isinstance(features.get('rows'), list)
+            or not isinstance(features.get('excluded'), list)
+            or features.get('summary', {}).get('input_readings') != reading_count
+            or features.get('summary', {}).get('quality_summary') != quality['summary']):
+        raise ValueError('feature result does not match quality report or dataset structure')
     rows={(r['office_id'],r['resource_code'],r['period']):r for r in features['rows']}
     excluded={(r['office_id'],r['resource_code'],r['period']) for r in features['excluded'] if r.get('reason')=='no_usable_readings'}
     periods=[month_number(r['period']) for r in features['rows'] if r['features'].get('consumption') is not None]
