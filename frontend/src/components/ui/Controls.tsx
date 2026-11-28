@@ -40,16 +40,16 @@ type CheckboxFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & 
 export function CheckboxField({ label, hint, className = '', ...rest }: CheckboxFieldProps) {
   return (
     <label
-      className={`flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm ${className}`}
+      className={`inline-flex cursor-pointer items-start gap-2 text-xs ${className}`}
     >
       <input
         type="checkbox"
-        className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-post-blue"
+        className="mt-0.5 h-4 w-4 rounded border-post-inputBorder accent-post-blue"
         {...rest}
       />
       <span>
-        <span className="font-medium text-slate-800">{label}</span>
-        {hint && <span className="block text-[11px] text-slate-500">{hint}</span>}
+        <span className="font-medium text-post-black">{label}</span>
+        {hint && <span className="block text-[11px] text-post-metal">{hint}</span>}
       </span>
     </label>
   );

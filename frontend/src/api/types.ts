@@ -29,6 +29,12 @@ export type MaintenanceTaskType = 'cleaning' | 'maintenance' | 'verification' | 
 
 export type MaintenanceTaskStatus = 'planned' | 'overdue' | 'done';
 
+export type OwnershipType = 'own_building' | 'rented_mkd';
+
+export type AnomalyStatusCode = 'open' | 'in_progress' | 'resolved' | 'false_positive';
+
+export type HierarchyLevelCode = 'rf' | 'macroregion' | 'ufps' | 'cohort';
+
 export type CustomFieldEntityType =
   | 'post_office'
   | 'equipment'
@@ -55,13 +61,58 @@ export interface AuthRolesResponse {
   available_roles: RoleOption[];
 }
 
+export interface UserProfile {
+  id: number;
+  username: string;
+  full_name: string;
+  role: RoleCode;
+  region_id?: number | null;
+  office_id?: number | null;
+  auth_mode: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: 'bearer';
+  expires_in: number;
+  user: UserProfile;
+}
+
 export interface Region {
   id: number;
   code: string;
   name: string;
+  macroregion?: string | null;
+  ufps_name?: string | null;
   climate_zone: string;
   base_indoor_temp_c?: number;
   heating_season_days: number;
+}
+
+/** Индекс эффективности 0..100 на одном уровне иерархии. */
+export interface EfficiencyLevelScore {
+  level: HierarchyLevelCode;
+  name: string;
+  offices_count: number;
+  efficiency_score: number;
+  heat_efficiency_score: number;
+  other_resources_efficiency_score: number;
+  passport_completeness_pct: number;
+  low_data_reliability: boolean;
+}
+
+/** Сводка по макрорегиону или филиалу УФПС. */
+export interface BranchCompletenessSummary {
+  name: string;
+  macroregion?: string | null;
+  region_ids?: number[];
+  offices_count: number;
+  passport_completeness_pct: number;
+  low_data_reliability: boolean;
+  low_completeness_offices_count: number;
+  efficiency_score: number;
+  heat_efficiency_score: number;
+  other_resources_efficiency_score: number;
 }
 
 export interface PostOfficeSummary {
@@ -70,13 +121,21 @@ export interface PostOfficeSummary {
   name: string;
   region_id: number;
   region_name: string;
+  macroregion?: string | null;
+  ufps_name?: string | null;
   office_type: string;
+  ownership_type?: OwnershipType | null;
   address: string;
   lat?: number;
   lon?: number;
   area_sqm: number;
   monthly_visitors: number;
   efficiency_class: EfficiencyClass;
+  efficiency_score?: number;
+  heat_efficiency_score?: number;
+  other_resources_efficiency_score?: number;
+  passport_completeness_pct?: number;
+  low_data_reliability?: boolean;
   specific_kwh_per_sqm: number;
   specific_gcal_per_sqm_hdd: number;
   cost_per_visitor_rub: number;
@@ -89,6 +148,10 @@ export interface PostOfficeCreate {
   name: string;
   region_id: number;
   office_type: string;
+  ownership_type?: OwnershipType | null;
+  tso_name?: string | null;
+  tso_contract_number?: string | null;
+  tso_temp_schedule?: string | null;
   address: string;
   lat?: number;
   lon?: number;
@@ -155,6 +218,10 @@ export interface FloorPlan {
 }
 
 export interface PostOfficeDetail extends PostOfficeSummary {
+  tso_name?: string | null;
+  tso_contract_number?: string | null;
+  tso_temp_schedule?: string | null;
+  efficiency_levels?: EfficiencyLevelScore[];
   floor_plan_json?: FloorPlan | null;
   ceiling_height_m?: number;
   floors_total?: number;
@@ -182,6 +249,8 @@ export interface MeterReadingCreate {
   night_share_pct?: number;
   outdoor_temp_c?: number;
   indoor_temp_c?: number;
+  supply_temp_c?: number;
+  return_temp_c?: number;
   source?: ReadingSource;
   /** Замена счётчика: разрешает показание меньше предыдущего. */
   is_meter_replacement?: boolean;
@@ -241,6 +310,15 @@ export interface NetworkOverview {
   scaled_30k_saving_year_rub?: number;
   active_anomalies_count: number;
   overdue_tasks_count: number;
+  passport_completeness_pct?: number;
+  low_data_reliability?: boolean;
+  low_completeness_offices_count?: number;
+  efficiency_score?: number;
+  heat_efficiency_score?: number;
+  other_resources_efficiency_score?: number;
+  efficiency_levels?: EfficiencyLevelScore[];
+  macroregions_summary?: BranchCompletenessSummary[];
+  ufps_summary?: BranchCompletenessSummary[];
   cost_by_resource: ResourceCostItem[];
   alerts_by_department: DepartmentAlertsSummary;
 }
@@ -263,6 +341,10 @@ export interface WeatherNormalizedTrendPoint {
 export interface TwinBenchmarkResponse {
   office_id: number;
   cohort_description: string;
+  efficiency_score?: number;
+  heat_efficiency_score?: number;
+  other_resources_efficiency_score?: number;
+  efficiency_levels?: EfficiencyLevelScore[];
   metrics_comparison: BenchmarkMetricItem[];
   peers: PostOfficeSummary[];
   weather_normalized_trend: WeatherNormalizedTrendPoint[];
@@ -287,7 +369,23 @@ export interface AnomalyRecommendation {
   recommended_action_ru: string;
   est_capex_rub?: number;
   payback_months?: number;
-  status: string;
+  status: AnomalyStatusCode;
+}
+
+export interface AnomalyStatusUpdate {
+  status: AnomalyStatusCode;
+  comment?: string;
+  /** Только при переводе в работу: при закрытии бэкенд отвечает 400. */
+  create_maintenance_task?: boolean;
+  task_type?: MaintenanceTaskType;
+  task_title?: string;
+  contractor_name?: string;
+  scheduled_date?: string;
+  cost_rub?: number;
+}
+
+export interface AnomalyLifecycleResponse extends AnomalyRecommendation {
+  maintenance_task?: MaintenanceTask | null;
 }
 
 export interface WhatIfRequest {
@@ -423,6 +521,88 @@ export interface ReadingsFilterParams {
 export interface ExportReadingsParams {
   format?: 'csv' | 'xlsx';
   region_id?: number;
+  period_from?: string;
+  period_to?: string;
+}
+
+/* ---------- Тарифы ---------- */
+
+export interface Tariff {
+  id: number;
+  region_id: number;
+  region_name: string;
+  resource_type_id: number;
+  resource_code: string;
+  resource_name: string;
+  unit: string;
+  price_per_unit_rub: number;
+  night_price_rub?: number | null;
+  valid_from: string;
+}
+
+export interface TariffCreate {
+  region_id: number;
+  resource_type_id: number;
+  price_per_unit_rub: number;
+  night_price_rub?: number | null;
+  valid_from?: string;
+}
+
+export interface TariffUpdate {
+  price_per_unit_rub?: number;
+  night_price_rub?: number | null;
+  valid_from?: string;
+}
+
+/* ---------- Сравнение периодов ---------- */
+
+export type CompareMode = 'mom' | 'yoy';
+
+export interface PeriodResourceComparison {
+  resource_code: string;
+  resource_name: string;
+  unit: string;
+  current_consumption: number;
+  baseline_consumption: number;
+  consumption_delta_pct?: number | null;
+  current_cost_rub: number;
+  baseline_cost_rub: number;
+  cost_delta_rub: number;
+  cost_delta_pct?: number | null;
+  weather_normalized_delta_pct?: number | null;
+}
+
+export interface PeriodComparisonResponse {
+  compare_mode: CompareMode;
+  current_period: string;
+  baseline_period: string;
+  offices_count: number;
+  current_total_cost_rub: number;
+  baseline_total_cost_rub: number;
+  cost_delta_rub: number;
+  cost_delta_pct?: number | null;
+  by_resource: PeriodResourceComparison[];
+}
+
+export interface PeriodComparisonParams {
+  compare_mode: CompareMode;
+  /** Месяц `YYYY-MM`; без него сервер берёт последний с показаниями. */
+  period?: string;
+  region_id?: number;
+  office_id?: number;
+}
+
+/* ---------- Поверки приборов учёта ---------- */
+
+export interface VerificationCheckResult {
+  reference_date: string;
+  days_ahead: number;
+  checked_meters_count: number;
+  expiring_meters_count: number;
+  overdue_meters_count: number;
+  created_tasks_count: number;
+  updated_tasks_count: number;
+  tasks: MaintenanceTask[];
 }
 
 export interface OverviewFilterParams {
@@ -447,26 +627,26 @@ export const DEMO_ROLES: Array<{ code: RoleCode; label: string; shortHint: strin
   {
     code: 'office_staff',
     label: 'Сотрудник ОПС',
-    shortHint: 'Показания счётчиков, фото квитанций, отметки уборок',
+    shortHint: 'Ежемесячные показания, фото квитанций, отметка работ',
   },
   {
     code: 'office_manager',
-    label: 'Руководитель ОПС',
-    shortHint: 'Паспорт отделения, перерасход и заявки на ТО',
+    label: 'Руководитель АХО/АХД (куст ОПС)',
+    shortHint: 'Паспорта объектов, перерасход, ремонты и поверки',
   },
   {
     code: 'maintenance_service',
     label: 'Служба эксплуатации / СБ / ИТ',
-    shortHint: 'Алерты АХД/СБ/ИТ, поверки приборов и ремонты',
+    shortHint: 'Инциденты АХД/СБ/ИТ, Акты, поверки и ремонты',
   },
   {
     code: 'regional_manager',
     label: 'Региональный менеджер',
-    shortHint: 'Сравнение ОПС региона, когорты и симулятор «Что если»',
+    shortHint: 'Рейтинги, полнота паспортов и симулятор «Что если»',
   },
   {
     code: 'admin',
     label: 'Администратор',
-    shortHint: 'Полный доступ, No-Code справочники и журнал аудита ИБ',
+    shortHint: 'Полный доступ, тарифы, справочники и аудит ИБ',
   },
 ];

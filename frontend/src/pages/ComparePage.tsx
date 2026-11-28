@@ -6,6 +6,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Legend,
   Line,
   LineChart,
@@ -16,6 +17,7 @@ import {
 } from 'recharts';
 import { getReadings } from '../api/client';
 import type { PostOfficeSummary } from '../api/types';
+import { PeriodsPanel } from '../components/analytics/PeriodsPanel';
 import { PageHeader } from '../components/layout/PageHeader';
 import { EfficiencyBadge } from '../components/ui/Badges';
 import { Card, CardTitle } from '../components/ui/Card';
@@ -27,14 +29,34 @@ import { formatNumber, formatPeriod, formatPeriodShort, formatRub } from '../lib
 import { RESOURCE_LABELS, labelOf } from '../lib/labels';
 
 const MAX_OFFICES = 4;
-const SERIES_COLORS = ['#0055A5', '#10b981', '#f59e0b', '#be123c'];
-const RESOURCES = ['electricity', 'heat', 'cold_water', 'hot_water', 'gas'];
+const SERIES_COLORS = ['#1937FF', '#10b981', '#f59e0b', '#be123c'];
+const RESOURCES = ['heat', 'electricity', 'cold_water', 'hot_water', 'gas'];
 
 /** `ОПС № 101001 Москва (Чистые пруды)` → `101001 Чистые пруды` */
 function shortName(office: PostOfficeSummary): string {
   const rest = office.name.replace(/^(ОПС|МСП)\s*№\s*\d+\s*/, '').trim();
   const inBrackets = rest.match(/\((.+)\)/)?.[1];
   return `${office.postal_code} ${inBrackets ?? rest}`.trim();
+}
+
+/**
+ * По умолчанию сравниваем контрастные климаты: самое слабое по теплу отделение
+ * самого северного региона и отделения самого южного.
+ */
+function contrastingOffices(offices: PostOfficeSummary[]): number[] {
+  // Отделения без тепловых показаний для сравнения по теплу не подходят
+  const located = offices.filter((o) => typeof o.lat === 'number' && o.specific_gcal_per_sqm_hdd > 0);
+  if (located.length < 2) {
+    return offices.slice(0, 3).map((o) => o.id);
+  }
+  const byLatitude = [...located].sort((a, b) => (b.lat as number) - (a.lat as number));
+  const weakest = (regionId: number) =>
+    located
+      .filter((o) => o.region_id === regionId)
+      .sort((a, b) => (a.heat_efficiency_score ?? 100) - (b.heat_efficiency_score ?? 100))[0];
+  const north = weakest(byLatitude[0].region_id);
+  const south = weakest(byLatitude[byLatitude.length - 1].region_id);
+  return [...new Set([north.id, south.id])];
 }
 
 /** Тот же месяц на год раньше: `2026-11` → `2025-11`. */
@@ -47,25 +69,33 @@ function MetricBars({
   title,
   data,
   suffix,
+  digits = 2,
 }: {
   title: string;
   data: Array<{ name: string; value: number; color: string }>;
   suffix: string;
+  digits?: number;
 }) {
   return (
     <div>
       <div className="mb-1 text-xs font-semibold text-slate-700">{title}</div>
       <div className="h-44">
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} layout="vertical" margin={{ top: 0, right: 12, left: 0, bottom: 0 }}>
+          <BarChart data={data} layout="vertical" margin={{ top: 0, right: 56, left: 0, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
-            <XAxis type="number" tick={{ fontSize: 11 }} />
-            <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={118} />
-            <Tooltip formatter={(val: number) => [`${formatNumber(val, 2)} ${suffix}`, title]} />
+            <XAxis type="number" domain={[0, 'auto']} tick={{ fontSize: 11 }} />
+            <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={56} />
+            <Tooltip formatter={(val: number) => [`${formatNumber(val, digits)} ${suffix}`, title]} />
             <Bar dataKey="value" radius={[0, 6, 6, 0]} barSize={18}>
               {data.map((entry) => (
                 <Cell key={entry.name} fill={entry.color} />
               ))}
+              <LabelList
+                dataKey="value"
+                position="right"
+                formatter={(val: number) => formatNumber(val, digits)}
+                style={{ fontSize: 11, fontWeight: 600, fill: '#334155' }}
+              />
             </Bar>
           </BarChart>
         </ResponsiveContainer>
@@ -77,11 +107,12 @@ function MetricBars({
 export function ComparePage() {
   const officesQuery = useOffices();
   const offices = useMemo(() => officesQuery.data ?? [], [officesQuery.data]);
+  const [compareTab, setCompareTab] = useState<'offices' | 'periods'>('offices');
   const [picked, setPicked] = useState<number[] | null>(null);
-  const [resource, setResource] = useState('electricity');
+  const [resource, setResource] = useState('heat');
 
-  // Пока пользователь ничего не выбрал, показываем три первых отделения
-  const selectedIds = picked ?? offices.slice(0, 3).map((o) => o.id);
+  // Пока пользователь ничего не выбрал, показываем контрастную пару север — юг
+  const selectedIds = picked ?? contrastingOffices(offices);
   const selected = selectedIds
     .map((id) => offices.find((o) => o.id === id))
     .filter((o): o is PostOfficeSummary => o !== undefined);
@@ -147,14 +178,14 @@ export function ComparePage() {
   }, [selected, readingQueries]);
 
   const bars = (pick: (o: PostOfficeSummary) => number) =>
-    selected.map((o) => ({ name: shortName(o), value: pick(o), color: colorOf(o.id) }));
+    selected.map((o) => ({ name: o.postal_code, value: pick(o), color: colorOf(o.id) }));
 
   const availableOptions = offices
     .filter((o) => !selectedIds.includes(o.id))
     .map((o) => ({ value: String(o.id), label: `${o.postal_code} — ${o.name}` }));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         onRefresh={() => void officesQuery.refetch()}
         refreshing={officesQuery.isFetching}
@@ -164,6 +195,37 @@ export function ComparePage() {
         <ErrorState message={errorMessage(officesQuery.error)} onRetry={() => void officesQuery.refetch()} />
       )}
 
+      <div className="inline-flex flex-wrap gap-1 rounded-2xl bg-post-surface p-1.5">
+        <button
+          type="button"
+          onClick={() => setCompareTab('offices')}
+          aria-pressed={compareTab === 'offices'}
+          className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+            compareTab === 'offices'
+              ? 'bg-white text-post-navy shadow-sm'
+              : 'text-post-metal hover:text-post-black'
+          }`}
+        >
+          Сравнение отделений ({selected.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setCompareTab('periods')}
+          aria-pressed={compareTab === 'periods'}
+          className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+            compareTab === 'periods'
+              ? 'bg-white text-post-navy shadow-sm'
+              : 'text-post-metal hover:text-post-black'
+          }`}
+        >
+          Динамика сети по периодам
+        </button>
+      </div>
+
+      {compareTab === 'periods' ? (
+        <PeriodsPanel />
+      ) : (
+        <>
       <Card>
         <CardTitle hint={`До ${MAX_OFFICES} отделений: сравнение по удельным показателям и динамике`}>
           Что сравниваем
@@ -212,30 +274,34 @@ export function ComparePage() {
 
       {selected.length > 0 && (
         <>
-          <Card>
+          <section className="border-t border-post-border pt-6">
             <CardTitle hint="Сравнение удельных показателей за последний месяц с данными">
               Отделения рядом
             </CardTitle>
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <MetricBars
-                title="Электроэнергия, кВт·ч на м²"
-                suffix="кВт·ч/м²"
-                data={bars((o) => o.specific_kwh_per_sqm)}
+                title="Индекс по теплу, 0–100 (больше — лучше)"
+                suffix="из 100"
+                digits={0}
+                data={bars((o) => o.heat_efficiency_score ?? 0)}
               />
               <MetricBars
-                title="Тепло, Гкал на м² на градусо-сутки"
-                suffix="Гкал/м²·ГСОП"
+                title="Тепло, ккал на м² на градусо-сутки"
+                suffix="ккал/м²·ГСОП"
+                digits={3}
                 data={bars((o) => o.specific_gcal_per_sqm_hdd)}
+              />
+              <MetricBars
+                title="Электроэнергия, кВт·ч на м²"
+                suffix="кВт·ч/м²"
+                digits={1}
+                data={bars((o) => o.specific_kwh_per_sqm)}
               />
               <MetricBars
                 title="Затраты на одного посетителя, ₽"
                 suffix="₽"
+                digits={1}
                 data={bars((o) => o.cost_per_visitor_rub)}
-              />
-              <MetricBars
-                title="Затраты на ресурсы в месяц, ₽"
-                suffix="₽"
-                data={bars((o) => o.total_cost_month_rub)}
               />
             </div>
 
@@ -269,11 +335,11 @@ export function ComparePage() {
                 </tbody>
               </table>
             </div>
-          </Card>
+          </section>
 
-          <Card>
+          <section className="border-t border-post-border pt-6">
             <CardTitle
-              hint="Расход на м² по месяцам, чтобы отделения разной площади были сопоставимы"
+              hint={`Удельный расход по месяцам${unit ? ` (${unit}/м²)` : ''}, чтобы отделения разной площади были сопоставимы`}
               actions={
                 <div className="w-44">
                   <OptionSelect
@@ -301,8 +367,8 @@ export function ComparePage() {
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} width={48} />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={14} />
+                    <YAxis domain={[0, 'auto']} tick={{ fontSize: 11 }} width={52} />
                     <Tooltip
                       formatter={(val: number, name: string) => [`${formatNumber(val, 3)} ${unit}/м²`, name]}
                     />
@@ -310,7 +376,7 @@ export function ComparePage() {
                     {selected.map((o) => (
                       <Line
                         key={o.id}
-                        type="monotone"
+                        type="linear"
                         dataKey={`o${o.id}`}
                         name={shortName(o)}
                         stroke={colorOf(o.id)}
@@ -356,7 +422,9 @@ export function ComparePage() {
                 </table>
               </div>
             )}
-          </Card>
+          </section>
+        </>
+      )}
         </>
       )}
     </div>

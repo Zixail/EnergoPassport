@@ -2,7 +2,7 @@
  * Русские подписи для кодов из API и справочников.
  * Неизвестный код (например, добавленный администратором) показывается как есть.
  */
-import type { EfficiencyClass, TargetDepartment } from '../api/types';
+import type { TargetDepartment } from '../api/types';
 
 export function labelOf(
   map: Record<string, string>,
@@ -72,11 +72,18 @@ export const CLIMATE_ZONE_LABELS: Record<string, string> = {
   south: 'Юг',
 };
 
+export const CLIMATE_DESCRIPTIONS: Record<string, string> = {
+  north: 'северный климат',
+  temperate: 'умеренный климат',
+  continental: 'континентальный климат',
+  south: 'южный климат',
+};
+
 export const TASK_TYPE_LABELS: Record<string, string> = {
-  cleaning: 'Уборка',
+  repair: 'Ремонт',
   maintenance: 'Плановое ТО',
   verification: 'Поверка счётчика',
-  repair: 'Ремонт',
+  cleaning: 'Уборка',
 };
 
 export const TASK_STATUS_LABELS: Record<string, string> = {
@@ -107,8 +114,72 @@ export const ANOMALY_CODE_LABELS: Record<string, string> = {
   it_no_sleep: 'ИТ без ночного режима',
   staff_microclimate_risk: 'Риск микроклимата',
   warm_winter_trap: 'Скрытый перерасход в тёплую зиму',
+  tso_underheating: 'Недогрев от ТСО',
+  tso_return_temp_violation: 'Нарушение графика обратки ТСО',
   overconsumption_spike: 'Скачок расхода',
   overconsumption: 'Перерасход',
+  antifraud_reading_tampering: 'Антифрод: подозрительная правка показаний',
+  antifraud_fast_closure: 'Антифрод: слишком быстрое закрытие работы',
+};
+
+export const AUDIT_ACTION_LABELS: Record<string, string> = {
+  office_created: 'Создано отделение',
+  office_updated: 'Изменён паспорт отделения',
+  equipment_added: 'Добавлено оборудование',
+  reading_created: 'Внесено показание',
+  reading_updated: 'Исправлено показание',
+  readings_batch_import: 'Импорт показаний из файла',
+  maintenance_task_created: 'Запланирована работа',
+  maintenance_task_updated: 'Изменена работа',
+  dictionary_item_added: 'Добавлено значение справочника',
+  resource_type_added: 'Добавлен вид ресурса',
+  custom_field_added: 'Добавлено пользовательское поле',
+  auth_login_success: 'Вход в систему',
+  auth_login_failed: 'Неудачная попытка входа',
+  seed_initialized: 'Загружены демонстрационные данные',
+  antifraud_reading_tampering: 'Антифрод: подозрительная правка показаний',
+  antifraud_fast_closure: 'Антифрод: слишком быстрое закрытие работы',
+  anomaly_status_updated: 'Изменён статус аномалии',
+  anomaly_act_exported: 'Выгружен Акт по аномалии',
+  tariff_created: 'Добавлен тариф',
+  tariff_changed: 'Изменён тариф',
+  verification_reminder_created: 'Создано напоминание о поверке',
+  verification_reminder_overdue: 'Поверка просрочена',
+};
+
+export const AUDIT_ENTITY_LABELS: Record<string, string> = {
+  post_office: 'отделение',
+  equipment: 'оборудование',
+  meter_reading: 'показание',
+  maintenance_task: 'работа',
+  dictionary: 'справочник',
+  resource_type: 'вид ресурса',
+  custom_field_def: 'поле',
+  anomaly: 'аномалия',
+  tariff: 'тариф',
+  user: 'пользователь',
+};
+
+export const AUDIT_USER_LABELS: Record<string, string> = {
+  sys_admin: 'Администратор системы',
+  sysadmin_postcode: 'Администратор системы',
+  system_bootstrap: 'Система (автозагрузка)',
+  seed_loader: 'Система (импорт 1С)',
+  eng_service: 'Инженер АХД / СБ / ИТ',
+  reg_director_nw: 'Директор макрорегиона',
+  head_190013: 'Руководитель ОПС 190013',
+  operator_190013: 'Оператор ОПС 190013',
+};
+
+export const OWNERSHIP_LABELS: Record<string, string> = {
+  own_building: 'Собственное здание',
+  rented_mkd: 'Аренда / жилой МКД',
+};
+
+/** Пользовательские поля из демо-данных, для которых нет определения в справочнике. */
+export const KNOWN_CUSTOM_FIELD_LABELS: Record<string, string> = {
+  has_accessible_ramp: 'Пандус для маломобильных посетителей',
+  tso_contract_number: 'Номер договора с ТСО',
 };
 
 export const READING_SOURCE_LABELS: Record<string, string> = {
@@ -138,4 +209,28 @@ export const CUSTOM_FIELD_TYPE_LABELS: Record<string, string> = {
   boolean: 'да/нет',
 };
 
-export const EFFICIENCY_CLASSES: EfficiencyClass[] = ['A', 'B', 'C', 'D', 'E'];
+
+/** Подпись внутри предложения: с маленькой буквы, но сокращения вроде «ПВХ» не меняются. */
+function inSentence(label: string): string {
+  return /^[А-ЯЁA-Z][а-яёa-z ]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label;
+}
+
+/** Коды, которые бэкенд вставляет в готовые тексты (когорта близнецов, ответы ИИ). */
+const CODES_IN_TEXT: Record<string, string> = Object.fromEntries(
+  Object.entries({
+    ...OFFICE_TYPE_LABELS,
+    ...WALL_MATERIAL_LABELS,
+    ...WINDOW_TYPE_LABELS,
+    ...HEATING_SOURCE_LABELS,
+    ...RESOURCE_LABELS,
+    ...OWNERSHIP_LABELS,
+    ...ANOMALY_CODE_LABELS,
+  }).map(([code, label]) => [code, inSentence(label)]),
+);
+
+const CODE_PATTERN = new RegExp(`\\b(${Object.keys(CODES_IN_TEXT).join('|')})\\b`, 'g');
+
+/** `urban_standard (стены: brick)` → `городское стандартное (стены: кирпич)` */
+export function humanizeCodes(text: string): string {
+  return text.replace(CODE_PATTERN, (code) => CODES_IN_TEXT[code] ?? code);
+}

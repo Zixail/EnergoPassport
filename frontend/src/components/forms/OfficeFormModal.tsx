@@ -1,14 +1,21 @@
 import { useState, type FormEvent } from 'react';
-import type { PostOfficeCreate, PostOfficeDetail, PostOfficeUpdate } from '../../api/types';
+import type {
+  OwnershipType,
+  PostOfficeCreate,
+  PostOfficeDetail,
+  PostOfficeUpdate,
+} from '../../api/types';
 import { useCreateOffice, useRegions, useUpdateOffice } from '../../hooks/queries';
 import { useDictionaryOptions } from '../../hooks/useDictionaryOptions';
 import { errorMessage } from '../../lib/errors';
 import {
   HEATING_SOURCE_LABELS,
   OFFICE_TYPE_LABELS,
+  OWNERSHIP_LABELS,
   WALL_MATERIAL_LABELS,
   WINDOW_TYPE_LABELS,
 } from '../../lib/labels';
+import { useRole } from '../../lib/role';
 import { Button } from '../ui/Button';
 import { CheckboxField, OptionSelect, optionsFromMap } from '../ui/Controls';
 import { Field, Input } from '../ui/Field';
@@ -21,6 +28,10 @@ interface FormState {
   name: string;
   region_id: string;
   office_type: string;
+  ownership_type: string;
+  tso_name: string;
+  tso_contract_number: string;
+  tso_temp_schedule: string;
   address: string;
   lat: string;
   lon: string;
@@ -47,6 +58,10 @@ const DEFAULTS: FormState = {
   name: '',
   region_id: '',
   office_type: 'urban_standard',
+  ownership_type: '',
+  tso_name: '',
+  tso_contract_number: '',
+  tso_temp_schedule: '',
   address: '',
   lat: '',
   lon: '',
@@ -74,6 +89,10 @@ function fromOffice(office: PostOfficeDetail): FormState {
     name: office.name,
     region_id: String(office.region_id),
     office_type: office.office_type,
+    ownership_type: office.ownership_type ?? '',
+    tso_name: office.tso_name ?? '',
+    tso_contract_number: office.tso_contract_number ?? '',
+    tso_temp_schedule: office.tso_temp_schedule ?? '',
     address: office.address,
     lat: text(office.lat, ''),
     lon: text(office.lon, ''),
@@ -108,6 +127,10 @@ function toPayload(form: FormState): Omit<PostOfficeCreate, 'custom_fields'> {
     name: form.name.trim(),
     region_id: Number(form.region_id),
     office_type: form.office_type,
+    ownership_type: (form.ownership_type || undefined) as OwnershipType | undefined,
+    tso_name: form.tso_name.trim() || undefined,
+    tso_contract_number: form.tso_contract_number.trim() || undefined,
+    tso_temp_schedule: form.tso_temp_schedule.trim() || undefined,
     address: form.address.trim(),
     lat: optionalNumber(form.lat),
     lon: optionalNumber(form.lon),
@@ -127,6 +150,18 @@ function toPayload(form: FormState): Omit<PostOfficeCreate, 'custom_fields'> {
     responsible_phone: form.responsible_phone.trim() || undefined,
   };
 }
+
+/** Поля, которые при очистке отправляются как `null`, чтобы сервер стёр значение. */
+const CLEARABLE = new Set([
+  'ownership_type',
+  'tso_name',
+  'tso_contract_number',
+  'tso_temp_schedule',
+  'lat',
+  'lon',
+  'responsible_name',
+  'responsible_phone',
+]);
 
 /** Проверка тех же ограничений, что и на бэкенде (schemas.PostOfficeCreate). */
 function validate(form: FormState, isEdit: boolean): Errors {
@@ -189,7 +224,11 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
   const wallMaterials = useDictionaryOptions('wall_material', WALL_MATERIAL_LABELS);
   const windowTypes = optionsFromMap(WINDOW_TYPE_LABELS);
   const heatingSources = optionsFromMap(HEATING_SOURCE_LABELS);
-  const regionOptions = (regions.data ?? []).map((r) => ({ value: String(r.id), label: r.name }));
+  const { inScope } = useRole();
+  // Вошедший пользователь с привязкой к региону заводит отделения только в нём
+  const regionOptions = (regions.data ?? [])
+    .filter((r) => inScope({ id: office?.id ?? 0, region_id: r.id }))
+    .map((r) => ({ value: String(r.id), label: r.name }));
 
   const [initial] = useState<FormState>(() => (office ? fromOffice(office) : DEFAULTS));
   const [initialCustom] = useState<Record<string, unknown>>(() => ({ ...(office?.custom_fields ?? {}) }));
@@ -233,7 +272,8 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
     const patch: PostOfficeUpdate = {};
     for (const key of Object.keys(next) as Array<keyof typeof next>) {
       if (key !== 'postal_code' && next[key] !== base[key]) {
-        (patch as Record<string, unknown>)[key] = next[key];
+        (patch as Record<string, unknown>)[key] =
+          next[key] === undefined && CLEARABLE.has(key) ? null : next[key];
       }
     }
     if (JSON.stringify(customFields) !== JSON.stringify(initialCustom)) {
@@ -284,19 +324,21 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
         <section>
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Основное</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Почтовый индекс" required error={err('postal_code')} hint={isEdit ? 'Индекс изменить нельзя' : undefined}>
+            <div className="sm:col-span-2">
+              <Field label="Название" required error={err('name')}>
+                <Input
+                  value={form.name}
+                  placeholder="ОПС № 190000 Центральное"
+                  onChange={(e) => set('name', e.target.value)}
+                />
+              </Field>
+            </div>
+            <Field label="Почтовый индекс" required error={err('postal_code')} hint={isEdit ? 'Индекс зафиксирован в карточке' : undefined}>
               <Input
                 value={form.postal_code}
                 disabled={isEdit}
                 placeholder="190000"
                 onChange={(e) => set('postal_code', e.target.value)}
-              />
-            </Field>
-            <Field label="Название" required error={err('name')}>
-              <Input
-                value={form.name}
-                placeholder="ОПС № 190000 Центральное"
-                onChange={(e) => set('name', e.target.value)}
               />
             </Field>
             <Field label="Регион" required error={err('region_id')}>
@@ -307,13 +349,15 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
                 onChange={(e) => set('region_id', e.target.value)}
               />
             </Field>
-            <Field label="Тип отделения" required>
-              <OptionSelect
-                value={form.office_type}
-                options={officeTypes}
-                onChange={(e) => set('office_type', e.target.value)}
-              />
-            </Field>
+            <div className="sm:col-span-2">
+              <Field label="Тип отделения" required>
+                <OptionSelect
+                  value={form.office_type}
+                  options={officeTypes}
+                  onChange={(e) => set('office_type', e.target.value)}
+                />
+              </Field>
+            </div>
             <div className="sm:col-span-2">
               <Field label="Адрес" required error={err('address')}>
                 <Input
@@ -323,10 +367,10 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
                 />
               </Field>
             </div>
-            <Field label="Широта" hint="Для карты сети, необязательно">
+            <Field label="Широта" hint="Геокоордината объекта, ° с. ш.">
               <Input type="number" step="any" value={form.lat} onChange={(e) => set('lat', e.target.value)} />
             </Field>
-            <Field label="Долгота" hint="Для карты сети, необязательно">
+            <Field label="Долгота" hint="Геокоордината объекта, ° в. д.">
               <Input type="number" step="any" value={form.lon} onChange={(e) => set('lon', e.target.value)} />
             </Field>
           </div>
@@ -380,6 +424,31 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
         </section>
 
         <section>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+            Размещение и договор ТСО
+          </h3>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Размещение">
+              <OptionSelect
+                placeholder="Не указано"
+                value={form.ownership_type}
+                options={optionsFromMap(OWNERSHIP_LABELS)}
+                onChange={(e) => set('ownership_type', e.target.value)}
+              />
+            </Field>
+            <Field label="Поставщик тепла (ТСО)" hint="Теплоснабжающая организация по договору">
+              <Input maxLength={200} value={form.tso_name} onChange={(e) => set('tso_name', e.target.value)} />
+            </Field>
+            <Field label="Номер договора ТСО">
+              <Input maxLength={64} value={form.tso_contract_number} onChange={(e) => set('tso_contract_number', e.target.value)} />
+            </Field>
+            <Field label="График подачи / обратки, °C" hint="Например 95/70">
+              <Input maxLength={32} value={form.tso_temp_schedule} onChange={(e) => set('tso_temp_schedule', e.target.value)} />
+            </Field>
+          </div>
+        </section>
+
+        <section>
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Эксплуатация</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label="Часов работы в неделю" error={err('work_hours_per_week')}>
@@ -392,7 +461,7 @@ export function OfficeFormModal({ office, onClose, onSaved }: OfficeFormModalPro
               <Input type="number" min={0} value={form.monthly_visitors} onChange={(e) => set('monthly_visitors', e.target.value)} />
             </Field>
             <div className="sm:col-span-2">
-              <Field label="Ответственный" hint="Только вымышленные данные">
+              <Field label="Ответственный" hint="ФИО куратора объекта / руководителя ОПС">
                 <Input value={form.responsible_name} onChange={(e) => set('responsible_name', e.target.value)} />
               </Field>
             </div>

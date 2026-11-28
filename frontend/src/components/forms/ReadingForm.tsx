@@ -12,6 +12,7 @@ import { useCreateReading, useOffice, useOffices, useReadings } from '../../hook
 import { errorMessage } from '../../lib/errors';
 import { formatNumber, formatPeriod, formatRub } from '../../lib/format';
 import { RESOURCE_LABELS, labelOf } from '../../lib/labels';
+import { PERIOD_RE, currentPeriod, nextPeriod, parseNumber } from '../../lib/periods';
 import { rolesFor } from '../../lib/permissions';
 import { useRole } from '../../lib/role';
 import { Badge } from '../ui/Badges';
@@ -20,30 +21,6 @@ import { Card, CardTitle } from '../ui/Card';
 import { CheckboxField, OptionSelect } from '../ui/Controls';
 import { Field, Input } from '../ui/Field';
 import { useToast } from '../ui/Toast';
-
-const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
-
-function currentPeriod(): string {
-  return new Date().toISOString().slice(0, 7);
-}
-
-/** `2026-11` → `2026-12` */
-function nextPeriod(period: string): string {
-  const [year, month] = period.split('-').map(Number);
-  if (!year || !month) {
-    return currentPeriod();
-  }
-  const next = new Date(Date.UTC(year, month, 1));
-  return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}`;
-}
-
-function parseNumber(text: string): number | undefined {
-  if (text.trim() === '') {
-    return undefined;
-  }
-  const parsed = Number(text.replace(',', '.'));
-  return Number.isNaN(parsed) ? undefined : parsed;
-}
 
 function PreviewTile({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
@@ -61,7 +38,7 @@ function PreviewTile({ label, value, hint }: { label: string; value: string; hin
  * Принимает результат распознавания фото (OCR) и подставляет его в поля.
  */
 export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
-  const { can } = useRole();
+  const { can, inScope } = useRole();
   const toast = useToast();
   const offices = useOffices();
   const createReading = useCreateReading();
@@ -73,9 +50,12 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
   const [nightShare, setNightShare] = useState('20');
   const [outdoorTemp, setOutdoorTemp] = useState('');
   const [indoorTemp, setIndoorTemp] = useState('');
+  const [supplyTemp, setSupplyTemp] = useState('');
+  const [returnTemp, setReturnTemp] = useState('');
   const [replacement, setReplacement] = useState(false);
   const [source, setSource] = useState<ReadingSource>('manual');
   const [saved, setSaved] = useState<MeterReading | null>(null);
+  const [savedPast, setSavedPast] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const pendingOcr = useRef<OcrResult | null>(null);
 
@@ -116,6 +96,8 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
     valueNum !== undefined && !replacement && prev && valueNum < prev.reading_value
       ? `Показание меньше предыдущего (${formatNumber(prev.reading_value, 1)} за ${formatPeriod(prev.period)}). Если счётчик заменили, отметьте «Замена счётчика».`
       : null;
+  // Правки и ввод задним числом бэкенд проверяет антифродом (AF-1)
+  const isPastPeriod = latest !== undefined && effectivePeriod <= latest.period;
   const canSubmit =
     meterId !== undefined &&
     valueNum !== undefined &&
@@ -203,6 +185,7 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
       return;
     }
     setSubmitError(null);
+    setSavedPast(isPastPeriod);
     createReading.mutate(
       {
         meter_id: meterId,
@@ -211,6 +194,9 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
         ...(isElectricity ? { night_share_pct: parseNumber(nightShare) ?? 20 } : {}),
         outdoor_temp_c: parseNumber(outdoorTemp),
         indoor_temp_c: parseNumber(indoorTemp),
+        ...(isHeat
+          ? { supply_temp_c: parseNumber(supplyTemp), return_temp_c: parseNumber(returnTemp) }
+          : {}),
         source,
         is_meter_replacement: replacement,
       },
@@ -239,7 +225,7 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
     );
   }
 
-  const officeOptions = (offices.data ?? []).map((o) => ({
+  const officeOptions = (offices.data ?? []).filter(inScope).map((o) => ({
     value: String(o.id),
     label: `${o.postal_code} — ${o.name}`,
   }));
@@ -324,14 +310,29 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
             />
           </Field>
           {isHeat && (
-            <Field label="Температура в зале, °C" hint="Для выявления перетопа и недотопа">
-              <Input
-                type="number"
-                step="any"
-                value={indoorTemp}
-                onChange={(e) => setIndoorTemp(e.target.value)}
-              />
-            </Field>
+            <>
+              <Field label="Температура в зале, °C" hint="Для выявления перетопа и недотопа">
+                <Input
+                  type="number"
+                  step="any"
+                  value={indoorTemp}
+                  onChange={(e) => setIndoorTemp(e.target.value)}
+                />
+              </Field>
+              <Field
+                label="Подача, °C"
+                hint={
+                  office.data?.tso_temp_schedule
+                    ? `По договору ТСО: ${office.data.tso_temp_schedule} °C`
+                    : 'Температура воды на вводе, необязательно'
+                }
+              >
+                <Input type="number" step="any" value={supplyTemp} onChange={(e) => setSupplyTemp(e.target.value)} />
+              </Field>
+              <Field label="Обратка, °C" hint="Необязательно">
+                <Input type="number" step="any" value={returnTemp} onChange={(e) => setReturnTemp(e.target.value)} />
+              </Field>
+            </>
           )}
         </div>
 
@@ -380,6 +381,14 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
           </div>
         )}
 
+        {meterId !== undefined && isPastPeriod && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+            <b>Это прошлый период</b> (последнее показание — {formatPeriod(latest?.period)}). Правка
+            записывается в журнал аудита, а при расхождении с прежними данными система создаст инцидент
+            для службы безопасности.
+          </div>
+        )}
+
         {submitError && (
           <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
             {submitError}
@@ -423,6 +432,15 @@ export function ReadingForm({ prefill }: { prefill?: OcrResult | null }) {
               }
             />
           </div>
+          {savedPast && (
+            <p className="mt-2 text-xs font-medium text-amber-800">
+              Изменён прошлый период: если сработали правила антифрода, инцидент появится в разделе{' '}
+              <Link to="/anomalies" className="underline">
+                «Аномалии»
+              </Link>
+              .
+            </p>
+          )}
           {saved.anomaly_detected && (
             <p className="mt-2 text-xs font-semibold text-rose-700">
               Выявлен аномальный расход.{' '}

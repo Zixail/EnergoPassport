@@ -3,9 +3,23 @@
 @tailwind utilities;
 
 @layer base {
+  html,
   body {
-    font-family: 'Golos Text', 'Inter', system-ui, -apple-system, sans-serif;
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: #FFFFFF;
+    overscroll-behavior-y: none;
+  }
+
+  body {
+    font-family: 'Golos Text', 'Golos', system-ui, -apple-system, sans-serif;
+    color: #252630;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.02em;
+    color: #252630;
   }
 }

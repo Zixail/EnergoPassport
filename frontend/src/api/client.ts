@@ -2,7 +2,9 @@ import type {
   AiChatRequest,
   AiChatResponse,
   AnomaliesFilterParams,
+  AnomalyLifecycleResponse,
   AnomalyRecommendation,
+  AnomalyStatusUpdate,
   AuditLogEntry,
   AuthRolesResponse,
   CustomFieldDef,
@@ -23,6 +25,8 @@ import type {
   OcrResult,
   OfficesFilterParams,
   OverviewFilterParams,
+  PeriodComparisonParams,
+  PeriodComparisonResponse,
   PostOfficeCreate,
   PostOfficeDetail,
   PostOfficeSummary,
@@ -31,9 +35,15 @@ import type {
   ReadingsImportResult,
   Region,
   RoleCode,
+  Tariff,
+  TariffCreate,
+  TariffUpdate,
   TwinBenchmarkResponse,
+  VerificationCheckResult,
   WhatIfRequest,
   WhatIfResponse,
+  TokenResponse,
+  UserProfile,
 } from './types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api/v1';
@@ -68,6 +78,31 @@ export function setDemoRole(role: RoleCode): void {
   activeDemoRole = role;
   if (typeof window !== 'undefined') {
     window.localStorage.setItem(ROLE_STORAGE_KEY, role);
+  }
+}
+
+/* ---------- JWT: токен живёт только в рамках вкладки браузера ---------- */
+
+const TOKEN_STORAGE_KEY = 'energopassport_token';
+export const AUTH_EXPIRED_EVENT = 'energopassport:auth-expired';
+
+export function getAuthToken(): string | null {
+  try {
+    return window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string | null): void {
+  try {
+    if (token) {
+      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // хранилище недоступно — вход действует до перезагрузки страницы
   }
 }
 
@@ -109,6 +144,11 @@ async function request<T>(path: string, config: RequestConfig = {}): Promise<T> 
 
   const headers = new Headers(customHeaders);
   headers.set('X-Demo-Role', roleOverride ?? activeDemoRole);
+  // При входе по паролю роль берётся из токена, демо-заголовок сервер игнорирует
+  const token = path === '/auth/login' ? null : getAuthToken();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
 
   let serializedBody: BodyInit | undefined;
   if (body instanceof FormData) {
@@ -149,6 +189,10 @@ async function request<T>(path: string, config: RequestConfig = {}): Promise<T> 
     } catch {
       // тело ошибки не в формате JSON
     }
+    if (response.status === 401 && token) {
+      setAuthToken(null);
+      window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
+    }
     throw new ApiError(response.status, errorMessage, errorPayload);
   }
 
@@ -167,6 +211,14 @@ export function getHealth(): Promise<HealthResponse> {
 
 export function getAuthRoles(): Promise<AuthRolesResponse> {
   return request<AuthRolesResponse>('/auth/roles');
+}
+
+export function login(username: string, password: string): Promise<TokenResponse> {
+  return request<TokenResponse>('/auth/login', { method: 'POST', body: { username, password } });
+}
+
+export function getCurrentUser(): Promise<UserProfile> {
+  return request<UserProfile>('/auth/me');
 }
 
 /* ================= Registry & Digital Passport ================= */
@@ -241,32 +293,50 @@ export function recognizeMeterOcr(file: File): Promise<OcrResult> {
   });
 }
 
-export function getReadingsExportUrl(params?: ExportReadingsParams): string {
-  return `${API_BASE_URL}/export/readings${buildQueryString(params)}`;
-}
-
-export async function downloadReadingsExport(params?: ExportReadingsParams): Promise<void> {
-  const format = params?.format ?? 'csv';
-  const url = getReadingsExportUrl({ ...params, format });
-  const response = await fetch(url, {
+/** Скачивает файл с API с теми же заголовками роли и входа, что и обычные запросы. */
+async function downloadFile(path: string, query: object | undefined, fileName: string): Promise<void> {
+  const token = getAuthToken();
+  const response = await fetch(`${API_BASE_URL}${path}${buildQueryString(query)}`, {
     headers: {
       'X-Demo-Role': activeDemoRole,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
   });
 
   if (!response.ok) {
-    throw new ApiError(response.status, `Не удалось выгрузить файл (${response.status})`);
+    let message = `Не удалось скачать файл (${response.status})`;
+    try {
+      const payload = (await response.json()) as { detail?: unknown };
+      if (typeof payload.detail === 'string') {
+        message = payload.detail;
+      }
+    } catch {
+      // тело ошибки не в формате JSON
+    }
+    throw new ApiError(response.status, message);
   }
 
-  const blob = await response.blob();
-  const objectUrl = window.URL.createObjectURL(blob);
+  const objectUrl = window.URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = objectUrl;
-  link.download = `energopassport_readings.${format}`;
+  link.download = fileName;
   document.body.appendChild(link);
   link.click();
   link.remove();
   window.URL.revokeObjectURL(objectUrl);
+}
+
+export function downloadReadingsExport(params?: ExportReadingsParams): Promise<void> {
+  const format = params?.format ?? 'csv';
+  return downloadFile('/export/readings', { ...params, format }, `energopassport_readings.${format}`);
+}
+
+export function downloadImportTemplate(format: 'xlsx' | 'csv'): Promise<void> {
+  return downloadFile('/readings/import/template', { format }, `shablon_pokazaniy.${format}`);
+}
+
+export function downloadAnomalyAct(anomalyId: number, format: 'html' | 'xlsx'): Promise<void> {
+  return downloadFile(`/analytics/anomalies/${anomalyId}/act`, { format }, `akt_${anomalyId}.${format}`);
 }
 
 /* ================= Analytics, Twin Benchmark & What-If ================= */
@@ -281,6 +351,20 @@ export function getOfficeBenchmark(officeId: number): Promise<TwinBenchmarkRespo
 
 export function getAnomalies(filters?: AnomaliesFilterParams): Promise<AnomalyRecommendation[]> {
   return request<AnomalyRecommendation[]>('/analytics/anomalies', { query: filters });
+}
+
+export function updateAnomalyStatus(
+  anomalyId: number,
+  payload: AnomalyStatusUpdate,
+): Promise<AnomalyLifecycleResponse> {
+  return request<AnomalyLifecycleResponse>(`/analytics/anomalies/${anomalyId}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function getPeriodComparison(params: PeriodComparisonParams): Promise<PeriodComparisonResponse> {
+  return request<PeriodComparisonResponse>('/analytics/period-comparison', { query: params });
 }
 
 export function runWhatIfSimulation(payload: WhatIfRequest): Promise<WhatIfResponse> {
@@ -313,6 +397,27 @@ export function updateMaintenanceTask(
     method: 'PATCH',
     body: payload,
   });
+}
+
+export function checkVerifications(daysAhead: number): Promise<VerificationCheckResult> {
+  return request<VerificationCheckResult>('/maintenance/check-verifications', {
+    method: 'POST',
+    query: { days_ahead: daysAhead },
+  });
+}
+
+/* ================= Regional Tariffs ================= */
+
+export function getTariffs(): Promise<Tariff[]> {
+  return request<Tariff[]>('/tariffs');
+}
+
+export function createTariff(payload: TariffCreate): Promise<Tariff> {
+  return request<Tariff>('/tariffs', { method: 'POST', body: payload });
+}
+
+export function updateTariff(tariffId: number, payload: TariffUpdate): Promise<Tariff> {
+  return request<Tariff>(`/tariffs/${tariffId}`, { method: 'PATCH', body: payload });
 }
 
 /* ================= No-Code Dictionaries & Custom Fields ================= */
@@ -363,8 +468,15 @@ export const apiClient = {
   createReading,
   importReadingsFile,
   recognizeMeterOcr,
-  getReadingsExportUrl,
   downloadReadingsExport,
+  downloadImportTemplate,
+  downloadAnomalyAct,
+  updateAnomalyStatus,
+  getPeriodComparison,
+  checkVerifications,
+  getTariffs,
+  createTariff,
+  updateTariff,
   getNetworkOverview,
   getOfficeBenchmark,
   getAnomalies,

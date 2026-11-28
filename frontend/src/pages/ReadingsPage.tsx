@@ -1,6 +1,8 @@
 import { useMemo, useState, type ChangeEvent } from 'react';
-import { FileSpreadsheet, ScanLine } from 'lucide-react';
+import { ScanLine } from 'lucide-react';
 import type { OcrResult } from '../api/types';
+import { ExportPanel } from '../components/forms/ExportPanel';
+import { ImportPanel } from '../components/forms/ImportPanel';
 import { ReadingForm } from '../components/forms/ReadingForm';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Badge } from '../components/ui/Badges';
@@ -8,7 +10,7 @@ import { Button } from '../components/ui/Button';
 import { Card, CardTitle } from '../components/ui/Card';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { useToast } from '../components/ui/Toast';
-import { useImportReadings, useOcr, useReadings } from '../hooks/queries';
+import { useOcr, useOffices, useReadings } from '../hooks/queries';
 import { errorMessage } from '../lib/errors';
 import { formatNumber, formatPeriod, formatRub } from '../lib/format';
 import { READING_SOURCE_LABELS, RESOURCE_LABELS, labelOf } from '../lib/labels';
@@ -21,14 +23,13 @@ export function ReadingsPage() {
   const { can } = useRole();
   const toast = useToast();
   const readings = useReadings();
+  const offices = useOffices();
+  const postalById = new Map((offices.data ?? []).map((o) => [o.id, o.postal_code]));
   const ocr = useOcr();
-  const importer = useImportReadings();
   const [ocrResult, setOcrResult] = useState<OcrResult | null>(null);
   const [prefill, setPrefill] = useState<OcrResult | null>(null);
-  const [importStatus, setImportStatus] = useState<string | null>(null);
 
   const canOcr = can('reading:ocr');
-  const canImport = can('reading:import');
   const canCreate = can('reading:create');
 
   const handleOcrUpload = (event: ChangeEvent<HTMLInputElement>) => {
@@ -40,26 +41,6 @@ export function ReadingsPage() {
     ocr.mutate(file, {
       onSuccess: (result) => setOcrResult(result),
       onError: (err) => toast.error(errorMessage(err, 'Ошибка OCR-распознавания')),
-      onSettled: () => {
-        input.value = '';
-      },
-    });
-  };
-
-  const handleImport = (event: ChangeEvent<HTMLInputElement>) => {
-    const input = event.target;
-    const file = input.files?.[0];
-    if (!file) {
-      return;
-    }
-    importer.mutate(file, {
-      onSuccess: (result) => {
-        setImportStatus(
-          `Импортировано строк: ${result.imported_rows}, пропущено: ${result.skipped_rows}`,
-        );
-        toast.success('Файл обработан, показания обновлены');
-      },
-      onError: (err) => toast.error(errorMessage(err, 'Ошибка импорта файла')),
       onSettled: () => {
         input.value = '';
       },
@@ -135,39 +116,12 @@ export function ReadingsPage() {
             )}
           </Card>
 
-          <Card>
-            <div className="flex items-center gap-2.5">
-              <FileSpreadsheet className="h-5 w-5 text-emerald-700" />
-              <h2 className="text-base font-semibold">Пакетный импорт CSV / Excel</h2>
-            </div>
-            <p className="mt-1 text-xs text-slate-500">
-              Стоимость рассчитывается автоматически по тарифам региона.
-            </p>
-            <label
-              className={`${FILE_BUTTON} border border-post-blue bg-white text-post-blue ${
-                canImport ? 'cursor-pointer hover:bg-post-light' : 'cursor-not-allowed opacity-50'
-              }`}
-              title={canImport ? undefined : 'Недоступно для выбранной роли'}
-            >
-              {importer.isPending ? 'Загружаем…' : 'Выбрать CSV / XLSX'}
-              <input
-                type="file"
-                accept=".csv,.xlsx,.xls"
-                disabled={!canImport || importer.isPending}
-                onChange={handleImport}
-                className="hidden"
-              />
-            </label>
-            {importStatus && (
-              <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-xs text-emerald-800">
-                {importStatus}
-              </div>
-            )}
-          </Card>
+          <ImportPanel />
+          <ExportPanel />
         </div>
       </div>
 
-      <Card>
+      <section className="border-t border-post-border pt-6">
         <CardTitle>Журнал показаний приборов учёта</CardTitle>
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -185,7 +139,7 @@ export function ReadingsPage() {
             <tbody className="divide-y divide-slate-100">
               {rows.slice(0, 25).map((r) => (
                 <tr key={r.id}>
-                  <td className="py-2 pr-3 font-mono text-xs">#{r.office_id}</td>
+                  <td className="py-2 pr-3 font-mono text-xs">{postalById.get(r.office_id) ?? `#${r.office_id}`}</td>
                   <td className="py-2 pr-3 font-medium">{labelOf(RESOURCE_LABELS, r.resource_code)}</td>
                   <td className="py-2 pr-3">{formatPeriod(r.period)}</td>
                   <td className="py-2 pr-3">{formatNumber(r.reading_value, 1)}</td>
@@ -214,10 +168,10 @@ export function ReadingsPage() {
           )}
           {!readings.isLoading && rows.length === 0 && <EmptyState title="Показания пока отсутствуют" />}
           {rows.length > 25 && (
-            <p className="pt-3 text-xs text-slate-400">Показаны последние 25 из {rows.length} записей.</p>
+            <p className="pt-3 text-xs text-post-metal">Показаны последние 25 из {rows.length} записей.</p>
           )}
         </div>
-      </Card>
+      </section>
     </div>
   );
 }

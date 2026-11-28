@@ -6,6 +6,7 @@ import {
   Gauge,
   GitCompareArrows,
   LayoutDashboard,
+  ScanLine,
   SlidersHorizontal,
 } from 'lucide-react';
 
@@ -15,51 +16,67 @@ export interface NavItem {
   title: string;
   subtitle: string;
   icon: ComponentType<{ className?: string }>;
+  /** `service` — служебный блок под основными разделами, `hidden` — открывается только по ссылке. */
+  group: 'main' | 'service' | 'hidden';
 }
 
 export const NAV_ITEMS: NavItem[] = [
   {
     path: '/',
     end: true,
-    title: '1. Сводка сети и регионы',
-    subtitle: 'КПЭ, затраты и алерты служб',
+    title: 'Сводка сети',
+    subtitle: 'Показатели энергоэффективности по макрорегионам, УФПС и контурам ресурсов',
     icon: LayoutDashboard,
+    group: 'main',
   },
   {
     path: '/offices',
-    title: '2. Реестр и Цифровой паспорт ОПС',
-    subtitle: 'Карточки зданий, техника, счётчики',
+    title: 'Паспорта объектов',
+    subtitle: 'Технические характеристики зданий, тепловой контур, оборудование и приборы учёта',
     icon: Building2,
-  },
-  {
-    path: '/readings',
-    title: '3. Показания и OCR квитанций',
-    subtitle: 'Ручной ввод, Excel/CSV и фото',
-    icon: Gauge,
+    group: 'main',
   },
   {
     path: '/anomalies',
-    title: '4. Аномалии и симулятор «Что если»',
-    subtitle: 'Эффект в ₽ и масштаб 30 000 ОПС',
+    title: 'Аномалии и меры',
+    subtitle: 'Выявленные отклонения расхода, печатные Акты ТСО/УК и расчёт окупаемости',
     icon: SlidersHorizontal,
+    group: 'main',
   },
   {
     path: '/compare',
-    title: '5. Сравнение и динамика',
-    subtitle: 'Отделения между собой и по месяцам',
+    title: 'Сравнение объектов',
+    subtitle: 'Сопоставление удельных показателей отделений и динамики по периодам',
     icon: GitCompareArrows,
+    group: 'main',
+  },
+  {
+    path: '/readings',
+    title: 'Показания и 1С',
+    subtitle: 'Ежемесячный ввод показаний, пакетная загрузка таблиц и выгрузка в 1С',
+    icon: Gauge,
+    group: 'main',
   },
   {
     path: '/maintenance',
-    title: '6. Календарь ТО, уборок и поверок',
-    subtitle: 'Контроль подрядчиков и сроков',
+    title: 'Журнал работ',
+    subtitle: 'Задачи эксплуатации АХД и контроль сроков метрологической поверки счётчиков',
     icon: CalendarClock,
+    group: 'service',
   },
   {
     path: '/admin',
-    title: '7. Гибкие справочники и Аудит ИБ',
-    subtitle: 'No-Code поля и журнал действий',
+    title: 'Тарифы и аудит',
+    subtitle: 'Региональные тарифы ресурсов, справочники и журнал действий пользователей',
     icon: Database,
+    group: 'service',
+  },
+  {
+    path: '/rounds',
+    title: 'Обход отделения',
+    subtitle: 'Ввод показаний по фото счётчика и отметка работ с мобильного устройства',
+    icon: ScanLine,
+    group: 'hidden',
   },
 ];
 

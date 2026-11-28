@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from datetime import date
+import html
+import io
 import logging
 import re
 from statistics import median
@@ -12,6 +15,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.models import (
     Anomaly,
     CustomFieldDef,
+    MaintenanceTask,
     Meter,
     MeterReading,
     OfficeEquipment,
@@ -21,10 +25,13 @@ from app.models import (
     Tariff,
 )
 from app.schemas import (
+    BranchCompletenessSummary,
     EfficiencyClass,
+    EfficiencyLevelScore,
     EquipmentOut,
     MeterOut,
     MetricComparisonItem,
+    OwnershipType,
     PostOfficeDetail,
     PostOfficeSummary,
     TwinBenchmarkResponse,
@@ -37,6 +44,24 @@ from app.schemas import (
 logger = logging.getLogger(__name__)
 
 DATE_ISO_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")
+TSO_SCHEDULE_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*/\s*(\d+(?:[.,]\d+)?)")
+FORMULA_TRIGGER_CHARS = ("=", "+", "-", "@", "\t", "\r")
+HEAT_ANOMALY_CODES: frozenset[str] = frozenset(
+    {
+        "overheat_open_windows",
+        "envelope_heat_loss",
+        "warm_winter_trap",
+        "tso_underheating",
+        "tso_return_temp_violation",
+    }
+)
+
+
+def escape_formula_cell(value: Any) -> Any:
+    """Экранирует строковые ячейки от CSV/Excel Formula Injection, не затрагивая числа."""
+    if isinstance(value, str) and value.startswith(FORMULA_TRIGGER_CHARS):
+        return f"'{value}"
+    return value
 
 MEASURE_TITLES: dict[str, str] = {
     "led_upgrade": "Замена люминесцентного освещения на светодиодное (LED)",
@@ -53,6 +78,10 @@ DEFAULT_TARIFF_PRICES: dict[str, float] = {
     "hot_water": 210.0,
     "gas": 8.5,
 }
+
+ANTIFRAUD_ANOMALY_CODES: frozenset[str] = frozenset(
+    {"antifraud_reading_tampering", "antifraud_fast_closure"}
+)
 
 
 def validate_custom_fields(
@@ -92,11 +121,19 @@ def validate_custom_fields(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail=f"Поле '{key}' должно иметь логический тип (boolean).",
                 )
-            if ftype == "date" and (not isinstance(val, str) or not DATE_ISO_RE.match(val)):
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail=f"Поле '{key}' должно быть датой формата YYYY-MM-DD (date).",
-                )
+            if ftype == "date":
+                if not isinstance(val, str) or not DATE_ISO_RE.match(val):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Поле '{key}' должно быть датой формата YYYY-MM-DD (date).",
+                    )
+                try:
+                    date.fromisoformat(val)
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Поле '{key}' содержит несуществующую календарную дату '{val}'.",
+                    ) from exc
         cleaned[key] = val
 
     return cleaned
@@ -129,22 +166,96 @@ def _latest_period_for_office(office: PostOffice) -> str | None:
     return max(r.period for r in office.readings)
 
 
+def parse_tso_schedule(schedule: str | None) -> tuple[float, float] | None:
+    """Разбирает температурный график ТСО формата '95/70' -> (95.0, 70.0)."""
+    if not schedule or not isinstance(schedule, str):
+        return None
+    match = TSO_SCHEDULE_RE.search(schedule)
+    if not match:
+        return None
+    supply = float(match.group(1).replace(",", "."))
+    ret = float(match.group(2).replace(",", "."))
+    if supply <= 20.0 or ret <= 15.0 or supply <= ret:
+        return None
+    return supply, ret
+
+
+def expected_tso_temps(
+    schedule: str | None,
+    outdoor_temp_c: float | None,
+    base_indoor_temp_c: float = 20.0,
+) -> tuple[float, float] | None:
+    """Рассчитывает нормативные температуры подачи и обратки по графику ТСО для заданной T_улицы."""
+    parsed = parse_tso_schedule(schedule)
+    if parsed is None:
+        return None
+    design_supply, design_return = parsed
+    t_out = float(outdoor_temp_c) if outdoor_temp_c is not None else 0.0
+    design_out = -25.0
+    load_ratio = max(0.0, min(1.2, (base_indoor_temp_c - t_out) / (base_indoor_temp_c - design_out)))
+    exp_supply = max(40.0, base_indoor_temp_c + (design_supply - base_indoor_temp_c) * (load_ratio ** 0.8))
+    exp_return = max(30.0, base_indoor_temp_c + (design_return - base_indoor_temp_c) * (load_ratio ** 0.8))
+    return round(exp_supply, 1), round(exp_return, 1)
+
+
+def compute_passport_completeness(office: PostOffice) -> tuple[float, bool]:
+    """Детерминированный расчёт полноты паспорта ОПС (0..100%) и флага сниженной достоверности (< 90%)."""
+    checks: list[bool] = [
+        bool(office.address and office.address.strip()),
+        office.lat is not None and office.lon is not None,
+        float(office.area_sqm or 0.0) > 0.0,
+        office.ceiling_height_m is not None and float(office.ceiling_height_m) > 0.0,
+        office.floors_total is not None and int(office.floors_total) >= 1 and office.floor_num is not None and int(office.floor_num) >= 1,
+        bool(office.wall_material and office.wall_material.strip() and office.wall_material != "unknown"),
+        bool(office.window_type and office.window_type.strip() and office.window_type != "unknown"),
+        bool(office.heating_source and office.heating_source.strip() and office.heating_source != "unknown"),
+        office.work_hours_per_week is not None and float(office.work_hours_per_week) > 0.0,
+        office.staff_count is not None and int(office.staff_count) > 0,
+        office.monthly_visitors is not None and int(office.monthly_visitors) > 0,
+        bool(office.responsible_name and office.responsible_name.strip()),
+        bool(office.responsible_phone and office.responsible_phone.strip()),
+        office.ownership_type in ("own_building", "rented_mkd"),
+        isinstance(office.floor_plan_json, dict) and len(office.floor_plan_json) > 0,
+        len(office.equipment or []) > 0,
+        len(office.meters or []) > 0,
+    ]
+    if office.heating_source == "central_tso":
+        checks.extend(
+            [
+                bool(office.tso_name and office.tso_name.strip()),
+                bool(office.tso_contract_number and office.tso_contract_number.strip()),
+                bool(office.tso_temp_schedule and office.tso_temp_schedule.strip()),
+            ]
+        )
+
+    pct = round((sum(1 for ok in checks if ok) / len(checks)) * 100.0, 1)
+    return pct, pct < 90.0
+
+
+def _clamp_score(value: float) -> float:
+    return round(max(0.0, min(100.0, value)), 1)
+
+
 def compute_office_metrics(
     office: PostOffice,
     res_code_by_id: dict[int, str],
 ) -> dict[str, Any]:
-    """Считает удельные КПЭ отделения и класс энергоэффективности за последний доступный месяц."""
+    """Считает удельные КПЭ, полноту паспорта, индекс 0..100 (тепло + прочие ресурсы) и класс A..E."""
     latest_period = _latest_period_for_office(office)
     month_readings = [r for r in office.readings if r.period == latest_period] if latest_period else []
 
     area = max(1.0, float(office.area_sqm))
     visitors = max(1, int(office.monthly_visitors))
     base_temp = office.region.base_indoor_temp_c if office.region else 20.0
+    v_factor = max(0.7, min(1.8, float(office.ceiling_height_m or 3.0) / 3.0))
 
     elec_kwh = 0.0
     heat_gcal = 0.0
+    cold_water_m3 = 0.0
+    gas_m3 = 0.0
     total_cost_rub = 0.0
     outdoor_temp_c: float | None = None
+    heat_outdoor_temp_c: float | None = None
 
     for r in month_readings:
         rcode = res_code_by_id.get(r.resource_type_id, "")
@@ -155,8 +266,14 @@ def compute_office_metrics(
             elec_kwh += float(r.consumption or 0.0)
         elif rcode == "heat":
             heat_gcal += float(r.consumption or 0.0)
+            if r.outdoor_temp_c is not None:
+                heat_outdoor_temp_c = float(r.outdoor_temp_c)
+        elif rcode == "cold_water":
+            cold_water_m3 += float(r.consumption or 0.0)
+        elif rcode == "gas":
+            gas_m3 += float(r.consumption or 0.0)
 
-    hdd = compute_hdd_month(outdoor_temp_c, base_temp)
+    hdd = compute_hdd_month(heat_outdoor_temp_c if heat_outdoor_temp_c is not None else outdoor_temp_c, base_temp)
     specific_kwh_per_sqm = round(elec_kwh / area, 2)
     specific_gcal_per_sqm_hdd = round((heat_gcal * 1000.0) / (area * hdd), 4)
     cost_per_visitor_rub = round(total_cost_rub / visitors, 2)
@@ -168,6 +285,65 @@ def compute_office_metrics(
     active_cnt = len(active_anomalies)
     has_critical = any(a.severity == "critical" for a in active_anomalies)
     has_high = any(a.severity == "high" for a in active_anomalies)
+
+    # Расчёт раздельного индекса 0..100: Тепловой контур (ключевой) + Прочие ресурсы
+    heat_base_score: float | None = None
+    if heat_gcal > 0.0:
+        norm_heat = (heat_gcal * 1000.0) / (area * hdd * v_factor)
+        heat_base_score = 100.0 - max(0.0, (norm_heat - 0.038) / 0.065) * 70.0
+    elif office.heating_source == "own_gas_boiler" and gas_m3 > 0.0:
+        norm_gas = gas_m3 / (area * hdd * v_factor)
+        heat_base_score = 100.0 - max(0.0, (norm_gas - 0.0040) / 0.0065) * 70.0
+    else:
+        # Ищем последний отопительный месяц в истории, если в последнем месяце тепла не было
+        hist_heat = [
+            r for r in office.readings
+            if res_code_by_id.get(r.resource_type_id) == "heat" and float(r.consumption or 0.0) > 0.0
+        ]
+        if hist_heat:
+            last_h = max(hist_heat, key=lambda r: (r.period, r.id))
+            h_hdd = compute_hdd_month(last_h.outdoor_temp_c, base_temp)
+            norm_heat = (float(last_h.consumption) * 1000.0) / (area * h_hdd * v_factor)
+            heat_base_score = 100.0 - max(0.0, (norm_heat - 0.038) / 0.065) * 70.0
+        else:
+            env_score = 82.0
+            if office.has_weather_automation:
+                env_score += 8.0
+            if office.window_type == "pvc_energy":
+                env_score += 5.0
+            elif office.window_type == "wood_old":
+                env_score -= 12.0
+            if office.has_cold_extension:
+                env_score -= 8.0
+            heat_base_score = env_score
+
+    heat_base_score = max(5.0, min(99.0, heat_base_score))
+    heat_penalty = 0.0
+    other_penalty = 0.0
+    sev_pen = {"critical": 30.0, "high": 22.0, "medium": 12.0, "low": 6.0}
+    for anom in active_anomalies:
+        rc = res_code_by_id.get(anom.resource_type_id, "")
+        pen = sev_pen.get(anom.severity, 10.0)
+        if (rc == "heat" or anom.anomaly_code in HEAT_ANOMALY_CODES) and anom.anomaly_code not in ANTIFRAUD_ANOMALY_CODES:
+            heat_penalty += pen
+        else:
+            other_penalty += pen
+
+    heat_efficiency_score = _clamp_score(heat_base_score - heat_penalty)
+
+    elec_score = 100.0 - max(0.0, (specific_kwh_per_sqm - 8.5) / 18.0) * 65.0 if elec_kwh > 0.0 else 86.0
+    elec_score = max(5.0, min(99.0, elec_score))
+    people_equiv = max(1.0, float(office.staff_count or 1) + float(visitors) / 1200.0)
+    if cold_water_m3 > 0.0:
+        water_per_person = cold_water_m3 / people_equiv
+        water_score = max(5.0, min(99.0, 100.0 - max(0.0, (water_per_person - 1.6) / 3.5) * 65.0))
+    else:
+        water_score = 88.0
+    other_base_score = 0.70 * elec_score + 0.30 * water_score
+    other_resources_efficiency_score = _clamp_score(other_base_score - other_penalty)
+
+    efficiency_score = _clamp_score(0.60 * heat_efficiency_score + 0.40 * other_resources_efficiency_score)
+    completeness_pct, low_reliability = compute_passport_completeness(office)
 
     # Расчёт класса энергоэффективности A..E с учётом удельных затрат и активных аномалий
     score = 0
@@ -207,6 +383,11 @@ def compute_office_metrics(
 
     return {
         "efficiency_class": eff_class,
+        "efficiency_score": efficiency_score,
+        "heat_efficiency_score": heat_efficiency_score,
+        "other_resources_efficiency_score": other_resources_efficiency_score,
+        "passport_completeness_pct": completeness_pct,
+        "low_data_reliability": low_reliability,
         "specific_kwh_per_sqm": specific_kwh_per_sqm,
         "specific_gcal_per_sqm_hdd": specific_gcal_per_sqm_hdd,
         "cost_per_visitor_rub": cost_per_visitor_rub,
@@ -215,18 +396,232 @@ def compute_office_metrics(
     }
 
 
+def _aggregate_office_group(
+    offices: list[PostOffice],
+    metrics_by_id: dict[int, dict[str, Any]],
+) -> dict[str, Any]:
+    if not offices:
+        return {
+            "offices_count": 0,
+            "efficiency_score": 100.0,
+            "heat_efficiency_score": 100.0,
+            "other_resources_efficiency_score": 100.0,
+            "passport_completeness_pct": 100.0,
+            "low_data_reliability": False,
+            "low_completeness_offices_count": 0,
+        }
+    n = len(offices)
+    eff = round(sum(metrics_by_id[o.id]["efficiency_score"] for o in offices) / n, 1)
+    heat = round(sum(metrics_by_id[o.id]["heat_efficiency_score"] for o in offices) / n, 1)
+    other = round(sum(metrics_by_id[o.id]["other_resources_efficiency_score"] for o in offices) / n, 1)
+    comp = round(sum(metrics_by_id[o.id]["passport_completeness_pct"] for o in offices) / n, 1)
+    low_cnt = sum(1 for o in offices if metrics_by_id[o.id]["low_data_reliability"])
+    return {
+        "offices_count": n,
+        "efficiency_score": eff,
+        "heat_efficiency_score": heat,
+        "other_resources_efficiency_score": other,
+        "passport_completeness_pct": comp,
+        "low_data_reliability": comp < 90.0,
+        "low_completeness_offices_count": low_cnt,
+    }
+
+
+def compute_office_efficiency_levels(
+    target: PostOffice,
+    all_offices: list[PostOffice],
+    res_code_by_id: dict[int, str],
+    peers: list[PostOffice] | None = None,
+) -> list[EfficiencyLevelScore]:
+    """Формирует 4-уровневый рейтинг (РФ, Макрорегион, УФПС, Когорта) для ОПС."""
+    metrics_by_id = {o.id: compute_office_metrics(o, res_code_by_id) for o in all_offices}
+    if target.id not in metrics_by_id:
+        metrics_by_id[target.id] = compute_office_metrics(target, res_code_by_id)
+        all_offices = list(all_offices) + [target]
+
+    target_macro = (target.region.macroregion if target.region and target.region.macroregion else "Макрорегион")
+    target_ufps = (target.region.ufps_name if target.region and target.region.ufps_name else (target.region.name if target.region else "УФПС"))
+
+    macro_offices = [
+        o for o in all_offices
+        if (o.region.macroregion if o.region and o.region.macroregion else "Макрорегион") == target_macro
+    ]
+    ufps_offices = [o for o in all_offices if o.region_id == target.region_id]
+    cohort_peers = peers if peers is not None else find_cohort_peers(target, all_offices, k=5)
+    cohort_offices = [target] + [p for p in cohort_peers if p.id != target.id]
+
+    groups: list[tuple[Any, str, list[PostOffice]]] = [
+        ("rf", "РФ (вся сеть)", all_offices),
+        ("macroregion", target_macro, macro_offices),
+        ("ufps", target_ufps, ufps_offices),
+        ("cohort", "Когорта близнецов ОПС", cohort_offices),
+    ]
+    levels: list[EfficiencyLevelScore] = []
+    for lvl_code, lvl_name, grp in groups:
+        agg = _aggregate_office_group(grp, metrics_by_id)
+        levels.append(
+            EfficiencyLevelScore(
+                level=lvl_code,
+                name=lvl_name,
+                offices_count=agg["offices_count"],
+                efficiency_score=agg["efficiency_score"],
+                heat_efficiency_score=agg["heat_efficiency_score"],
+                other_resources_efficiency_score=agg["other_resources_efficiency_score"],
+                passport_completeness_pct=agg["passport_completeness_pct"],
+                low_data_reliability=agg["low_data_reliability"],
+            )
+        )
+    return levels
+
+
+def compute_network_hierarchy_summary(
+    scoped_offices: list[PostOffice],
+    all_offices: list[PostOffice],
+    res_code_by_id: dict[int, str],
+) -> dict[str, Any]:
+    """Считает полноту паспортов, 4-уровневый индекс 0..100 и агрегаты по Макрорегионам и УФПС."""
+    combined = {o.id: o for o in all_offices}
+    for o in scoped_offices:
+        combined[o.id] = o
+    metrics_by_id = {oid: compute_office_metrics(o, res_code_by_id) for oid, o in combined.items()}
+
+    scoped_agg = _aggregate_office_group(scoped_offices, metrics_by_id)
+    rf_agg = _aggregate_office_group(list(combined.values()), metrics_by_id)
+
+    macro_buckets: dict[str, list[PostOffice]] = {}
+    ufps_buckets: dict[tuple[int, str, str], list[PostOffice]] = {}
+    for off in scoped_offices:
+        m_name = off.region.macroregion if off.region and off.region.macroregion else "Макрорегион Центр"
+        u_name = off.region.ufps_name if off.region and off.region.ufps_name else (off.region.name if off.region else f"УФПС #{off.region_id}")
+        macro_buckets.setdefault(m_name, []).append(off)
+        ufps_buckets.setdefault((off.region_id, u_name, m_name), []).append(off)
+
+    macroregions_summary: list[BranchCompletenessSummary] = []
+    for m_name, grp in sorted(macro_buckets.items(), key=lambda x: x[0]):
+        agg = _aggregate_office_group(grp, metrics_by_id)
+        macroregions_summary.append(
+            BranchCompletenessSummary(
+                name=m_name,
+                macroregion=m_name,
+                region_ids=sorted({o.region_id for o in grp}),
+                offices_count=agg["offices_count"],
+                passport_completeness_pct=agg["passport_completeness_pct"],
+                low_data_reliability=agg["low_data_reliability"],
+                low_completeness_offices_count=agg["low_completeness_offices_count"],
+                efficiency_score=agg["efficiency_score"],
+                heat_efficiency_score=agg["heat_efficiency_score"],
+                other_resources_efficiency_score=agg["other_resources_efficiency_score"],
+            )
+        )
+
+    ufps_summary: list[BranchCompletenessSummary] = []
+    for (reg_id, u_name, m_name), grp in sorted(ufps_buckets.items(), key=lambda x: x[0][1]):
+        agg = _aggregate_office_group(grp, metrics_by_id)
+        ufps_summary.append(
+            BranchCompletenessSummary(
+                name=u_name,
+                macroregion=m_name,
+                region_ids=[reg_id],
+                offices_count=agg["offices_count"],
+                passport_completeness_pct=agg["passport_completeness_pct"],
+                low_data_reliability=agg["low_data_reliability"],
+                low_completeness_offices_count=agg["low_completeness_offices_count"],
+                efficiency_score=agg["efficiency_score"],
+                heat_efficiency_score=agg["heat_efficiency_score"],
+                other_resources_efficiency_score=agg["other_resources_efficiency_score"],
+            )
+        )
+
+    # 4-уровневый срез для NetworkOverview
+    macro_label = macroregions_summary[0].name if len(macroregions_summary) == 1 else f"Макрорегионы РФ ({len(macroregions_summary)})"
+    ufps_label = ufps_summary[0].name if len(ufps_summary) == 1 else f"Филиалы УФПС ({len(ufps_summary)})"
+    if len(macroregions_summary) == 1:
+        active_macro = macroregions_summary[0].name
+        macro_offices = [
+            o
+            for o in combined.values()
+            if (o.region.macroregion if o.region and o.region.macroregion else "Макрорегион Центр") == active_macro
+        ]
+        macro_agg = _aggregate_office_group(macro_offices, metrics_by_id)
+    else:
+        macro_agg = scoped_agg
+
+    efficiency_levels = [
+        EfficiencyLevelScore(
+            level="rf",
+            name="РФ (вся сеть)",
+            offices_count=rf_agg["offices_count"],
+            efficiency_score=rf_agg["efficiency_score"],
+            heat_efficiency_score=rf_agg["heat_efficiency_score"],
+            other_resources_efficiency_score=rf_agg["other_resources_efficiency_score"],
+            passport_completeness_pct=rf_agg["passport_completeness_pct"],
+            low_data_reliability=rf_agg["low_data_reliability"],
+        ),
+        EfficiencyLevelScore(
+            level="macroregion",
+            name=macro_label,
+            offices_count=macro_agg["offices_count"],
+            efficiency_score=macro_agg["efficiency_score"],
+            heat_efficiency_score=macro_agg["heat_efficiency_score"],
+            other_resources_efficiency_score=macro_agg["other_resources_efficiency_score"],
+            passport_completeness_pct=macro_agg["passport_completeness_pct"],
+            low_data_reliability=macro_agg["low_data_reliability"],
+        ),
+        EfficiencyLevelScore(
+            level="ufps",
+            name=ufps_label,
+            offices_count=scoped_agg["offices_count"],
+            efficiency_score=scoped_agg["efficiency_score"],
+            heat_efficiency_score=scoped_agg["heat_efficiency_score"],
+            other_resources_efficiency_score=scoped_agg["other_resources_efficiency_score"],
+            passport_completeness_pct=scoped_agg["passport_completeness_pct"],
+            low_data_reliability=scoped_agg["low_data_reliability"],
+        ),
+        EfficiencyLevelScore(
+            level="cohort",
+            name="Когорта ОПС (выборка)",
+            offices_count=scoped_agg["offices_count"],
+            efficiency_score=scoped_agg["efficiency_score"],
+            heat_efficiency_score=scoped_agg["heat_efficiency_score"],
+            other_resources_efficiency_score=scoped_agg["other_resources_efficiency_score"],
+            passport_completeness_pct=scoped_agg["passport_completeness_pct"],
+            low_data_reliability=scoped_agg["low_data_reliability"],
+        ),
+    ]
+
+    return {
+        "passport_completeness_pct": scoped_agg["passport_completeness_pct"],
+        "low_data_reliability": scoped_agg["low_data_reliability"],
+        "low_completeness_offices_count": scoped_agg["low_completeness_offices_count"],
+        "efficiency_score": scoped_agg["efficiency_score"],
+        "heat_efficiency_score": scoped_agg["heat_efficiency_score"],
+        "other_resources_efficiency_score": scoped_agg["other_resources_efficiency_score"],
+        "efficiency_levels": efficiency_levels,
+        "macroregions_summary": macroregions_summary,
+        "ufps_summary": ufps_summary,
+    }
+
+
 def build_office_summary(
     office: PostOffice,
     res_code_by_id: dict[int, str],
 ) -> PostOfficeSummary:
     metrics = compute_office_metrics(office, res_code_by_id)
+    own_val: OwnershipType | None = (
+        office.ownership_type  # type: ignore[assignment]
+        if office.ownership_type in ("own_building", "rented_mkd")
+        else None
+    )
     return PostOfficeSummary(
         id=office.id,
         postal_code=office.postal_code,
         name=office.name,
         region_id=office.region_id,
         region_name=office.region.name if office.region else "",
+        macroregion=office.region.macroregion if office.region else None,
+        ufps_name=office.region.ufps_name if office.region else None,
         office_type=office.office_type,
+        ownership_type=own_val,
         address=office.address,
         lat=office.lat,
         lon=office.lon,
@@ -239,6 +634,7 @@ def build_office_summary(
 def build_office_detail(
     office: PostOffice,
     res_types_by_id: dict[int, ResourceType],
+    all_offices: list[PostOffice] | None = None,
 ) -> PostOfficeDetail:
     res_code_by_id = {rid: rt.code for rid, rt in res_types_by_id.items()}
     summary = build_office_summary(office, res_code_by_id)
@@ -265,9 +661,17 @@ def build_office_detail(
         )
 
     equipment_out = [EquipmentOut.model_validate(eq) for eq in office.equipment]
+    levels = compute_office_efficiency_levels(
+        office,
+        all_offices if all_offices is not None else [office],
+        res_code_by_id,
+    )
 
     return PostOfficeDetail(
         **summary.model_dump(),
+        tso_name=office.tso_name,
+        tso_contract_number=office.tso_contract_number,
+        tso_temp_schedule=office.tso_temp_schedule,
         ceiling_height_m=office.ceiling_height_m,
         floors_total=office.floors_total,
         floor_num=office.floor_num,
@@ -284,6 +688,7 @@ def build_office_detail(
         floor_plan_json=office.floor_plan_json,
         internal_heat_gain_kw=compute_internal_heat_gain_kw(office),
         custom_fields=office.custom_fields or {},
+        efficiency_levels=levels,
         equipment=equipment_out,
         meters=meters_out,
     )
@@ -299,6 +704,7 @@ def load_offices_with_relations(db: Session) -> list[PostOffice]:
             selectinload(PostOffice.readings),
             selectinload(PostOffice.anomalies),
         )
+        .execution_options(populate_existing=True)
         .order_by(PostOffice.postal_code)
     )
     return list(db.scalars(stmt).all())
@@ -336,9 +742,27 @@ def build_twin_benchmark(db: Session, office_id: int) -> TwinBenchmarkResponse:
 
     min_area = int(min(o.area_sqm for o in cohort_all))
     max_area = int(max(o.area_sqm for o in cohort_all))
+    office_type_ru = {
+        "urban_standard": "городские стандартные ОПС",
+        "mkd_builtin": "встроенные в МКД ОПС",
+        "standalone": "отдельно стоящие здания ОПС",
+        "rural": "сельские ОПС",
+        "sorting_hub": "узлы сортировки / МСЦ",
+    }.get(target.office_type, target.office_type)
+    wall_ru = {
+        "brick": "кирпич",
+        "panel": "ж/б панель",
+        "monolith": "монолит / газобетон",
+        "wood": "деревянный брус",
+    }.get(target.wall_material, target.wall_material)
+    heating_ru = {
+        "central_tso": "центральное ТСО",
+        "own_gas_boiler": "собственная газовая котельная",
+        "electric_heating": "электроотопление",
+    }.get(target.heating_source, target.heating_source)
     cohort_description = (
-        f"Когорта близнецов: {target.office_type} ({min_area}–{max_area} м², "
-        f"стены: {target.wall_material}, теплоснабжение: {target.heating_source})"
+        f"Когорта близнецов: {office_type_ru} ({min_area}–{max_area} м², "
+        f"стены: {wall_ru}, теплоснабжение: {heating_ru})"
     )
 
     latest_period = _latest_period_for_office(target)
@@ -402,21 +826,61 @@ def build_twin_benchmark(db: Session, office_id: int) -> TwinBenchmarkResponse:
         )
     )
 
-    # Медианная удельная норма близнецов
+    # Медианная удельная норма близнецов (с учётом сезонности и межотопительного периода)
     peer_unit_norms: list[float] = []
+    peer_elec_by_period: dict[str, list[float]] = {}
+    warm_elec_rates: list[float] = []
+
     for p in peers:
+        p_base_t = p.region.base_indoor_temp_c if p.region else 20.0
         for pr in p.readings:
-            if res_code_by_id.get(pr.resource_type_id) == trend_source_code and pr.consumption > 0:
+            rcode_pr = res_code_by_id.get(pr.resource_type_id)
+            if rcode_pr == trend_source_code and pr.consumption > 0:
                 if trend_source_code == "heat":
-                    hdd_p = compute_hdd_month(
-                        pr.outdoor_temp_c,
-                        p.region.base_indoor_temp_c if p.region else 20.0,
-                    )
+                    hdd_p = compute_hdd_month(pr.outdoor_temp_c, p_base_t)
                     peer_unit_norms.append(pr.consumption / (max(1.0, p.area_sqm) * hdd_p))
                 else:
-                    peer_unit_norms.append(pr.consumption / max(1.0, p.area_sqm))
+                    rate_sqm = pr.consumption / max(1.0, p.area_sqm)
+                    peer_elec_by_period.setdefault(pr.period, []).append(rate_sqm)
+                    if pr.outdoor_temp_c is not None and pr.outdoor_temp_c >= 12.0:
+                        warm_elec_rates.append(rate_sqm)
 
-    median_norm = float(median(peer_unit_norms)) if peer_unit_norms else (0.000045 if trend_source_code == "heat" else 10.5)
+    median_norm = (
+        float(median(peer_unit_norms))
+        if peer_unit_norms
+        else (0.000045 if trend_source_code == "heat" else 10.5)
+    )
+
+    # Для ОПС на электроотоплении оцениваем базовую летнюю нагрузку и погодный наклон обогрева по наблюдаемым данным
+    base_elec_sqm = float(median(warm_elec_rates)) if warm_elec_rates else median_norm * 0.65
+    elec_heat_slopes: list[float] = []
+    if trend_source_code == "electricity" and target.heating_source == "electric_heating":
+        ref_offices = [
+            o for o in all_offices if o.id != target.id and o.heating_source == "electric_heating"
+        ] or [target]
+        for eo in ref_offices:
+            eo_base_t = eo.region.base_indoor_temp_c if eo.region else 20.0
+            eo_warm = [
+                r.consumption / max(1.0, eo.area_sqm)
+                for r in eo.readings
+                if res_code_by_id.get(r.resource_type_id) == "electricity"
+                and r.outdoor_temp_c is not None
+                and r.outdoor_temp_c >= 12.0
+                and r.consumption > 0
+            ]
+            eo_base_sqm = float(median(eo_warm)) if eo_warm else base_elec_sqm
+            for r in eo.readings:
+                if (
+                    res_code_by_id.get(r.resource_type_id) == "electricity"
+                    and r.outdoor_temp_c is not None
+                    and r.outdoor_temp_c < 10.0
+                    and r.consumption > 0
+                ):
+                    hdd_eo = compute_hdd_month(r.outdoor_temp_c, eo_base_t)
+                    excess_sqm = max(0.0, (r.consumption / max(1.0, eo.area_sqm)) - eo_base_sqm)
+                    if excess_sqm > 0:
+                        elec_heat_slopes.append(excess_sqm / hdd_eo)
+    elec_heat_slope = float(median(elec_heat_slopes)) if elec_heat_slopes else 0.028
 
     weather_trend: list[WeatherNormalizedPoint] = []
     base_temp = target.region.base_indoor_temp_c if target.region else 20.0
@@ -425,13 +889,34 @@ def build_twin_benchmark(db: Session, office_id: int) -> TwinBenchmarkResponse:
     for tr in trend_readings[-12:]:
         out_t = float(tr.outdoor_temp_c if tr.outdoor_temp_c is not None else 2.0)
         raw_c = round(float(tr.consumption), 3)
+        month_num = int(tr.period.split("-")[1]) if "-" in tr.period and tr.period.split("-")[1].isdigit() else 1
+
         if trend_source_code == "heat":
-            hdd = compute_hdd_month(out_t, base_temp)
-            norm_c = round(raw_c * (std_hdd / hdd), 3)
-            expected_c = round(median_norm * target.area_sqm * hdd, 3)
+            # В летний межотопительный период (T_нар >= +8 °C и нулевой расход ТСО) эталон тоже равен 0 Гкал
+            if raw_c <= 0.0 and out_t >= 8.0:
+                norm_c = 0.0
+                expected_c = 0.0
+            else:
+                hdd = compute_hdd_month(out_t, base_temp)
+                norm_c = round(raw_c * (std_hdd / hdd), 3)
+                expected_c = round(median_norm * target.area_sqm * hdd, 3)
+        elif target.heating_source == "electric_heating":
+            light_k = 1.05 if month_num in (11, 12, 1, 2) else 0.97
+            base_kwh = base_elec_sqm * target.area_sqm * light_k
+            if out_t < 12.0:
+                hdd = compute_hdd_month(out_t, base_temp)
+                expected_c = round(base_kwh + elec_heat_slope * target.area_sqm * hdd, 3)
+                heat_part = max(0.0, raw_c - base_kwh)
+                norm_c = round(base_kwh + heat_part * (std_hdd / hdd), 3)
+            else:
+                ac_kwh = max(0.0, out_t - 20.0) * target.area_sqm * 0.55
+                expected_c = round(base_kwh + ac_kwh, 3)
+                norm_c = raw_c
         else:
+            period_rates = peer_elec_by_period.get(tr.period)
+            period_med = float(median(period_rates)) if period_rates else median_norm
+            expected_c = round(period_med * target.area_sqm, 3)
             norm_c = raw_c
-            expected_c = round(median_norm * target.area_sqm, 3)
 
         weather_trend.append(
             WeatherNormalizedPoint(
@@ -444,14 +929,41 @@ def build_twin_benchmark(db: Session, office_id: int) -> TwinBenchmarkResponse:
         )
 
     peers_summaries = [build_office_summary(p, res_code_by_id) for p in peers if p.id != target.id]
+    target_metrics = compute_office_metrics(target, res_code_by_id)
+    levels = compute_office_efficiency_levels(target, all_offices, res_code_by_id, peers=peers)
 
     return TwinBenchmarkResponse(
         office_id=target.id,
         cohort_description=cohort_description,
+        efficiency_score=target_metrics["efficiency_score"],
+        heat_efficiency_score=target_metrics["heat_efficiency_score"],
+        other_resources_efficiency_score=target_metrics["other_resources_efficiency_score"],
+        efficiency_levels=levels,
         metrics_comparison=metrics_comparison,
         peers=peers_summaries,
         weather_normalized_trend=weather_trend,
     )
+
+
+def select_tariff_for_period(
+    tariffs: list[Tariff],
+    region_id: int,
+    resource_type_id: int,
+    period: str | None = None,
+) -> Tariff | None:
+    """Выбирает тариф на период (valid_from <= '{period}-31') с fallback на самый ранний тариф региона."""
+    matching = [
+        t for t in tariffs if t.region_id == region_id and t.resource_type_id == resource_type_id
+    ]
+    if not matching:
+        return None
+    if period:
+        cutoff = f"{period}-31"
+        eligible = [t for t in matching if (t.valid_from or "") <= cutoff]
+        if eligible:
+            return max(eligible, key=lambda t: (t.valid_from or "", t.id))
+        return min(matching, key=lambda t: (t.valid_from or "9999-12-31", t.id))
+    return max(matching, key=lambda t: (t.valid_from or "", t.id))
 
 
 def _lookup_price(
@@ -459,10 +971,11 @@ def _lookup_price(
     region_id: int,
     resource_type_id: int,
     resource_code: str,
+    period: str | None = None,
 ) -> float:
-    for t in tariffs:
-        if t.region_id == region_id and t.resource_type_id == resource_type_id:
-            return float(t.price_per_unit_rub)
+    chosen = select_tariff_for_period(tariffs, region_id, resource_type_id, period=period)
+    if chosen is not None:
+        return float(chosen.price_per_unit_rub)
     return DEFAULT_TARIFF_PRICES.get(resource_code, 7.0)
 
 
@@ -484,70 +997,150 @@ def run_anomaly_detection(db: Session) -> int:
     res_by_id = {rt.id: rt for rt in res_types}
     res_by_code = {rt.code: rt for rt in res_types}
     tariffs = list(db.scalars(select(Tariff)).all())
+    all_periods = [r.period for o in offices for r in o.readings]
+    latest_network_period = max(all_periods) if all_periods else "2026-11"
 
     # 1. Расчёт через модуль ml/passport_benchmark.py
     created_from_ml = 0
     try:
         from ml.passport_benchmark import analyze_network  # type: ignore
 
-        offices_payload = [
-            {
+        equipment_by_office: dict[int, list[dict[str, Any]]] = {
+            o.id: [
+                {
+                    "id": eq.id,
+                    "office_id": eq.office_id,
+                    "category": eq.category or "other",
+                    "name": eq.name or "",
+                    "quantity": int(eq.quantity) if eq.quantity is not None else 1,
+                    "power_kw": float(eq.power_kw) if eq.power_kw is not None else 0.0,
+                    "avg_hours_per_day": float(eq.avg_hours_per_day) if eq.avg_hours_per_day is not None else 10.0,
+                    "heat_emission_ratio": float(eq.heat_emission_ratio) if eq.heat_emission_ratio is not None else 0.85,
+                    "condition_status": eq.condition_status or "ok",
+                    "custom_fields": dict(eq.custom_fields or {}),
+                }
+                for eq in o.equipment
+            ]
+            for o in offices
+        }
+        offices_payload: list[dict[str, Any]] = []
+        for o in offices:
+            office_item: dict[str, Any] = {
                 "id": o.id,
-                "postal_code": o.postal_code,
-                "name": o.name,
+                "postal_code": o.postal_code or "",
+                "name": o.name or "",
                 "region_id": o.region_id,
-                "office_type": o.office_type,
-                "area_sqm": o.area_sqm,
-                "wall_material": o.wall_material,
-                "window_type": o.window_type,
-                "has_cold_extension": o.has_cold_extension,
-                "heating_source": o.heating_source,
-                "has_weather_automation": o.has_weather_automation,
-                "work_hours_per_week": o.work_hours_per_week,
-                "staff_count": o.staff_count,
-                "monthly_visitors": o.monthly_visitors,
+                "region_name": o.region.name if o.region and o.region.name else "",
+                "heating_season_days": (
+                    int(o.region.heating_season_days)
+                    if o.region and o.region.heating_season_days is not None
+                    else 205
+                ),
+                "base_indoor_temp_c": (
+                    float(o.region.base_indoor_temp_c)
+                    if o.region and o.region.base_indoor_temp_c is not None
+                    else 20.0
+                ),
+                "office_type": o.office_type or "urban_standard",
+                "address": o.address or "",
+                "area_sqm": float(o.area_sqm) if o.area_sqm is not None else 130.0,
+                "ceiling_height_m": float(o.ceiling_height_m) if o.ceiling_height_m is not None else 3.0,
+                "floors_total": int(o.floors_total) if o.floors_total is not None else 1,
+                "floor_num": int(o.floor_num) if o.floor_num is not None else 1,
+                "wall_material": o.wall_material or "brick",
+                "window_type": o.window_type or "pvc_single",
+                "has_cold_extension": bool(o.has_cold_extension),
+                "heating_source": o.heating_source or "central_tso",
+                "has_weather_automation": bool(o.has_weather_automation),
+                "work_hours_per_week": float(o.work_hours_per_week) if o.work_hours_per_week is not None else 60.0,
+                "staff_count": int(o.staff_count) if o.staff_count is not None else 5,
+                "monthly_visitors": int(o.monthly_visitors) if o.monthly_visitors is not None else 3500,
+                "custom_fields": dict(o.custom_fields or {}),
+                "equipment": equipment_by_office[o.id],
                 "equipment_heat_kw": compute_internal_heat_gain_kw(o),
             }
-            for o in offices
-        ]
-        readings_payload = [
-            {
-                "id": r.id,
-                "office_id": r.office_id,
-                "resource_type_id": r.resource_type_id,
-                "resource_code": res_by_id[r.resource_type_id].code if r.resource_type_id in res_by_id else "",
-                "period": r.period,
-                "consumption": r.consumption,
-                "night_share_pct": r.night_share_pct,
-                "outdoor_temp_c": r.outdoor_temp_c,
-                "indoor_temp_c": r.indoor_temp_c,
-                "cost_rub": r.cost_rub,
-            }
-            for o in offices
-            for r in o.readings
-        ]
-        tariffs_payload = [
-            {
-                "region_id": t.region_id,
-                "resource_type_id": t.resource_type_id,
-                "resource_code": res_by_id[t.resource_type_id].code if t.resource_type_id in res_by_id else "",
-                "price_per_unit_rub": t.price_per_unit_rub,
-            }
-            for t in tariffs
-        ]
-        ml_res = analyze_network(offices_payload, readings_payload, tariffs_payload)
+            if o.region and o.region.macroregion is not None:
+                office_item["macroregion"] = o.region.macroregion
+            if o.region and o.region.ufps_name is not None:
+                office_item["ufps_name"] = o.region.ufps_name
+            if o.ownership_type is not None:
+                office_item["ownership_type"] = o.ownership_type
+            if o.tso_name is not None:
+                office_item["tso_name"] = o.tso_name
+            if o.tso_contract_number is not None:
+                office_item["tso_contract_number"] = o.tso_contract_number
+            if o.tso_temp_schedule is not None:
+                office_item["tso_temp_schedule"] = o.tso_temp_schedule
+            if o.lat is not None:
+                office_item["lat"] = float(o.lat)
+            if o.lon is not None:
+                office_item["lon"] = float(o.lon)
+            if o.responsible_name is not None:
+                office_item["responsible_name"] = o.responsible_name
+            if isinstance(o.floor_plan_json, dict):
+                office_item["floor_plan_json"] = dict(o.floor_plan_json)
+            offices_payload.append(office_item)
+        readings_payload: list[dict[str, Any]] = []
+        for o in offices:
+            for r in o.readings:
+                r_item: dict[str, Any] = {
+                    "id": r.id,
+                    "office_id": r.office_id,
+                    "resource_type_id": r.resource_type_id,
+                    "resource_code": res_by_id[r.resource_type_id].code if r.resource_type_id in res_by_id else "",
+                    "period": r.period,
+                    "reading_value": float(r.reading_value) if r.reading_value is not None else 0.0,
+                    "consumption": float(r.consumption) if r.consumption is not None else 0.0,
+                    "night_share_pct": float(r.night_share_pct) if r.night_share_pct is not None else 20.0,
+                    "cost_rub": float(r.cost_rub) if r.cost_rub is not None else 0.0,
+                }
+                if r.outdoor_temp_c is not None:
+                    r_item["outdoor_temp_c"] = float(r.outdoor_temp_c)
+                if r.indoor_temp_c is not None:
+                    r_item["indoor_temp_c"] = float(r.indoor_temp_c)
+                if r.supply_temp_c is not None:
+                    r_item["supply_temp_c"] = float(r.supply_temp_c)
+                if r.return_temp_c is not None:
+                    r_item["return_temp_c"] = float(r.return_temp_c)
+                readings_payload.append(r_item)
+        # Передаём актуальные для последнего периода тарифы (с учётом valid_from <= period-31)
+        tariffs_payload: list[dict[str, Any]] = []
+        reg_ids = {o.region_id for o in offices}
+        for reg_id in sorted(reg_ids):
+            for rt_id, rt in res_by_id.items():
+                tf = select_tariff_for_period(tariffs, reg_id, rt_id, period=latest_network_period)
+                if tf is not None:
+                    tariffs_payload.append(
+                        {
+                            "region_id": tf.region_id,
+                            "resource_type_id": tf.resource_type_id,
+                            "resource_code": rt.code,
+                            "price_per_unit_rub": float(tf.price_per_unit_rub) if tf.price_per_unit_rub is not None else 0.0,
+                            "valid_from": tf.valid_from or "2026-01-01",
+                        }
+                    )
+
+        ml_res = analyze_network(offices_payload, equipment_by_office, readings_payload, tariffs_payload)
+        reading_by_triple: dict[tuple[int, int, str], list[MeterReading]] = {}
+        for o in offices:
+            for mr in o.readings:
+                reading_by_triple.setdefault((o.id, mr.resource_type_id, mr.period), []).append(mr)
+
         for item in ml_res.get("detected_anomalies", []):
             rcode = item.get("resource_code")
             rtype_id = item.get("resource_type_id") or (res_by_code[rcode].id if rcode in res_by_code else None)
             if not rtype_id or not item.get("office_id"):
                 continue
+            oid_int = int(item["office_id"])
+            rtype_int = int(rtype_id)
+            per_str = str(item.get("period", latest_network_period))
             sav_m = float(item.get("potential_saving_rub_month", 0.0))
             sav_y = float(item.get("potential_saving_rub_year", round(sav_m * 12.0, 2)))
             db.add(
                 Anomaly(
-                    office_id=int(item["office_id"]),
-                    resource_type_id=int(rtype_id),
-                    period=str(item.get("period", "2026-11")),
+                    office_id=oid_int,
+                    resource_type_id=rtype_int,
+                    period=per_str,
                     severity=str(item.get("severity", "high")),
                     target_department=str(item.get("target_department", "maintenance")),
                     anomaly_code=str(item.get("anomaly_code", "overconsumption")),
@@ -563,6 +1156,8 @@ def run_anomaly_detection(db: Session) -> int:
                     status=str(item.get("status", "open")),
                 )
             )
+            for mr in reading_by_triple.get((oid_int, rtype_int, per_str), []):
+                mr.anomaly_detected = True
             created_from_ml += 1
         if created_from_ml > 0:
             db.commit()
@@ -584,7 +1179,7 @@ def run_anomaly_detection(db: Session) -> int:
             if not rt or r.consumption <= 0:
                 continue
             rcode = rt.code
-            price = _lookup_price(tariffs, office.region_id, rt.id, rcode)
+            price = _lookup_price(tariffs, office.region_id, rt.id, rcode, period=latest_p)
 
             # Эталон близнецов с учётом площади и ГСОП (для тепла)
             peer_unit_vals: list[float] = []
@@ -755,6 +1350,523 @@ def run_anomaly_detection(db: Session) -> int:
     return created
 
 
+def _evaluate_reading_anomaly(
+    office: PostOffice,
+    reading: MeterReading,
+    rt: ResourceType,
+    peers: list[PostOffice],
+    tariffs: list[Tariff],
+) -> dict[str, Any] | None:
+    """Оценивает одно показание ОПС по когорте близнецов (с погодной нормализацией ГСОП) и истории."""
+    rcode = rt.code
+    consumption = float(reading.consumption or 0.0)
+    price = _lookup_price(tariffs, office.region_id, rt.id, rcode, period=reading.period)
+    area = max(1.0, float(office.area_sqm))
+    base_t = office.region.base_indoor_temp_c if office.region else 20.0
+    target_hdd = compute_hdd_month(reading.outdoor_temp_c, base_t)
+
+    # Историческая медиана самого ОПС по этому ресурсу (исключая оцениваемый период)
+    hist_vals = [
+        float(hr.consumption)
+        for hr in office.readings
+        if hr.resource_type_id == rt.id and hr.period != reading.period and float(hr.consumption or 0.0) > 0
+    ]
+    hist_med = float(median(hist_vals)) if hist_vals else 0.0
+
+    # Эталон когорты близнецов: сначала пробуем тот же период, иначе последний доступный период близнеца
+    peer_unit_vals: list[float] = []
+    for p in peers:
+        same_p_readings = [
+            pr
+            for pr in p.readings
+            if pr.period == reading.period and pr.resource_type_id == rt.id and float(pr.consumption or 0.0) > 0
+        ]
+        if same_p_readings:
+            chosen_readings = same_p_readings
+        else:
+            p_res_periods = [
+                pr.period
+                for pr in p.readings
+                if pr.resource_type_id == rt.id and float(pr.consumption or 0.0) > 0
+            ]
+            if not p_res_periods:
+                continue
+            p_latest = max(p_res_periods)
+            chosen_readings = [
+                pr
+                for pr in p.readings
+                if pr.period == p_latest and pr.resource_type_id == rt.id and float(pr.consumption or 0.0) > 0
+            ]
+
+        p_area = max(1.0, float(p.area_sqm))
+        p_base = p.region.base_indoor_temp_c if p.region else 20.0
+        for pr in chosen_readings:
+            if rcode == "heat":
+                p_hdd = compute_hdd_month(pr.outdoor_temp_c, p_base)
+                peer_unit_vals.append(float(pr.consumption) / (p_area * p_hdd))
+            else:
+                peer_unit_vals.append(float(pr.consumption) / p_area)
+
+    if peer_unit_vals:
+        med_unit = float(median(peer_unit_vals))
+        expected = med_unit * area * target_hdd if rcode == "heat" else med_unit * area
+    elif hist_med > 0:
+        expected = hist_med
+    else:
+        expected = consumption
+
+    over_pct = ((consumption - expected) / expected) * 100.0 if expected > 1e-6 else 0.0
+    excess_units = max(0.0, consumption - expected)
+    hist_spike = hist_med > 0 and consumption >= hist_med * 1.65
+
+    if consumption > 0:
+        # 1. Электроэнергия: майнинг/несанкционированное подключение, ночной ИТ-профиль или общий скачок
+        if rcode == "electricity":
+            night_pct = float(reading.night_share_pct or 0.0)
+            is_mining = night_pct >= 50.0 and (
+                over_pct >= 45.0 or hist_spike or (consumption > 300.0 and over_pct >= 20.0) or (consumption > 300.0 and not peer_unit_vals)
+            )
+            if is_mining:
+                baseline = expected if (expected > 1e-6 and expected < consumption) else (hist_med if hist_med > 0 else round(consumption * 0.55, 2))
+                eff_over = max(over_pct, ((consumption - baseline) / max(1e-6, baseline)) * 100.0, 35.0)
+                sav_m = round(max(consumption - baseline, consumption * 0.35) * price, 2)
+                return {
+                    "severity": "critical",
+                    "target_department": "security",
+                    "anomaly_code": "illegal_tap_mining",
+                    "actual_value": round(consumption, 2),
+                    "expected_twin_value": round(baseline, 2),
+                    "overconsumption_pct": round(eff_over, 1),
+                    "potential_saving_rub_month": sav_m,
+                    "potential_saving_rub_year": round(sav_m * 12.0, 2),
+                    "explanation_ru": (
+                        f"Потребление электроэнергии за {reading.period} ({consumption:.0f} кВт·ч) на {eff_over:.1f}% выше "
+                        f"эталона отделений-близнецов ({baseline:.0f} кВт·ч), при этом доля ночного расхода "
+                        f"после закрытия ОПС достигла {night_pct:.0f}% (норма ≤ 22%). "
+                        f"Признаки несанкционированного подключения к вводу (майнинг/сторонний потребитель) либо оставленных электрообогревателей."
+                    ),
+                    "recommended_action_ru": (
+                        "Службе безопасности и энергетику провести внеплановый осмотр ВРУ и кабельных трасс с токовыми клещами после 21:00; составить акт разграничения."
+                    ),
+                    "est_capex_rub": 0.0,
+                    "payback_months": 0.0,
+                }
+
+            if (night_pct >= 36.0 and over_pct >= 30.0) or (night_pct >= 48.0 and consumption > 300.0):
+                baseline = expected if expected > 1e-6 else round(consumption * 0.7, 2)
+                eff_over = max(over_pct, 30.0)
+                sav_m = round(max(excess_units, consumption * 0.25) * price, 2)
+                capex = 18000.0
+                payback = round(capex / sav_m, 1) if sav_m > 0 else 0.0
+                return {
+                    "severity": "medium",
+                    "target_department": "it",
+                    "anomaly_code": "it_no_sleep",
+                    "actual_value": round(consumption, 2),
+                    "expected_twin_value": round(baseline, 2),
+                    "overconsumption_pct": round(eff_over, 1),
+                    "potential_saving_rub_month": sav_m,
+                    "potential_saving_rub_year": round(sav_m * 12.0, 2),
+                    "explanation_ru": (
+                        f"Расход электроэнергии за {reading.period} ({consumption:.0f} кВт·ч) превышает эталон близнецов "
+                        f"({baseline:.0f} кВт·ч) на {eff_over:.1f}%, доля ночной нагрузки — {night_pct:.0f}%. "
+                        f"Серверное и кассовое оборудование работает круглосуточно без ночного профиля энергосбережения."
+                    ),
+                    "recommended_action_ru": (
+                        "ИТ-службе настроить политику ночного сна рабочих станций/терминалов и таймеры отключения дежурного кондиционирования."
+                    ),
+                    "est_capex_rub": capex,
+                    "payback_months": payback,
+                }
+
+            if over_pct >= 55.0 or hist_spike:
+                baseline = expected if (expected > 1e-6 and expected < consumption) else (hist_med if hist_med > 0 else round(consumption * 0.6, 2))
+                eff_over = round(((consumption - baseline) / max(1e-6, baseline)) * 100.0, 1)
+                sav_m = round(max(0.0, consumption - baseline) * price, 2)
+                return {
+                    "severity": "high",
+                    "target_department": "maintenance",
+                    "anomaly_code": "overconsumption_spike",
+                    "actual_value": round(consumption, 2),
+                    "expected_twin_value": round(baseline, 2),
+                    "overconsumption_pct": max(eff_over, 35.0),
+                    "potential_saving_rub_month": sav_m,
+                    "potential_saving_rub_year": round(sav_m * 12.0, 2),
+                    "explanation_ru": (
+                        f"При вводе показаний за {reading.period} выявлен скачок расхода электроэнергии ({consumption:.0f} кВт·ч) "
+                        f"против эталона {baseline:.0f} кВт·ч (+{max(eff_over, 35.0):.1f}%)."
+                    ),
+                    "recommended_action_ru": "Провести внеплановую проверку узла учёта и силовых линий ОПС.",
+                    "est_capex_rub": 0.0,
+                    "payback_months": 0.0,
+                }
+
+        # 2. Тепловая энергия: перетоп, график ТСО, теплопотери контура, ловушка тёплой зимы
+        elif rcode == "heat":
+            is_overheat = reading.indoor_temp_c is not None and float(reading.indoor_temp_c) >= 24.8
+            if is_overheat:
+                baseline = expected if expected > 1e-6 else round(consumption * 0.75, 2)
+                eff_over = max(over_pct, 28.0)
+                sav_m = round(max(excess_units, consumption * 0.25) * price, 2)
+                sav_y = round(sav_m * 7.0, 2)
+                capex = 15000.0
+                payback = round(capex / sav_m, 1) if sav_m > 0 else 0.0
+                return {
+                    "severity": "high",
+                    "target_department": "maintenance",
+                    "anomaly_code": "overheat_open_windows",
+                    "actual_value": round(consumption, 2),
+                    "expected_twin_value": round(baseline, 2),
+                    "overconsumption_pct": round(eff_over, 1),
+                    "potential_saving_rub_month": sav_m,
+                    "potential_saving_rub_year": sav_y,
+                    "explanation_ru": (
+                        f"С учётом погодной нормализации (ГСОП месяца, T_улицы={reading.outdoor_temp_c or 0.0:.1f} °C) "
+                        f"расход тепла за {reading.period} ({consumption:.2f} Гкал) превышает медиану близнецов ({baseline:.2f} Гкал) на {eff_over:.1f}%. "
+                        f"Средняя температура в клиентском зале {reading.indoor_temp_c:.1f} °C при норме 20 °C — фиксируется «перетоп с открытыми форточками» от ТСО."
+                    ),
+                    "recommended_action_ru": (
+                        "Направить акт-претензию в ТСО/УК на регулировку элеваторного узла и рассмотреть установку погодозависимой автоматики (ПЗА) по 261-ФЗ."
+                    ),
+                    "est_capex_rub": capex,
+                    "payback_months": payback,
+                }
+
+            # Контроль температурного графика ТСО (T_подачи / T_обратки)
+            exp_tso = expected_tso_temps(office.tso_temp_schedule, reading.outdoor_temp_c, base_t)
+            if exp_tso is not None:
+                exp_supply, exp_return = exp_tso
+                t_out_val = float(reading.outdoor_temp_c) if reading.outdoor_temp_c is not None else 0.0
+                sup_t = float(reading.supply_temp_c) if reading.supply_temp_c is not None else None
+                ret_t = float(reading.return_temp_c) if reading.return_temp_c is not None else None
+
+                # Недогрев от ТСО (T_подачи ниже договорного графика)
+                if (
+                    sup_t is not None
+                    and t_out_val <= 8.0
+                    and sup_t < exp_supply - 8.0
+                    and (reading.indoor_temp_c is None or float(reading.indoor_temp_c) < 20.5)
+                ):
+                    deficit_c = round(exp_supply - sup_t, 1)
+                    recalc_frac = min(0.5, max(0.1, deficit_c / max(exp_supply, 40.0)))
+                    sav_m = round(max(1200.0, consumption * recalc_frac * price), 2)
+                    tso_label = office.tso_name or "ТСО"
+                    return {
+                        "severity": "high",
+                        "target_department": "maintenance",
+                        "anomaly_code": "tso_underheating",
+                        "actual_value": round(consumption, 2),
+                        "expected_twin_value": round(expected if expected > 1e-6 else consumption * (1.0 - recalc_frac), 2),
+                        "overconsumption_pct": round(recalc_frac * 100.0, 1),
+                        "potential_saving_rub_month": sav_m,
+                        "potential_saving_rub_year": round(sav_m * 7.0, 2),
+                        "explanation_ru": (
+                            f"Нарушение температурного графика {tso_label} ({office.tso_temp_schedule}) за {reading.period}: "
+                            f"фактическая температура подачи теплоносителя {sup_t:.1f} °C при норме {exp_supply:.1f} °C "
+                            f"(недогрев -{deficit_c:.1f} °C при T_улицы={t_out_val:+.1f} °C)."
+                        ),
+                        "recommended_action_ru": (
+                            "Оформить Акт замера температуры теплоносителя и направить претензию в ТСО/УК на перерасчёт платы."
+                        ),
+                        "est_capex_rub": 0.0,
+                        "payback_months": 0.0,
+                    }
+
+                # Завышенная обратка (риск штрафа ТСО за перегрев обратного трубопровода)
+                if ret_t is not None and (
+                    ret_t > exp_return + 8.0
+                    or (sup_t is not None and sup_t >= 45.0 and (sup_t - ret_t) < 8.0)
+                ):
+                    excess_ret_c = round(max(ret_t - exp_return, 8.0), 1)
+                    sav_m = round(max(1500.0, consumption * 0.15 * price), 2)
+                    tso_label = office.tso_name or "ТСО"
+                    return {
+                        "severity": "high",
+                        "target_department": "maintenance",
+                        "anomaly_code": "tso_return_temp_violation",
+                        "actual_value": round(consumption, 2),
+                        "expected_twin_value": round(expected if expected > 1e-6 else consumption * 0.85, 2),
+                        "overconsumption_pct": round(max(over_pct, 15.0), 1),
+                        "potential_saving_rub_month": sav_m,
+                        "potential_saving_rub_year": round(sav_m * 7.0, 2),
+                        "explanation_ru": (
+                            f"Риск штрафа со стороны {tso_label} по графику {office.tso_temp_schedule} за {reading.period}: "
+                            f"фактическая температура обратки {ret_t:.1f} °C (норма ≤ {exp_return:.1f} °C, превышение +{excess_ret_c:.1f} °C)."
+                        ),
+                        "recommended_action_ru": (
+                            "Провести балансировку системы отопления / регулировку элеваторного узла ИТП и зафиксировать параметры Актом."
+                        ),
+                        "est_capex_rub": 12000.0,
+                        "payback_months": round(12000.0 / sav_m, 1) if sav_m > 0 else 0.0,
+                    }
+
+            if over_pct >= 25.0:
+                baseline = expected if expected > 1e-6 else round(consumption * 0.75, 2)
+                eff_over = max(over_pct, 28.0)
+                sav_m = round(max(excess_units, consumption * 0.25) * price, 2)
+                sav_y = round(sav_m * 7.0, 2)
+                capex = 165000.0
+                payback = round(capex / sav_m, 1) if sav_m > 0 else 0.0
+                return {
+                    "severity": "high",
+                    "target_department": "maintenance",
+                    "anomaly_code": "envelope_heat_loss",
+                    "actual_value": round(consumption, 2),
+                    "expected_twin_value": round(baseline, 2),
+                    "overconsumption_pct": round(eff_over, 1),
+                    "potential_saving_rub_month": sav_m,
+                    "potential_saving_rub_year": sav_y,
+                    "explanation_ru": (
+                        f"С учётом погодной нормализации (ГСОП месяца, T_улицы={reading.outdoor_temp_c or 0.0:.1f} °C) "
+                        f"расход тепла за {reading.period} ({consumption:.2f} Гкал) превышает медиану близнецов ({baseline:.2f} Гкал) на {eff_over:.1f}%. "
+                        f"Высокие трансмиссионные потери через ограждающие конструкции (окна: {office.window_type}, холодный тамбур: {'да' if office.has_cold_extension else 'нет'})."
+                    ),
+                    "recommended_action_ru": (
+                        "Включить ОПС в адресную программу замены деревянных рам на энергосберегающие ПВХ-окна и установить воздушно-тепловую завесу тамбура."
+                    ),
+                    "est_capex_rub": capex,
+                    "payback_months": payback,
+                }
+
+            # Ловушка тёплой зимы: сырой расход упал <= -6%, но удельный по ГСОП вырос >= +10%
+            prev_heat = [
+                hr
+                for hr in office.readings
+                if hr.resource_type_id == rt.id and hr.period < reading.period and float(hr.consumption or 0.0) > 0
+            ]
+            if prev_heat and over_pct >= 10.0:
+                prev_r = max(prev_heat, key=lambda x: x.period)
+                prev_c = float(prev_r.consumption)
+                raw_change_pct = ((consumption - prev_c) / prev_c) * 100.0
+                prev_hdd = compute_hdd_month(prev_r.outdoor_temp_c, base_t)
+                prev_norm = prev_c / (area * prev_hdd)
+                curr_norm = consumption / (area * target_hdd)
+                norm_change_pct = ((curr_norm - prev_norm) / prev_norm) * 100.0 if prev_norm > 0 else 0.0
+                if raw_change_pct <= -6.0 and norm_change_pct >= 10.0:
+                    sav_m = round(max(excess_units, consumption * 0.12) * price, 2)
+                    capex = 9500.0
+                    return {
+                        "severity": "medium",
+                        "target_department": "maintenance",
+                        "anomaly_code": "warm_winter_trap",
+                        "actual_value": round(consumption, 2),
+                        "expected_twin_value": round(expected, 2),
+                        "overconsumption_pct": round(over_pct, 1),
+                        "potential_saving_rub_month": sav_m,
+                        "potential_saving_rub_year": round(sav_m * 6.5, 2),
+                        "explanation_ru": (
+                            f"Ловушка «тёплой зимы» за {reading.period}: сырой расход Гкал снизился на {abs(raw_change_pct):.0f}% "
+                            f"к {prev_r.period}, но после погодной нормализации по ГСОП удельный расход вырос на +{norm_change_pct:.0f}%."
+                        ),
+                        "recommended_action_ru": "Провести ревизию регулирующего клапана и датчика наружной температуры ИТП.",
+                        "est_capex_rub": capex,
+                        "payback_months": round(capex / sav_m, 1) if sav_m > 0 else 0.0,
+                    }
+
+        # 3. Холодная вода: скрытая утечка ХВС
+        elif rcode == "cold_water":
+            if over_pct >= 80.0 or hist_spike:
+                baseline = expected if (expected > 1e-6 and expected < consumption) else (hist_med if hist_med > 0 else round(consumption * 0.5, 2))
+                eff_over = round(((consumption - baseline) / max(1e-6, baseline)) * 100.0, 1)
+                sav_m = round(max(0.0, consumption - baseline) * price, 2)
+                capex = 6500.0
+                return {
+                    "severity": "high",
+                    "target_department": "maintenance",
+                    "anomaly_code": "water_leak",
+                    "actual_value": round(consumption, 2),
+                    "expected_twin_value": round(baseline, 2),
+                    "overconsumption_pct": max(eff_over, 65.0),
+                    "potential_saving_rub_month": sav_m,
+                    "potential_saving_rub_year": round(sav_m * 12.0, 2),
+                    "explanation_ru": (
+                        f"Расход ХВС за {reading.period} ({consumption:.1f} м³/мес) вырос на {max(eff_over, 65.0):.0f}% относительно нормы "
+                        f"сопоставимых ОПС ({baseline:.1f} м³/мес) без увеличения штата ({office.staff_count} чел.) и потока посетителей."
+                    ),
+                    "recommended_action_ru": (
+                        "Службе эксплуатации (АХД) проверить запорную арматуру санузлов и вводной участок ХВС по ночному нулевому расходу."
+                    ),
+                    "est_capex_rub": capex,
+                    "payback_months": round(capex / sav_m, 1) if sav_m > 0 else 1.0,
+                }
+
+        # 4. Прочие и пользовательские ресурсы (ГВС, газ, No-Code ресурсы)
+        else:
+            if over_pct >= 65.0 or hist_spike:
+                baseline = expected if (expected > 1e-6 and expected < consumption) else (hist_med if hist_med > 0 else round(consumption * 0.6, 2))
+                eff_over = round(((consumption - baseline) / max(1e-6, baseline)) * 100.0, 1)
+                sav_m = round(max(0.0, consumption - baseline) * price, 2)
+                return {
+                    "severity": "high",
+                    "target_department": "maintenance",
+                    "anomaly_code": "overconsumption_spike",
+                    "actual_value": round(consumption, 2),
+                    "expected_twin_value": round(baseline, 2),
+                    "overconsumption_pct": max(eff_over, 35.0),
+                    "potential_saving_rub_month": sav_m,
+                    "potential_saving_rub_year": round(sav_m * 12.0, 2),
+                    "explanation_ru": (
+                        f"При вводе показаний по ресурсу «{rt.name}» за {reading.period} выявлен скачок расхода "
+                        f"({consumption:.2f} {rt.unit}) относительно эталона ({baseline:.2f} {rt.unit}, +{max(eff_over, 35.0):.1f}%)."
+                    ),
+                    "recommended_action_ru": "Провести внеплановую проверку прибора учёта и герметичности инженерных коммуникаций.",
+                    "est_capex_rub": 0.0,
+                    "payback_months": 0.0,
+                }
+
+    # 5. Нарушение температурного комфорта персонала (срез HR)
+    if reading.indoor_temp_c is not None and float(reading.indoor_temp_c) <= 17.5 and rcode in ("heat", "electricity"):
+        baseline = round(consumption * 0.86, 2) if consumption > 0 else 1.0
+        sav_m = round(max(2400.0, max(0.0, consumption - baseline) * price), 2)
+        capex = 38000.0
+        return {
+            "severity": "medium",
+            "target_department": "hr",
+            "anomaly_code": "staff_microclimate_risk",
+            "actual_value": round(consumption, 2),
+            "expected_twin_value": baseline,
+            "overconsumption_pct": 14.0,
+            "potential_saving_rub_month": sav_m,
+            "potential_saving_rub_year": round(sav_m * 7.0, 2),
+            "explanation_ru": (
+                f"Нарушение температурного комфорта персонала за {reading.period} (СанПиН 1.2.3685-21): "
+                f"температура в помещении опустилась до {reading.indoor_temp_c:.1f} °C."
+            ),
+            "recommended_action_ru": (
+                "Утепление входной двери и проверка отопительных приборов для защиты здоровья персонала."
+            ),
+            "est_capex_rub": capex,
+            "payback_months": round(capex / sav_m, 1) if sav_m > 0 else 0.0,
+        }
+
+    return None
+
+
+def recalculate_anomalies_for_targets(
+    db: Session,
+    targets: set[tuple[int, int, str]] | list[tuple[int, int, str]],
+) -> int:
+    """
+    Реактивно пересчитывает аномалии для затронутых троек (office_id, resource_type_id, period)
+    после сохранения/обновления показаний (POST /readings и POST /readings/import).
+    Не затрагивает антифрод-алерты (ANTIFRAUD_ANOMALY_CODES) и не удаляет аномалии со связанными задачами ТО.
+    Возвращает количество активных (созданных/обновлённых) аномалий по переданным целям.
+    """
+    unique_targets = list(dict.fromkeys(targets))
+    if not unique_targets:
+        return 0
+
+    db.flush()
+
+    all_offices = load_offices_with_relations(db)
+    office_by_id = {o.id: o for o in all_offices}
+    res_by_id = {rt.id: rt for rt in db.scalars(select(ResourceType)).all()}
+    tariffs = list(db.scalars(select(Tariff)).all())
+    peers_cache: dict[int, list[PostOffice]] = {}
+
+    active_count = 0
+    for office_id, resource_type_id, period in unique_targets:
+        office = office_by_id.get(office_id)
+        rt = res_by_id.get(resource_type_id)
+        if not office or not rt:
+            continue
+
+        if office_id not in peers_cache:
+            peers_cache[office_id] = find_cohort_peers(office, all_offices, k=5)
+        peers = peers_cache[office_id]
+
+        period_readings = [
+            r
+            for r in office.readings
+            if r.resource_type_id == resource_type_id and r.period == period
+        ]
+        if not period_readings:
+            continue
+
+        # Если по одному ресурсу в ОПС несколько счётчиков, оцениваем последнее/наибольшее показание
+        target_reading = max(period_readings, key=lambda r: (float(r.consumption or 0.0), r.id))
+        detected = _evaluate_reading_anomaly(office, target_reading, rt, peers, tariffs)
+
+        existing_non_af = list(
+            db.scalars(
+                select(Anomaly)
+                .where(
+                    Anomaly.office_id == office_id,
+                    Anomaly.resource_type_id == resource_type_id,
+                    Anomaly.period == period,
+                    Anomaly.anomaly_code.notin_(ANTIFRAUD_ANOMALY_CODES),
+                )
+                .execution_options(populate_existing=True)
+            ).all()
+        )
+
+        if detected is not None:
+            open_existing = next(
+                (a for a in existing_non_af if a.status in ("open", "in_progress")),
+                None,
+            )
+            fp_existing_list = [a for a in existing_non_af if a.status == "false_positive"]
+            if open_existing is not None:
+                for pr in period_readings:
+                    pr.anomaly_detected = True
+                for field, val in detected.items():
+                    setattr(open_existing, field, val)
+                active_count += 1
+            elif fp_existing_list:
+                max_fp_actual = max(float(a.actual_value or 0.0) for a in fp_existing_list)
+                curr_cons = float(target_reading.consumption or 0.0)
+                if round(curr_cons, 2) > round(max_fp_actual, 2) + 1e-6:
+                    for pr in period_readings:
+                        pr.anomaly_detected = True
+                    db.add(
+                        Anomaly(
+                            office_id=office_id,
+                            resource_type_id=resource_type_id,
+                            period=period,
+                            status="open",
+                            **detected,
+                        )
+                    )
+                    active_count += 1
+                else:
+                    # Не пересоздаём open-дубль поверх false_positive без роста расхода
+                    for pr in period_readings:
+                        pr.anomaly_detected = False
+            else:
+                for pr in period_readings:
+                    pr.anomaly_detected = True
+                db.add(
+                    Anomaly(
+                        office_id=office_id,
+                        resource_type_id=resource_type_id,
+                        period=period,
+                        status="open",
+                        **detected,
+                    )
+                )
+                active_count += 1
+        else:
+            for pr in period_readings:
+                pr.anomaly_detected = False
+
+            for anom in existing_non_af:
+                if anom.status != "open":
+                    continue
+                has_linked_task = (
+                    db.scalar(
+                        select(MaintenanceTask.id).where(MaintenanceTask.linked_anomaly_id == anom.id)
+                    )
+                    is not None
+                )
+                if has_linked_task:
+                    anom.status = "resolved"
+                else:
+                    db.delete(anom)
+
+    db.flush()
+    return active_count
+
+
 def run_what_if_simulation(db: Session, req: WhatIfRequest) -> WhatIfResponse:
     """Сценарное моделирование «Что если» с интеграцией ml.what_if_simulator и надёжным расчётом."""
     offices = load_offices_with_relations(db)
@@ -780,19 +1892,75 @@ def run_what_if_simulation(db: Session, req: WhatIfRequest) -> WhatIfResponse:
 
         res_types = db.scalars(select(ResourceType)).all()
         res_code_by_id = {rt.id: rt.code for rt in res_types}
-        offices_dicts = [
-            {
+        offices_dicts: list[dict[str, Any]] = []
+        annual_costs_by_office: dict[int, dict[str, float]] = {}
+
+        for o in selected:
+            # Считаем годовые затраты по ресурсам только при наличии достаточной истории (>= 6 периодов),
+            # чтобы один зимний месяц не искажал годовую оценку CAPEX/ROI в ml/what_if_simulator
+            periods_o = sorted({r.period for r in o.readings})[-12:]
+            period_set = set(periods_o)
+            res_costs: dict[str, float] = {}
+            if len(periods_o) >= 6:
+                for r in o.readings:
+                    if r.period in period_set:
+                        rc = res_code_by_id.get(r.resource_type_id)
+                        if rc:
+                            res_costs[rc] = res_costs.get(rc, 0.0) + float(r.cost_rub or 0.0)
+                if len(periods_o) < 12:
+                    scale_m = 12.0 / len(periods_o)
+                    res_costs = {k: round(v * scale_m, 2) for k, v in res_costs.items()}
+                else:
+                    res_costs = {k: round(v, 2) for k, v in res_costs.items()}
+
+            if res_costs:
+                annual_costs_by_office[o.id] = res_costs
+
+            office_dict: dict[str, Any] = {
                 "id": o.id,
-                "postal_code": o.postal_code,
-                "area_sqm": o.area_sqm,
-                "window_type": o.window_type,
-                "has_cold_extension": o.has_cold_extension,
-                "has_weather_automation": o.has_weather_automation,
+                "postal_code": o.postal_code or "",
+                "region_id": o.region_id,
+                "area_sqm": float(o.area_sqm) if o.area_sqm is not None else 130.0,
+                "ceiling_height_m": float(o.ceiling_height_m) if o.ceiling_height_m is not None else 3.0,
+                "wall_material": o.wall_material or "brick",
+                "window_type": o.window_type or "pvc_single",
+                "has_cold_extension": bool(o.has_cold_extension),
+                "heating_source": o.heating_source or "central_tso",
+                "has_weather_automation": bool(o.has_weather_automation),
+                "work_hours_per_week": float(o.work_hours_per_week) if o.work_hours_per_week is not None else 60.0,
+                "staff_count": int(o.staff_count) if o.staff_count is not None else 5,
+                "monthly_visitors": int(o.monthly_visitors) if o.monthly_visitors is not None else 3500,
+                "equipment": [
+                    {
+                        "category": eq.category or "other",
+                        "name": eq.name or "",
+                        "quantity": int(eq.quantity) if eq.quantity is not None else 1,
+                        "power_kw": float(eq.power_kw) if eq.power_kw is not None else 0.0,
+                        "avg_hours_per_day": float(eq.avg_hours_per_day) if eq.avg_hours_per_day is not None else 10.0,
+                        "heat_emission_ratio": float(eq.heat_emission_ratio) if eq.heat_emission_ratio is not None else 0.85,
+                        "condition_status": eq.condition_status or "ok",
+                    }
+                    for eq in o.equipment
+                ],
                 "total_cost_month_rub": compute_office_metrics(o, res_code_by_id)["total_cost_month_rub"],
             }
-            for o in selected
-        ]
-        sim_out = simulate_measures(offices_dicts, list(req.measure_codes), scale_target)
+            if o.ownership_type is not None:
+                office_dict["ownership_type"] = o.ownership_type
+            if o.tso_name is not None:
+                office_dict["tso_name"] = o.tso_name
+            if o.tso_contract_number is not None:
+                office_dict["tso_contract_number"] = o.tso_contract_number
+            if o.tso_temp_schedule is not None:
+                office_dict["tso_temp_schedule"] = o.tso_temp_schedule
+            if res_costs:
+                office_dict["annual_costs_by_resource"] = res_costs
+            offices_dicts.append(office_dict)
+        sim_out = simulate_measures(
+            offices_dicts,
+            annual_costs_by_office if annual_costs_by_office else None,
+            list(req.measure_codes),
+            scale_target,
+        )
         if isinstance(sim_out, dict) and "breakdown" in sim_out:
             breakdown = [
                 WhatIfBreakdownItem(
@@ -900,3 +2068,196 @@ def run_what_if_simulation(db: Session, req: WhatIfRequest) -> WhatIfResponse:
         scaled_annual_saving_rub=scaled_saving,
         breakdown=breakdown_items,
     )
+
+
+def _build_anomaly_act_context(db: Session, anomaly: Anomaly) -> dict[str, Any]:
+    office = anomaly.office
+    region = office.region if office else None
+    rt = anomaly.resource_type
+    reading = db.scalar(
+        select(MeterReading)
+        .where(
+            MeterReading.office_id == anomaly.office_id,
+            MeterReading.resource_type_id == anomaly.resource_type_id,
+            MeterReading.period == anomaly.period,
+        )
+        .order_by(MeterReading.id.desc())
+    )
+
+    ownership_label = (
+        "Арендованное / встроенное помещение в МКД"
+        if (office and office.ownership_type == "rented_mkd")
+        else ("Собственное здание АО «Почта России»" if (office and office.ownership_type == "own_building") else "Не указано")
+    )
+    cf = (office.custom_fields or {}) if office else {}
+    uk_name = cf.get("uk_company_name") or ""
+    tso_name = (office.tso_name if office else None) or uk_name or "Ресурсоснабжающая организация / УК"
+    tso_contract = (office.tso_contract_number if office else None) or cf.get("tso_contract_number") or "Не указан"
+    tso_schedule = (office.tso_temp_schedule if office else None) or "95/70"
+
+    base_t = region.base_indoor_temp_c if region else 20.0
+    out_t = reading.outdoor_temp_c if reading else None
+    in_t = reading.indoor_temp_c if reading else None
+    sup_t = reading.supply_temp_c if reading else None
+    ret_t = reading.return_temp_c if reading else None
+    hdd_val = round(compute_hdd_month(out_t, base_t), 1) if out_t is not None else None
+    exp_tso = expected_tso_temps(tso_schedule, out_t, base_t)
+
+    is_claim = (
+        anomaly.anomaly_code in ("overheat_open_windows", "tso_underheating", "tso_return_temp_violation", "water_leak")
+        or (office is not None and office.ownership_type == "rented_mkd")
+    )
+    act_title = (
+        "АКТ-ПРЕТЕНЗИЯ В ТСО / УК НА ПЕРЕРАСЧЁТ ПЛАТЫ И РЕГУЛИРОВКУ ПАРАМЕТРОВ"
+        if is_claim
+        else "АКТ КОМИССИОННОГО ОБСЛЕДОВАНИЯ ЭНЕРГОПОТРЕБЛЕНИЯ ОПС"
+    )
+
+    return {
+        "act_number": f"ЭП-{anomaly.id}-{anomaly.period}",
+        "act_date": date.today().isoformat(),
+        "act_title": act_title,
+        "postal_code": office.postal_code if office else "",
+        "office_name": office.name if office else "",
+        "address": office.address if office else "",
+        "area_sqm": office.area_sqm if office else 0.0,
+        "macroregion": (region.macroregion if region and region.macroregion else "Макрорегион"),
+        "ufps_name": (region.ufps_name if region and region.ufps_name else (region.name if region else "")),
+        "ownership_label": ownership_label,
+        "responsible_name": (office.responsible_name if office else None) or "Руководитель ОПС / АХО",
+        "tso_name": tso_name,
+        "tso_contract": tso_contract,
+        "tso_schedule": tso_schedule,
+        "resource_name": rt.name if rt else "Коммунальный ресурс",
+        "unit": rt.unit if rt else "",
+        "period": anomaly.period,
+        "anomaly_code": anomaly.anomaly_code,
+        "severity": anomaly.severity,
+        "actual_value": anomaly.actual_value,
+        "expected_twin_value": anomaly.expected_twin_value,
+        "overconsumption_pct": anomaly.overconsumption_pct,
+        "potential_saving_rub_month": anomaly.potential_saving_rub_month,
+        "potential_saving_rub_year": anomaly.potential_saving_rub_year,
+        "outdoor_temp_c": out_t,
+        "indoor_temp_c": in_t,
+        "supply_temp_c": sup_t,
+        "return_temp_c": ret_t,
+        "exp_supply_temp_c": exp_tso[0] if exp_tso else None,
+        "exp_return_temp_c": exp_tso[1] if exp_tso else None,
+        "hdd_month": hdd_val,
+        "explanation_ru": anomaly.explanation_ru,
+        "recommended_action_ru": anomaly.recommended_action_ru,
+    }
+
+
+def build_anomaly_act_html(db: Session, anomaly: Anomaly) -> str:
+    """Формирует безопасный (html.escape) печатный HTML Акт осмотра / Акт-претензию в ТСО/УК."""
+    ctx = _build_anomaly_act_context(db, anomaly)
+    esc = {k: html.escape(str(v)) if v is not None else "—" for k, v in ctx.items()}
+    return f"""<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>Акт {esc['act_number']} — ОПС {esc['postal_code']}</title>
+  <style>
+    body {{ font-family: 'Golos Text', Arial, sans-serif; color: #2B2D34; margin: 32px; line-height: 1.45; }}
+    h1 {{ font-size: 18px; color: #1928DC; margin-bottom: 4px; }}
+    h2 {{ font-size: 14px; color: #121D9E; margin-top: 20px; border-bottom: 1px solid #E1E0E2; padding-bottom: 4px; }}
+    .meta {{ font-size: 13px; color: #504F55; margin-bottom: 16px; }}
+    table {{ width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }}
+    th, td {{ border: 1px solid #E1E0E2; padding: 6px 10px; text-align: left; vertical-align: top; }}
+    th {{ background: #F6F7F9; width: 38%; }}
+    .highlight {{ font-weight: bold; color: #b91c1c; }}
+    .signs {{ margin-top: 32px; display: flex; justify-content: space-between; gap: 24px; font-size: 13px; }}
+    .sign-box {{ width: 48%; border-top: 1px solid #475569; padding-top: 6px; }}
+  </style>
+</head>
+<body>
+  <h1>{esc['act_title']}</h1>
+  <div class="meta">№ {esc['act_number']} от {esc['act_date']} &nbsp;|&nbsp; АО «Почта России» — Почта.ЭнергоПаспорт</div>
+
+  <h2>1. Реквизиты объекта недвижимости и договора ТСО / УК</h2>
+  <table>
+    <tr><th>Отделение почтовой связи (ОПС)</th><td>{esc['postal_code']} — {esc['office_name']}</td></tr>
+    <tr><th>Макрорегион / Филиал (УФПС)</th><td>{esc['macroregion']} / {esc['ufps_name']}</td></tr>
+    <tr><th>Адрес и площадь</th><td>{esc['address']} ({esc['area_sqm']} м²)</td></tr>
+    <tr><th>Форма размещения</th><td>{esc['ownership_label']}</td></tr>
+    <tr><th>Ответственный со стороны АХО/ОПС</th><td>{esc['responsible_name']}</td></tr>
+    <tr><th>Поставщик тепла (ТСО) / УК</th><td>{esc['tso_name']}</td></tr>
+    <tr><th>Номер договора / температурный график</th><td>{esc['tso_contract']} / {esc['tso_schedule']} °C</td></tr>
+  </table>
+
+  <h2>2. Зафиксированные параметры и расчёт отклонения ({esc['period']})</h2>
+  <table>
+    <tr><th>Коммунальный ресурс / код инцидента</th><td>{esc['resource_name']} ({esc['anomaly_code']}, критичность: {esc['severity']})</td></tr>
+    <tr><th>Фактический расход / норма когорты</th><td>{esc['actual_value']} {esc['unit']} против нормы {esc['expected_twin_value']} {esc['unit']} (+{esc['overconsumption_pct']}%)</td></tr>
+    <tr><th>Температура наружного воздуха / в зале</th><td>T_улицы = {esc['outdoor_temp_c']} °C, T_зала = {esc['indoor_temp_c']} °C (ГСОП месяца = {esc['hdd_month']})</td></tr>
+    <tr><th>Факт подачи / обратки ТСО</th><td>T_подачи = {esc['supply_temp_c']} °C (норма {esc['exp_supply_temp_c']} °C), T_обратки = {esc['return_temp_c']} °C (норма {esc['exp_return_temp_c']} °C)</td></tr>
+    <tr><th>Сумма перерасхода / требования к перерасчёту</th><td class="highlight">{esc['potential_saving_rub_month']} ₽/мес ({esc['potential_saving_rub_year']} ₽/год)</td></tr>
+  </table>
+
+  <h2>3. Техническое заключение и требования</h2>
+  <p><strong>Выявленное нарушение:</strong> {esc['explanation_ru']}</p>
+  <p><strong>Требуемые мероприятия / претензия:</strong> {esc['recommended_action_ru']}</p>
+
+  <div class="signs">
+    <div class="sign-box">Представитель АО «Почта России» (АХО / АХД): ___________________ / {esc['responsible_name']} /</div>
+    <div class="sign-box">Представитель ТСО / УК ({esc['tso_name']}): ___________________ / ФИО, подпись /</div>
+  </div>
+</body>
+</html>"""
+
+
+def build_anomaly_act_xlsx(db: Session, anomaly: Anomaly) -> bytes:
+    """Формирует защищённый от Formula Injection печатный XLSX Акт осмотра / претензию в ТСО/УК."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    ctx = _build_anomaly_act_context(db, anomaly)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Акт_ТСО_ОПС"
+
+    header_fill = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+    bold_font = Font(bold=True)
+
+    rows = [
+        ("Документ", ctx["act_title"]),
+        ("Номер и дата акта", f"{ctx['act_number']} от {ctx['act_date']}"),
+        ("ОПС (индекс, наименование)", f"{ctx['postal_code']} — {ctx['office_name']}"),
+        ("Макрорегион / УФПС", f"{ctx['macroregion']} / {ctx['ufps_name']}"),
+        ("Адрес", ctx["address"]),
+        ("Площадь, м²", ctx["area_sqm"]),
+        ("Форма размещения", ctx["ownership_label"]),
+        ("ТСО / УК", ctx["tso_name"]),
+        ("Договор ТСО / график", f"{ctx['tso_contract']} / {ctx['tso_schedule']}"),
+        ("Период", ctx["period"]),
+        ("Ресурс / код аномалии", f"{ctx['resource_name']} ({ctx['anomaly_code']})"),
+        (f"Фактический расход ({ctx['unit']})", ctx["actual_value"]),
+        (f"Норма когорты ({ctx['unit']})", ctx["expected_twin_value"]),
+        ("Отклонение, %", ctx["overconsumption_pct"]),
+        ("ГСОП месяца", ctx["hdd_month"]),
+        ("T_улицы, °C", ctx["outdoor_temp_c"]),
+        ("T_зала, °C", ctx["indoor_temp_c"]),
+        ("T_подачи фактическая, °C", ctx["supply_temp_c"]),
+        ("T_обратки фактическая, °C", ctx["return_temp_c"]),
+        ("T_подачи по графику, °C", ctx["exp_supply_temp_c"]),
+        ("T_обратки по графику, °C", ctx["exp_return_temp_c"]),
+        ("Сумма перерасчёта (₽/мес)", ctx["potential_saving_rub_month"]),
+        ("Сумма перерасчёта (₽/год)", ctx["potential_saving_rub_year"]),
+        ("Заключение", ctx["explanation_ru"]),
+        ("Рекомендуемые меры / претензия", ctx["recommended_action_ru"]),
+    ]
+
+    ws.append(["Параметр", "Значение"])
+    for cell in ws[1]:
+        cell.font = bold_font
+        cell.fill = header_fill
+    for label, val in rows:
+        ws.append([escape_formula_cell(label), escape_formula_cell(val)])
+
+    ws.column_dimensions["A"].width = 36
+    ws.column_dimensions["B"].width = 72
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

@@ -13,7 +13,7 @@ import {
 } from 'recharts';
 import type { PostOfficeDetail, TwinBenchmarkResponse } from '../../api/types';
 import { formatNumber, formatPeriodShort, formatRub } from '../../lib/format';
-import { RESOURCE_LABELS, labelOf } from '../../lib/labels';
+import { RESOURCE_LABELS, labelOf, humanizeCodes } from '../../lib/labels';
 import { Badge, EfficiencyBadge } from '../ui/Badges';
 
 const RESOURCE_UNITS: Record<string, string> = {
@@ -46,6 +46,9 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
   const hasHeat = (office.meters ?? []).some((m) => m.resource_code === 'heat');
   const trendUnit = hasHeat ? 'Гкал' : 'кВт·ч';
   const trendTitle = hasHeat ? 'теплу' : 'электроэнергии';
+  const hasOffSeasonZeros =
+    hasHeat && benchmark.weather_normalized_trend.some((p) => (p.raw_consumption ?? 0) === 0);
+  const isElectricHeating = !hasHeat && office.heating_source === 'electric_heating';
 
   const data = useMemo(
     () =>
@@ -72,26 +75,27 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
 
   return (
     <div className="space-y-5 text-xs">
-      <div className="font-semibold text-post-navy">{benchmark.cohort_description}</div>
+      <div className="font-semibold text-post-navy">{humanizeCodes(benchmark.cohort_description)}</div>
 
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        {benchmark.metrics_comparison.map((metric) => {
+      <div className="grid grid-cols-1 gap-4 border-y border-post-border py-3.5 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-post-border">
+        {benchmark.metrics_comparison.map((metric, idx) => {
           const diff = metric.diff_pct ?? 0;
+          const pad = idx === 0 ? 'sm:pr-4' : idx === 1 ? 'sm:px-4' : 'sm:pl-4';
           return (
-            <div key={metric.resource_code} className="rounded-xl border border-slate-200 bg-post-surface p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold uppercase text-slate-600">
+            <div key={metric.resource_code} className={`min-w-0 ${pad}`}>
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="text-[11px] font-medium text-post-metal">
                   {labelOf(RESOURCE_LABELS, metric.resource_code)}
                 </span>
-                <Badge tone={diffTone(diff)}>
+                <Badge tone={diffTone(diff)} className="shrink-0 whitespace-nowrap">
                   {diff > 0 ? '+' : ''}
                   {formatNumber(diff, 1)}%
                 </Badge>
               </div>
-              <div className="mt-1.5 text-sm font-bold text-post-navy">
+              <div className="mt-1 text-base font-bold tabular-nums text-post-black">
                 {formatNumber(metric.actual_per_sqm, 3)}
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-[11px] text-post-metal">
                 медиана близнецов {formatNumber(metric.cohort_median_per_sqm, 3)}{' '}
                 {RESOURCE_UNITS[metric.resource_code ?? ''] ?? ''}
               </div>
@@ -101,15 +105,25 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
       </div>
 
       <div>
-        <div className="mb-1 text-sm font-semibold text-slate-900">
-          Расход по {trendTitle}: факт, погодная норма и близнецы
+        <div className="mb-0.5 text-sm font-semibold text-post-black">
+          Расход по {trendTitle}: факт, погодная норма и близнецы ({trendUnit})
         </div>
+        {hasOffSeasonZeros && (
+          <p className="mb-2 text-[11px] text-post-metal">
+            Нулевой расход в тёплые месяцы (май — сентябрь) соответствует межотопительному сезону, когда подача тепла от ТСО отключена.
+          </p>
+        )}
+        {isElectricHeating && (
+          <p className="mb-2 text-[11px] text-post-metal">
+            Отделение на электроотоплении (без узла ТСО) — сезонный профиль и норма близнецов рассчитаны по электроэнергии с учётом ГСОП.
+          </p>
+        )}
         <div className="h-72">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={data} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-              <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-              <YAxis yAxisId="left" tick={{ fontSize: 11 }} width={44} />
+              <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={14} />
+              <YAxis yAxisId="left" domain={[0, 'auto']} tick={{ fontSize: 11 }} width={44} />
               <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11 }} width={34} unit="°" />
               <Tooltip
                 formatter={(value: number, name: string) => [
@@ -127,16 +141,16 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
               />
               <Line
                 yAxisId="left"
-                type="monotone"
+                type="linear"
                 dataKey="fact"
                 name="Факт"
-                stroke="#0055A5"
+                stroke="#1937FF"
                 strokeWidth={2.5}
                 dot={{ r: 3 }}
               />
               <Line
                 yAxisId="left"
-                type="monotone"
+                type="linear"
                 dataKey="expected"
                 name="Медиана близнецов"
                 stroke="#10b981"
@@ -145,10 +159,10 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
               />
               <Line
                 yAxisId="left"
-                type="monotone"
+                type="linear"
                 dataKey="normalized"
                 name="Факт при стандартной погоде (ГСОП 600)"
-                stroke="#19376D"
+                stroke="#2B2D34"
                 strokeWidth={1.5}
                 strokeDasharray="5 4"
                 dot={false}

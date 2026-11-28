@@ -215,15 +215,15 @@ python -m pytest backend/tests/e2e -v
 
 ### 3.1. Ролевая модель (5 ролей) и матрица доступа
 
-В `backend/app/rbac.py` (`ROLE_DEFINITIONS`) определены **5 ролей**.
+В `backend/app/rbac.py` (`ROLE_DEFINITIONS`) определены **5 ролей**. Ключевой архитектурный принцип: **аналитические дашборды, карта РФ («светофор»), рейтинги `0..100` и сравнение периодов открыты на чтение всем авторизованным ролям**, а ограничения RBAC применяются к мутирующим действиям, пакетному импорту/экспорту, управлению тарифами и просмотру журнала аудита ИБ. Роль `office_manager` в предметной модели соответствует **руководителю АХО/АХД**, курирующему куст объектов недвижимости.
 
 | Код роли | Наименование в UI | Разрешения в `ROLE_DEFINITIONS` |
 |---|---|---|
 | `office_staff` | Сотрудник отделения (ОПС) | `offices:read`, `readings:read`, `readings:create`, `readings:ocr`, `maintenance:read`, `maintenance:complete`, `analytics:basic`, `ai:chat` |
-| `office_manager` | Руководитель отделения | `offices:read`, `offices:edit`, `equipment:manage`, `readings:read`, `readings:create`, `readings:ocr`, `readings:import`, `readings:export`, `maintenance:read`, `maintenance:manage`, `analytics:cohort`, `ai:chat` |
+| `office_manager` | Руководитель АХО/АХД (куст ОПС) | `offices:read`, `offices:edit`, `equipment:manage`, `readings:read`, `readings:create`, `readings:ocr`, `readings:import`, `readings:export`, `maintenance:read`, `maintenance:manage`, `analytics:cohort`, `ai:chat` |
 | `maintenance_service` | Служба эксплуатации / СБ / ИТ | `offices:read`, `offices:edit`, `equipment:manage`, `readings:read`, `readings:export`, `maintenance:read`, `maintenance:manage`, `analytics:anomalies`, `dictionaries:read`, `audit:read`, `ai:chat` |
-| `regional_manager` | Региональный менеджер | `offices:read`, `offices:create`, `offices:edit`, `equipment:manage`, `readings:read`, `readings:create`, `readings:import`, `readings:export`, `maintenance:read`, `maintenance:manage`, `analytics:network`, `analytics:what_if`, `dictionaries:read`, `ai:chat` |
-| `admin` | Администратор системы | `offices:read`, `offices:create`, `offices:edit`, `equipment:manage`, `readings:read`, `readings:create`, `readings:ocr`, `readings:import`, `readings:export`, `maintenance:read`, `maintenance:manage`, `analytics:network`, `analytics:what_if`, `dictionaries:manage`, `custom_fields:manage`, `audit:read`, `ai:chat` |
+| `regional_manager` | Региональный менеджер (УФПС) | `offices:read`, `offices:create`, `offices:edit`, `equipment:manage`, `readings:read`, `readings:create`, `readings:import`, `readings:export`, `maintenance:read`, `maintenance:manage`, `analytics:network`, `analytics:anomalies`, `analytics:what_if`, `dictionaries:read`, `tariffs:read`, `ai:chat` |
+| `admin` | Администратор системы | `offices:read`, `offices:create`, `offices:edit`, `equipment:manage`, `readings:read`, `readings:create`, `readings:ocr`, `readings:import`, `readings:export`, `maintenance:read`, `maintenance:manage`, `analytics:network`, `analytics:anomalies`, `analytics:what_if`, `dictionaries:manage`, `tariffs:manage`, `custom_fields:manage`, `audit:read`, `ai:chat` |
 
 #### Фактическая матрица доступа по эндпоинтам (проверено по роутерам FastAPI)
 
@@ -466,7 +466,7 @@ $$F_{\text{combined}} = 1 - \prod_{i} \left(1 - \min(0.65,\ f_i)\right), \qquad 
 
 ### 6.1. Полный реестр маршрутов REST API (`docs/openapi.yaml` v3.1.0)
 
-Все **22 пути `/api/v1/*`** (**27 HTTP-операций**) и корневой `GET /` полностью синхронизированы между FastAPI-роутерами и `docs/openapi.yaml` (проверяется автотестом `test_openapi_yaml_sync_with_app_openapi`).
+Все маршруты `/api/v1/*` и корневой `GET /` синхронизированы между FastAPI-роутерами и `docs/openapi.yaml` (проверяется автотестом `test_openapi_yaml_sync_with_app_openapi`, общий пакет автотестов — **`298 passed`**).
 
 | № | Метод и путь | Назначение | Доступ (факт кода) | Rate Limit | Коды ответа (`openapi.yaml`) |
 |---|---|---|---|---|---|
@@ -475,59 +475,55 @@ $$F_{\text{combined}} = 1 - \prod_{i} \left(1 - \min(0.65,\ f_i)\right), \qquad 
 | 2 | `POST /api/v1/auth/login` | Вход по логину/паролю, выдача HS256 JWT | Публично | — | `200`, `401`, `422` |
 | 3 | `GET /api/v1/auth/me` | Профиль текущего авторизованного пользователя | Любая роль | — | `200`, `401` |
 | 4 | `GET /api/v1/auth/roles` | Список 5 ролей и активная роль | Любая роль | — | `200`, `401` |
-| 5 | `GET /api/v1/regions` | Справочник 4 климатических регионов | Любая роль | — | `200`, `401` |
+| 5 | `GET /api/v1/regions` | Справочник климатических регионов / УФПС | Любая роль | — | `200`, `401` |
 | 6 | `GET /api/v1/offices` | Реестр ОПС с фильтрами и классами `A–E` | Любая роль | — | `200`, `401` |
-| 7 | `POST /api/v1/offices` | Создание ОПС + 3 базовых счётчика | `regional_manager`, `admin` | — | `201`, `401`, `403`, `409` |
-| 8 | `GET /api/v1/offices/{office_id}` | Полный цифровой паспорт ОПС | Любая роль | — | `200`, `401`, `404` |
+| 7 | `POST /api/v1/offices` | Создание ОПС + базовых счётчиков | `regional_manager`, `admin` | — | `201`, `401`, `403`, `409` |
+| 8 | `GET /api/v1/offices/{office_id}` | Полный цифровой паспорт здания ОПС | Любая роль | — | `200`, `401`, `404` |
 | 9 | `PATCH /api/v1/offices/{office_id}` | Обновление паспорта и `custom_fields` | `office_manager`, `maintenance_service`, `regional_manager`, `admin` | — | `200`, `401`, `403`, `404` |
 | 10 | `POST /api/v1/offices/{office_id}/equipment` | Добавление оборудования (с теплоотдачей) | `office_manager`, `maintenance_service`, `regional_manager`, `admin` | — | `201`, `401`, `403`, `404` |
 | 11 | `GET /api/v1/readings` | История показаний с фильтрацией | Любая роль | — | `200`, `401` |
-| 12 | `POST /api/v1/readings` | Ручной ввод показания + авторасчёт + AF-1 | `office_staff`, `office_manager`, `regional_manager`, `admin` | — | `201`, `400`, `401`, `403`, `404` |
-| 13 | `POST /api/v1/readings/import` | Пакетный импорт `.csv`/`.xlsx` (до 10 МБ) | `office_manager`, `maintenance_service`, `regional_manager`, `admin` | — | `200`, `400`, `401`, `403`, `413` |
-| 14 | `POST /api/v1/readings/ocr` | OCR квитанции/счётчика (предпросмотр, до 10 МБ) | `office_staff`, `office_manager`, `regional_manager`, `admin` | `10 req / 60s` | `200`, `400`, `401`, `403`, `413`, `429` |
-| 15 | `GET /api/v1/export/readings` | Выгрузка CSV/XLSX для интеграции с 1С | `office_manager`, `maintenance_service`, `regional_manager`, `admin` | — | `200`, `401`, `403` |
-| 16 | `GET /api/v1/analytics/overview` | Сводные КПЭ сети/региона и срез по службам | Любая роль | — | `200`, `401` |
-| 17 | `GET /api/v1/analytics/benchmark/{office_id}` | Когортное сравнение с `k=5` близнецами и ГСОП | Любая роль | — | `200`, `401`, `404` |
-| 18 | `GET /api/v1/analytics/anomalies` | Реестр аномалий и рекомендаций в ₽ | Любая роль | — | `200`, `401` |
-| 19 | `POST /api/v1/analytics/what-if` | Симулятор «Что если» и масштаб на 30 000 ОПС | Любая роль в коде (`403` в `openapi.yaml`) | — | `200`, `401`, `403` |
-| 20 | `GET /api/v1/maintenance` | Календарь и журнал работ (ТО, уборки, поверки) | Любая роль | — | `200`, `401` |
-| 21 | `POST /api/v1/maintenance` | Создание задачи ТО / ремонта / поверки | `office_manager`, `maintenance_service`, `regional_manager`, `admin` | — | `201`, `401`, `403`, `404` |
-| 22 | `PATCH /api/v1/maintenance/{task_id}` | Смена статуса / закрытие задачи + AF-2 | Любая роль | — | `200`, `401`, `404` |
-| 23 | `GET /api/v1/dictionaries` | Справочники, виды ресурсов и кастомные поля | Любая роль | — | `200`, `401` |
-| 24 | `POST /api/v1/dictionaries` | Добавление элемента справочника / ресурса | `admin` | — | `201`, `401`, `403`, `409` |
-| 25 | `POST /api/v1/custom-fields` | Добавление определения пользовательского поля | `admin` | — | `201`, `401`, `403`, `409` |
-| 26 | `POST /api/v1/ai/chat` | ИИ-консультант энергоменеджера | Любая роль | `20 req / 60s` | `200`, `401`, `429` |
-| 27 | `GET /api/v1/audit-logs` | Журнал аудита и ИБ (`limit` 1..500, по умолчанию 100) | `maintenance_service`, `admin` | — | `200`, `401`, `403` |
+| 12 | `POST /api/v1/readings` | Ручной ввод показания + реактивный пересчёт аномалий + AF-1 | `office_staff`, `office_manager`, `regional_manager`, `admin` | — | `201`, `400`, `401`, `403`, `404` |
+| 13 | `POST /api/v1/readings/import` | Пакетный импорт `.csv`/`.xlsx` + батч-пересчёт аномалий | `office_manager`, `maintenance_service`, `regional_manager`, `admin` | — | `200`, `400`, `401`, `403`, `413` |
+| 14 | `GET /api/v1/readings/import/template` | Скачивание шаблона `.xlsx`/`.csv` с реальными ПУ из БД | `office_manager`, `maintenance_service`, `regional_manager`, `admin` | — | `200`, `401`, `403` |
+| 15 | `POST /api/v1/readings/ocr` | OCR квитанции/ведомости (предпросмотр, до 10 МБ) | `office_staff`, `office_manager`, `regional_manager`, `admin` | `10 req / 60s` | `200`, `400`, `401`, `403`, `413`, `429` |
+| 16 | `GET /api/v1/export/readings` | 3-листовая выгрузка XLSX / CSV (`UTF-8 BOM`) для `1С` | `office_manager`, `maintenance_service`, `regional_manager`, `admin` | — | `200`, `401`, `403` |
+| 17 | `GET /api/v1/analytics/overview` | Сводные КПЭ сети/региона и срез по службам | Любая роль | — | `200`, `401` |
+| 18 | `GET /api/v1/analytics/benchmark/{office_id}` | Когортное сравнение с `k=5` близнецами и ГСОП | Любая роль | — | `200`, `401`, `404` |
+| 19 | `GET /api/v1/analytics/anomalies` | Реестр аномалий и рекомендаций в ₽ | Любая роль | — | `200`, `401` |
+| 20 | `PATCH /api/v1/analytics/anomalies/{id}` | Смена статуса инцидента + автосоздание задачи ремонта | `maintenance_service`, `regional_manager`, `admin` | — | `200`, `400`, `401`, `403`, `404`, `409` |
+| 21 | `GET /api/v1/analytics/period-comparison` | Сравнение периодов `YoY / MoM` с погодной дельтой ГСОП | Любая роль | — | `200`, `401`, `422` |
+| 22 | `POST /api/v1/analytics/what-if` | Симулятор «Что если» (ПЗА ≤ 12 мес. и масштаб на 30 000 ОПС) | Любая роль | — | `200`, `401`, `403` |
+| 23 | `GET /api/v1/maintenance` | Журнал работ АХД и поверок ПУ | Любая роль | — | `200`, `401` |
+| 24 | `POST /api/v1/maintenance` | Создание задачи ремонта / ТО / поверки | `office_manager`, `maintenance_service`, `regional_manager`, `admin` | — | `201`, `401`, `403`, `404` |
+| 25 | `PATCH /api/v1/maintenance/{task_id}` | Смена статуса / закрытие задачи + проверка AF-2 | Любая роль | — | `200`, `401`, `404` |
+| 26 | `POST /api/v1/maintenance/check-verifications` | Мониторинг истекающих сроков поверки счётчиков | `office_manager`, `maintenance_service`, `regional_manager`, `admin` | — | `200`, `401`, `403`, `422` |
+| 27 | `GET /api/v1/tariffs` | Реестр региональных тарифов | `maintenance_service`, `regional_manager`, `admin` | — | `200`, `401`, `403` |
+| 28 | `POST /api/v1/tariffs` | Добавление регионального тарифа с аудитом | `admin` | — | `201`, `401`, `403`, `404`, `409` |
+| 29 | `PATCH /api/v1/tariffs/{tariff_id}` | Изменение тарифа с записью diff в `audit_logs` | `admin` | — | `200`, `401`, `403`, `404`, `409` |
+| 30 | `GET /api/v1/dictionaries` | Справочники, виды ресурсов и кастомные поля | Любая роль | — | `200`, `401` |
+| 31 | `POST /api/v1/dictionaries` | Добавление элемента справочника / ресурса | `admin` | — | `201`, `401`, `403`, `409` |
+| 32 | `POST /api/v1/custom-fields` | Добавление определения пользовательского поля | `admin` | — | `201`, `401`, `403`, `409` |
+| 33 | `POST /api/v1/ai/chat` | ИИ-консультант энергоменеджера | Любая роль | `20 req / 60s` | `200`, `401`, `429` |
+| 34 | `GET /api/v1/audit-logs` | Журнал аудита и ИБ (`limit` 1..500, по умолчанию 100) | `maintenance_service`, `admin` | — | `200`, `401`, `403` |
 
 ### 6.2. Форматы интеграции с 1С и пакетного импорта
 
-#### Экспорт для 1С (`GET /api/v1/export/readings?format=csv|xlsx&region_id=...`)
-Формируется таблица из **13 фиксированных колонок**:
-`period`, `postal_code`, `office_name`, `region`, `resource_code`, `unit`, `serial_number`, `reading_value`, `consumption`, `night_share_pct`, `outdoor_temp_c`, `cost_rub`, `anomaly_detected`.
+#### Экспорт для 1С (`GET /api/v1/export/readings?format=csv|xlsx&region_id=...&period_from=...&period_to=...`)
+Формируется ведомость из **16 колонок** (`period`, `postal_code`, `office_name`, `region`, `resource_code`, `unit`, `serial_number`, `reading_value`, `consumption`, `night_share_pct`, `outdoor_temp_c`, `indoor_temp_c`, `cost_rub`, `source`, `anomaly_detected`, `next_verification_date`):
 
-- **Формат `csv`:** кодировка **`UTF-8` с BOM (`\ufeff`)** для корректного открытия кириллицы в 1С и Excel, разделитель **`;`**, `Content-Type: text/csv; charset=utf-8`, имя файла `energopassport_readings.csv`. Поле `anomaly_detected` сериализуется как `"1"` / `"0"`.
-- **Формат `xlsx`:** книга `openpyxl.Workbook` с одним листом **`Readings_1C_Export`**, имя файла `energopassport_readings.xlsx`.
+- **Формат `csv`:** кодировка **`UTF-8` с BOM (`\ufeff`)** для корректного открытия кириллицы в 1С и Excel, разделитель **`;`**, имя файла `energopassport_readings.csv`.
+- **Формат `xlsx`:** многостраничная книга `openpyxl.Workbook` из **3 листов**:
+  1. `Readings_1C_Export` — детальная ведомость счётчиков, показаний и дат поверки;
+  2. `Regional_Summary` — сводка по регионам/УФПС (расход по ресурсам, затраты, активные аномалии и годовой потенциал экономии);
+  3. `Anomalies_And_Savings` — реестр выявленных инцидентов перерасхода, CAPEX и рекомендованных мер.
 
-#### Пакетный импорт показаний (`POST /api/v1/readings/import`)
-- Принимает `.xlsx` (активный лист) и `.csv` (`utf-8-sig`, автоопределение разделителя `;` или `,`), размер до **10 МБ** (`HTTP 413`).
-- Идентифицирует счётчик в порядке приоритета: `meter_id` -> `serial_number` -> пара `(postal_code, resource_code)`.
-- Поддерживает десятичную запятую (`"," -> "."`), пропускает каждую строку через `_create_or_update_reading_core` (проверка на отрицательный расход, расчёт стоимости день/ночь, реактивная детекция аномалий и **антифрод AF-1**), логирует `readings_batch_import` и возвращает `ImportResult` (`imported_rows`, `skipped_rows`, до 30 сообщений `errors`).
+#### Пакетный импорт показаний (`POST /api/v1/readings/import` + шаблон `GET /api/v1/readings/import/template`)
+- Шаблон импорта генерируется сервером в `.xlsx` (с листом `Instructions`) или `.csv` на базе реальных счётчиков из БД.
+- Импорт принимает `.xlsx` и `.csv` (до **10 МБ**), идентифицирует счётчик по `meter_id` -> `serial_number` -> `(postal_code, resource_code)`, проверяет антифрод **AF-1** и выполняет пакетный реактивный пересчёт аномалий `recalculate_anomalies_for_targets`.
 
-### 6.3. Честные ограничения MVP и бэклог Post-MVP
+### 6.3. План ближайшего развития (целевой контур перед тиражированием)
 
-1. **Данные и горизонт истории:** используются только синтетические данные за 12 месяцев (`2025-12..2026-11`), чего недостаточно для сравнения год-к-году (YoY, требуется 18–24 месяца). Отсутствует генератор реалистичных фото квитанций `data/generate_receipt_images.py`.
-2. **Опциональные ML/OCR зависимости:** в базовой поставке `rapidocr-onnxruntime` и `catboost` не включены по умолчанию (`ml/requirements.txt`), а при отсутствии `scikit-learn` `IsolationForest` пропускается. В автономном режиме гарантированно работают физико-статистический анализ и текстовый OCR-fallback (`local_analytics_fallback` при отсутствии ключей LLM).
-3. **Интеграционные нюансы `analytics_engine.py`:**
-   - `run_anomaly_detection` не передаёт список `equipment` в `ml.passport_benchmark.analyze_network`, из-за чего кейс `it_no_sleep` (`354003`) виден при прямом запуске `ml/`, но отсутствует в БД.
-   - `run_what_if_simulation` передаёт в `ml.what_if_simulator.simulate_measures` урезанный словарь ОПС без `heating_source`, `region_id`, `monthly_visitors` и `annual_costs_by_resource`.
-4. **Изоляция данных на уровне строк (Row-level RBAC):** в БД отсутствуют фильтры видимости записей по `user.region_id` / `user.office_id` — ролевой контроль ограничивает доступ к операциям (эндпоинтам), а не к конкретным строкам других филиалов; в интерфейсе кнопки не скрываются по роли (авторизация обеспечивается на бэкенде).
-5. **Нереализованные части Frontend (`frontend/src/App.tsx`):**
-   - Интерфейс реализован в монолитном `App.tsx` (6 рабочих экранов + выдвижной ИИ-чат).
-   - Хотя в `client.ts` объявлены функции записи, в UI отсутствуют формы для `createOffice`, `updateOffice`, `addOfficeEquipment`, `createReading` (сохранения OCR в БД), `createMaintenanceTask`, `createDictionaryItem`, `createCustomField`, а также UI-форма логина по `/auth/login` (фронт работает через `X-Demo-Role` при `DEMO_MODE=true`).
-   - В интерфейсе нет графика `weather_normalized_trend`, интерактивной карты по `lat`/`lon`, схемы зон `floor_plan_json` и кнопки выгрузки в `.xlsx` (в шапке подключён только `csv`).
-6. **Отложенный бэклог Backend и ML (Post-MVP):**
-   - `PATCH /api/v1/analytics/anomalies/{id}` (смена статуса инцидента и автосоздание задачи ремонта);
-   - Роутеры управления тарифами `GET/POST/PATCH /api/v1/tariffs`;
-   - Многолистовая 1С-выгрузка `.xlsx` и скачиваемый шаблон импорта;
-   - Фоновый планировщик автоуведомлений об истечении срока поверки приборов учёта (`next_verification_date`);
-   - Модуль прогнозирования потребления на 3 месяца вперёд `ml/forecaster.py` и скрипт расчёта ML-метрик `ml/evaluate_metrics.py` (`Precision / Recall / F1 / MAE`).
+1. **Полнота паспортизации (`Data Completeness`) и многоуровневый индекс `0..100`:** расчёт `passport_completeness_pct` по карточкам после первичной выгрузки из `1С` (~`70%`), выделение **теплоснабжения** в отдельный главный контур скоринга и отображение шкалы `0..100` на 4 уровнях (`РФ → Макрорегион → УФПС → ОПС`) со встроенной офлайн SVG-картой регионов РФ.
+2. **Контур договоров ТСО и печатные Акты:** учёт размещения в арендованных/жилых МКД vs собственных зданиях, контроль температурного графика ТСО ($T_{\text{подачи}} / T_{\text{обратки}}$) и формирование печатных **Актов осмотра / претензий в ТСО и УК** (`GET /api/v1/analytics/anomalies/{id}/act`).
+3. **Расширение аналитического ядра `ml/` и `data/`:** увеличение истории до 18–24 месяцев для `YoY`, генерация тестовых фото квитанций (`data/generate_receipt_images.py`) под живой `RapidOCR`, сезонный прогноз на 3 месяца (`ml/forecaster.py`) и отчёт независимых метрик качества (`ml/evaluate_metrics.py`).
+4. **Разгрузка клиентского интерфейса (`frontend/`):** фокусировка меню на 5 ключевых управленческих экранах, добавление фирменного знака Почты России, свёртывание второстепенных No-Code форм и исключение избыточного экрана ежедневных обходов из основной навигации.

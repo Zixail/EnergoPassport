@@ -19,7 +19,7 @@ from app.models import AuditLog
 from app.schemas import RoleCode, RoleInfo
 
 if TYPE_CHECKING:
-    from app.models import User
+    from app.models import PostOffice, User
 
 
 ROLE_DEFINITIONS: dict[RoleCode, RoleInfo] = {
@@ -39,7 +39,7 @@ ROLE_DEFINITIONS: dict[RoleCode, RoleInfo] = {
     ),
     "office_manager": RoleInfo(
         code="office_manager",
-        label="Руководитель отделения",
+        label="Руководитель АХО/АХД (куст ОПС)",
         permissions=[
             "offices:read",
             "offices:edit",
@@ -87,8 +87,10 @@ ROLE_DEFINITIONS: dict[RoleCode, RoleInfo] = {
             "maintenance:read",
             "maintenance:manage",
             "analytics:network",
+            "analytics:anomalies",
             "analytics:what_if",
             "dictionaries:read",
+            "tariffs:read",
             "ai:chat",
         ],
     ),
@@ -108,8 +110,10 @@ ROLE_DEFINITIONS: dict[RoleCode, RoleInfo] = {
             "maintenance:read",
             "maintenance:manage",
             "analytics:network",
+            "analytics:anomalies",
             "analytics:what_if",
             "dictionaries:manage",
+            "tariffs:manage",
             "custom_fields:manage",
             "audit:read",
             "ai:chat",
@@ -404,6 +408,45 @@ def require_roles(*allowed_roles: RoleCode) -> Callable[[ActorContext], ActorCon
         return actor
 
     return _checker
+
+
+def is_office_in_actor_scope(actor: ActorContext, office: PostOffice) -> bool:
+    if actor.role in ("admin", "maintenance_service"):
+        return True
+    if actor.role in ("office_manager", "regional_manager"):
+        if actor.region_id is not None:
+            return office.region_id == actor.region_id
+        if actor.office_id is not None:
+            return office.id == actor.office_id
+        return True
+    if actor.role == "office_staff":
+        if actor.office_id is not None:
+            return office.id == actor.office_id
+        if actor.region_id is not None:
+            return office.region_id == actor.region_id
+        return True
+    return True
+
+
+def assert_region_scope(actor: ActorContext, target_region_id: int | None) -> None:
+    if actor.role in ("admin", "maintenance_service"):
+        return
+    if actor.role in ("office_manager", "regional_manager", "office_staff"):
+        if actor.region_id is not None and target_region_id != actor.region_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Недостаточно прав для операций с объектами другого региона (УФПС).",
+            )
+
+
+def assert_office_scope(actor: ActorContext, office: PostOffice) -> None:
+    if actor.role in ("admin", "maintenance_service"):
+        return
+    if not is_office_in_actor_scope(actor, office):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Недостаточно прав для операций с объектом вне вашей зоны ответственности.",
+        )
 
 
 def write_audit_log(

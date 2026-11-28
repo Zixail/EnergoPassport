@@ -1,0 +1,324 @@
+from __future__ import annotations
+
+import io
+import os
+import sys
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+
+os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
+os.environ.setdefault("DEMO_MODE", "true")
+os.environ.setdefault("LLM_PROVIDER", "local_fallback")
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+REPO_ROOT = BACKEND_DIR.parent
+for p in (str(REPO_ROOT), str(BACKEND_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import app.main as main_mod  # noqa: E402
+from app.config import get_settings  # noqa: E402
+from app.database import get_db  # noqa: E402
+from app.models import Meter  # noqa: E402
+from app.rate_limit import rate_limiter  # noqa: E402
+
+
+@pytest.fixture()
+def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DEMO_MODE", "true")
+    monkeypatch.setenv("LLM_PROVIDER", "local_fallback")
+    get_settings.cache_clear()
+    rate_limiter.reset()
+
+    db_file = tmp_path / "export_verif.db"
+    test_engine = create_engine(
+        f"sqlite:///{db_file}",
+        connect_args={"check_same_thread": False},
+        future=True,
+    )
+    TestSession = sessionmaker(
+        bind=test_engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
+
+    def _override_get_db():
+        db = TestSession()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    main_mod.app.dependency_overrides[get_db] = _override_get_db
+    monkeypatch.setattr(main_mod, "SessionLocal", TestSession)
+
+    with TestClient(main_mod.app) as client:
+        yield client, TestSession
+
+    main_mod.app.dependency_overrides.clear()
+    rate_limiter.reset()
+    get_settings.cache_clear()
+    test_engine.dispose()
+
+
+def test_multisheet_1c_xlsx_export_and_filters(isolated_env):
+    client, _ = isolated_env
+
+    r_xlsx = client.get(
+        "/api/v1/export/readings",
+        params={"format": "xlsx", "period_from": "2026-10", "period_to": "2026-11"},
+        headers={"X-Demo-Role": "regional_manager"},
+    )
+    assert r_xlsx.status_code == 200
+    assert "spreadsheetml.sheet" in r_xlsx.headers["content-type"]
+
+    wb = load_workbook(io.BytesIO(r_xlsx.content), data_only=True)
+    assert wb.sheetnames == [
+        "Readings_1C_Export",
+        "Regional_Summary",
+        "Anomalies_And_Savings",
+    ]
+
+    # Sheet 1: Detailed meter readings
+    ws_readings = wb["Readings_1C_Export"]
+    r_rows = list(ws_readings.iter_rows(values_only=True))
+    assert len(r_rows) >= 2
+    r_headers = list(r_rows[0])
+    assert "serial_number" in r_headers
+    assert "next_verification_date" in r_headers
+    period_idx = r_headers.index("period")
+    assert all("2026-10" <= str(row[period_idx]) <= "2026-11" for row in r_rows[1:])
+
+    # Sheet 2: Regional summary
+    ws_reg = wb["Regional_Summary"]
+    reg_rows = list(ws_reg.iter_rows(values_only=True))
+    assert len(reg_rows) >= 5  # header + >=4 regions
+    assert "region_code" in reg_rows[0]
+    assert "potential_saving_year_rub" in reg_rows[0]
+
+    # Sheet 3: Anomalies & savings
+    ws_anom = wb["Anomalies_And_Savings"]
+    anom_rows = list(ws_anom.iter_rows(values_only=True))
+    assert len(anom_rows) >= 2
+    assert "anomaly_code" in anom_rows[0]
+    assert "recommended_action_ru" in anom_rows[0]
+
+
+def test_import_template_download_xlsx_and_csv_roundtrip(isolated_env):
+    client, _ = isolated_env
+
+    # RBAC: office_staff cannot download import template
+    assert client.get(
+        "/api/v1/readings/import/template?format=xlsx",
+        headers={"X-Demo-Role": "office_staff"},
+    ).status_code == 403
+
+    # XLSX template has 2 sheets and can be directly re-imported
+    r_tpl_xlsx = client.get(
+        "/api/v1/readings/import/template?format=xlsx",
+        headers={"X-Demo-Role": "office_manager"},
+    )
+    assert r_tpl_xlsx.status_code == 200
+    assert "spreadsheetml.sheet" in r_tpl_xlsx.headers["content-type"]
+    wb = load_workbook(io.BytesIO(r_tpl_xlsx.content), data_only=True)
+    assert wb.sheetnames == ["Import_Template", "Instructions"]
+    tpl_rows = list(wb["Import_Template"].iter_rows(values_only=True))
+    assert len(tpl_rows) >= 2
+    assert "meter_id" in tpl_rows[0] and "reading_value" in tpl_rows[0]
+
+    # Round-trip import of the downloaded XLSX template succeeds cleanly
+    r_imp = client.post(
+        "/api/v1/readings/import",
+        headers={"X-Demo-Role": "office_manager"},
+        files={
+            "file": (
+                "template.xlsx",
+                r_tpl_xlsx.content,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert r_imp.status_code == 200
+    assert r_imp.json()["imported_rows"] >= 1
+    assert r_imp.json()["skipped_rows"] == 0
+
+    # CSV template
+    r_tpl_csv = client.get(
+        "/api/v1/readings/import/template?format=csv",
+        headers={"X-Demo-Role": "admin"},
+    )
+    assert r_tpl_csv.status_code == 200
+    assert r_tpl_csv.content.startswith(b"\xef\xbb\xbf")
+    assert "meter_id;serial_number;postal_code" in r_tpl_csv.content.decode("utf-8-sig")
+
+
+def test_meter_verification_autocontrol_generates_deduped_and_upgraded_reminders(isolated_env):
+    client, TestSession = isolated_env
+
+    # Set deterministic verification dates on two meters of the first office
+    with TestSession() as db:
+        meters = list(db.scalars(select(Meter).order_by(Meter.id.asc()).limit(2)).all())
+        assert len(meters) == 2
+        m_upcoming_id, m_overdue_id = meters[0].id, meters[1].id
+        office_id = meters[0].office_id
+        meters[0].next_verification_date = "2026-12-10"  # upcoming within 30d of 2026-11-25
+        meters[1].next_verification_date = "2026-11-01"  # overdue relative to 2026-11-25
+        db.commit()
+
+    # RBAC: office_staff -> 403
+    assert client.post(
+        "/api/v1/maintenance/check-verifications",
+        params={"reference_date": "2026-11-25", "days_ahead": 30, "office_id": office_id},
+        headers={"X-Demo-Role": "office_staff"},
+    ).status_code == 403
+
+    # 1. First run creates 2 reminders (1 planned, 1 overdue)
+    r1 = client.post(
+        "/api/v1/maintenance/check-verifications",
+        params={"reference_date": "2026-11-25", "days_ahead": 30, "office_id": office_id},
+        headers={"X-Demo-Role": "maintenance_service"},
+    )
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["expiring_meters_count"] >= 1
+    assert d1["overdue_meters_count"] >= 1
+    assert d1["created_tasks_count"] >= 2
+    by_mid = {t["custom_fields"].get("meter_id"): t for t in d1["tasks"]}
+    assert by_mid[m_upcoming_id]["status"] == "planned"
+    assert by_mid[m_overdue_id]["status"] == "overdue"
+
+    # 2. Second run on the same date is idempotent (0 duplicates created)
+    r2 = client.post(
+        "/api/v1/maintenance/check-verifications",
+        params={"reference_date": "2026-11-25", "days_ahead": 30, "office_id": office_id},
+        headers={"X-Demo-Role": "maintenance_service"},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["created_tasks_count"] == 0
+    assert r2.json()["updated_tasks_count"] == 0
+
+    # 3. Run after 2026-12-10 upgrades the upcoming reminder from planned -> overdue
+    r3 = client.post(
+        "/api/v1/maintenance/check-verifications",
+        params={"reference_date": "2026-12-20", "days_ahead": 30, "office_id": office_id},
+        headers={"X-Demo-Role": "admin"},
+    )
+    assert r3.status_code == 200
+    d3 = r3.json()
+    assert d3["created_tasks_count"] == 0
+    assert d3["updated_tasks_count"] >= 1
+    by_mid_3 = {t["custom_fields"].get("meter_id"): t for t in d3["tasks"]}
+    assert by_mid_3[m_upcoming_id]["status"] == "overdue"
+
+    # Audit log captures creation and overdue transition
+    logs = client.get("/api/v1/audit-logs", headers={"X-Demo-Role": "admin"}).json()
+    actions = {l["action"] for l in logs}
+    assert "verification_reminder_created" in actions
+    assert "verification_reminder_overdue" in actions
+
+
+def test_custom_fields_validation_all_types_and_entities_and_5_role_rbac(isolated_env):
+    client, _ = isolated_env
+    sfx = uuid4().hex[:5]
+
+    # Define custom fields across post_office, equipment, and maintenance_task
+    defs = [
+        ("post_office", f"cf_txt_{sfx}", "text"),
+        ("post_office", f"cf_num_{sfx}", "number"),
+        ("post_office", f"cf_dt_{sfx}", "date"),
+        ("post_office", f"cf_bool_{sfx}", "boolean"),
+        ("equipment", f"eq_num_{sfx}", "number"),
+        ("maintenance_task", f"mt_dt_{sfx}", "date"),
+    ]
+    for etype, fkey, ftype in defs:
+        r = client.post(
+            "/api/v1/custom-fields",
+            headers={"X-Demo-Role": "admin"},
+            json={
+                "entity_type": etype,
+                "field_key": fkey,
+                "field_label": f"Поле {fkey}",
+                "field_type": ftype,
+            },
+        )
+        assert r.status_code == 201
+
+    office = client.get("/api/v1/offices").json()[0]
+    oid = office["id"]
+
+    # Boundary type rejections on post_office (including bool-as-number and invalid calendar date 2026-02-30)
+    bad_payloads = [
+        {f"cf_txt_{sfx}": 123},
+        {f"cf_num_{sfx}": "not_a_number"},
+        {f"cf_num_{sfx}": True},
+        {f"cf_dt_{sfx}": "2026-02-30"},
+        {f"cf_dt_{sfx}": "31-12-2026"},
+        {f"cf_bool_{sfx}": "yes"},
+    ]
+    for cf_bad in bad_payloads:
+        r_bad = client.patch(
+            f"/api/v1/offices/{oid}",
+            headers={"X-Demo-Role": "admin"},
+            json={"custom_fields": cf_bad},
+        )
+        assert r_bad.status_code == 422, f"Expected 422 for {cf_bad}, got {r_bad.status_code}"
+
+    # Valid values including explicit null
+    r_ok = client.patch(
+        f"/api/v1/offices/{oid}",
+        headers={"X-Demo-Role": "admin"},
+        json={
+            "custom_fields": {
+                f"cf_txt_{sfx}": "строка",
+                f"cf_num_{sfx}": 42.5,
+                f"cf_dt_{sfx}": "2026-11-25",
+                f"cf_bool_{sfx}": True,
+            }
+        },
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["custom_fields"][f"cf_num_{sfx}"] == 42.5
+
+    # Equipment & maintenance_task custom_fields validation
+    assert client.post(
+        f"/api/v1/offices/{oid}/equipment",
+        headers={"X-Demo-Role": "admin"},
+        json={
+            "category": "lighting",
+            "name": "LED",
+            "quantity": 1,
+            "power_kw": 0.05,
+            "custom_fields": {f"eq_num_{sfx}": False},
+        },
+    ).status_code == 422
+
+    assert client.post(
+        "/api/v1/maintenance",
+        headers={"X-Demo-Role": "admin"},
+        json={
+            "office_id": oid,
+            "task_type": "maintenance",
+            "title": "Проверка",
+            "scheduled_date": "2026-12-01",
+            "custom_fields": {f"mt_dt_{sfx}": "2026-02-31"},
+        },
+    ).status_code == 422
+
+    # 5-role RBAC matrix verification for new endpoints
+    for role in ("office_staff", "office_manager", "maintenance_service", "regional_manager", "admin"):
+        r_cmp = client.get("/api/v1/analytics/period-comparison", headers={"X-Demo-Role": role})
+        assert r_cmp.status_code == 200
+        r_ver = client.post(
+            "/api/v1/maintenance/check-verifications",
+            params={"reference_date": "2026-11-25", "office_id": oid},
+            headers={"X-Demo-Role": role},
+        )
+        expected_ver = 403 if role == "office_staff" else 200
+        assert r_ver.status_code == expected_ver

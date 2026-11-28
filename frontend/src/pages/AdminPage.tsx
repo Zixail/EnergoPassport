@@ -1,11 +1,11 @@
-import { ShieldCheck } from 'lucide-react';
+import { AuditLogPanel } from '../components/admin/AuditLogPanel';
 import { CustomFieldForm } from '../components/admin/CustomFieldForm';
 import { DictionaryItemForm } from '../components/admin/DictionaryItemForm';
+import { TariffsPanel } from '../components/admin/TariffsPanel';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Badge } from '../components/ui/Badges';
-import { Card } from '../components/ui/Card';
-import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
-import { useAuditLogs, useDictionaries } from '../hooks/queries';
+import { ErrorState, Skeleton } from '../components/ui/States';
+import { useAuditLogs, useDictionaries, useTariffs } from '../hooks/queries';
 import { errorMessage } from '../lib/errors';
 import { CUSTOM_FIELD_ENTITY_LABELS, CUSTOM_FIELD_TYPE_LABELS, labelOf } from '../lib/labels';
 import { useRole } from '../lib/role';
@@ -20,13 +20,19 @@ const DICT_GROUP_LABELS: Record<string, string> = {
 export function AdminPage() {
   const { can } = useRole();
   const dictionaries = useDictionaries();
-  const audit = useAuditLogs();
+  const audit = useAuditLogs(can('audit:read'));
+  const tariffs = useTariffs(can('tariff:read'));
   const dicts = dictionaries.data;
   const canManage = can('dictionary:manage');
 
   const refresh = () => {
     void dictionaries.refetch();
-    void audit.refetch();
+    if (can('audit:read')) {
+      void audit.refetch();
+    }
+    if (can('tariff:read')) {
+      void tariffs.refetch();
+    }
   };
 
   const itemsByGroup = new Map<string, string[]>();
@@ -50,11 +56,18 @@ export function AdminPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card>
-          <h2 className="text-base font-semibold">
-            Конструктор справочников и No-Code полей (без программиста)
-          </h2>
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
+        <TariffsPanel />
+        <AuditLogPanel />
+      </div>
+
+      {/* Конструкторы нужны редко, поэтому свёрнуты и не отвлекают от тарифов и журнала */}
+      <details className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <summary className="cursor-pointer text-sm font-semibold text-post-navy">
+          Дополнительно: справочники и пользовательские поля
+        </summary>
+        <div className="mt-4">
+          <h2 className="text-base font-semibold">Новые значения и поля без программиста</h2>
           <p className="mt-1 text-xs text-slate-500">
             Виды ресурсов ({dicts?.resource_types.length ?? 0}), элементы справочников (
             {dicts?.items.length ?? 0}) и кастомные атрибуты ({dicts?.custom_fields.length ?? 0})
@@ -129,49 +142,8 @@ export function AdminPage() {
               </div>
             ))}
           </div>
-        </Card>
-
-        <Card>
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-post-blue" />
-            <h2 className="text-base font-semibold">Журнал аудита ИБ</h2>
-          </div>
-          <p className="mt-1 text-xs text-slate-500">
-            Неизменяемый след действий операторов, правок паспортов и справочников
-          </p>
-
-          {audit.isError && (
-            <div className="mt-3 rounded-xl border border-blue-200 bg-post-light p-3 text-xs text-post-navy">
-              {errorMessage(
-                audit.error,
-                'Журнал аудита доступен ролям «Администратор» и «Служба эксплуатации / СБ / ИТ».',
-              )}{' '}
-              Переключите роль в шапке, чтобы увидеть журнал.
-            </div>
-          )}
-
-          {audit.isLoading && <Skeleton className="mt-3 h-32" />}
-
-          <div className="mt-3 max-h-[560px] space-y-2 overflow-y-auto">
-            {(audit.data ?? []).map((log) => (
-              <div key={log.id} className="rounded-lg border border-slate-200 bg-post-surface p-2.5 text-xs">
-                <div className="flex justify-between gap-2 font-medium">
-                  <span>
-                    {log.action} → {log.entity_type} {log.entity_id ? `#${log.entity_id}` : ''}
-                  </span>
-                  <span className="text-slate-500">{log.user_role}</span>
-                </div>
-                <div className="mt-0.5 text-[11px] text-slate-500">
-                  {new Date(log.timestamp).toLocaleString('ru-RU')} • {log.username}
-                </div>
-              </div>
-            ))}
-            {audit.isSuccess && (audit.data ?? []).length === 0 && (
-              <EmptyState title="Записей в журнале аудита пока нет" />
-            )}
-          </div>
-        </Card>
-      </div>
+        </div>
+      </details>
     </div>
   );
 }

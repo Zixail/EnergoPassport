@@ -5,6 +5,12 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   addOfficeEquipment,
+  checkVerifications,
+  createTariff,
+  getPeriodComparison,
+  getTariffs,
+  updateAnomalyStatus,
+  updateTariff,
   createCustomField,
   createDictionaryItem,
   createMaintenanceTask,
@@ -29,6 +35,10 @@ import {
 } from '../api/client';
 import type {
   AnomaliesFilterParams,
+  AnomalyStatusUpdate,
+  PeriodComparisonParams,
+  TariffCreate,
+  TariffUpdate,
   CustomFieldDefCreate,
   DictionaryItemCreate,
   EquipmentCreate,
@@ -56,6 +66,8 @@ export const queryKeys = {
   tasks: ['tasks'] as const,
   dictionaries: ['dictionaries'] as const,
   auditLogs: ['audit-logs'] as const,
+  tariffs: ['tariffs'] as const,
+  periods: ['period-comparison'] as const,
 };
 
 /* ================= Чтение ================= */
@@ -133,11 +145,25 @@ export function useDictionaries() {
 }
 
 /** Журнал аудита доступен не всем ролям — ошибку 403 показываем без повторов. */
-export function useAuditLogs() {
+export function useAuditLogs(enabled = true) {
   return useQuery({
     queryKey: queryKeys.auditLogs,
     queryFn: getAuditLogs,
+    enabled,
     retry: false,
+  });
+}
+
+/** Тарифы видят не все роли, поэтому 403 не повторяем. */
+export function useTariffs(enabled = true) {
+  return useQuery({ queryKey: queryKeys.tariffs, queryFn: getTariffs, enabled, retry: false });
+}
+
+export function usePeriodComparison(params: PeriodComparisonParams) {
+  return useQuery({
+    queryKey: [...queryKeys.periods, params],
+    queryFn: () => getPeriodComparison(params),
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -149,8 +175,17 @@ export function useUpdateTask() {
     mutationFn: ({ taskId, payload }: { taskId: number; payload: MaintenanceTaskUpdate }) =>
       updateMaintenanceTask(taskId, payload),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.overview });
+      // Быстрое закрытие ремонта может создать антифрод-инцидент, поэтому обновляем и аномалии
+      for (const queryKey of [
+        queryKeys.tasks,
+        queryKeys.overview,
+        queryKeys.anomalies,
+        queryKeys.offices,
+        queryKeys.office,
+        queryKeys.auditLogs,
+      ]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }
@@ -195,6 +230,7 @@ export function useCreateReading() {
         queryKeys.benchmark,
         queryKeys.anomalies,
         queryKeys.overview,
+        queryKeys.auditLogs,
       ),
   });
 }
@@ -252,4 +288,47 @@ export function useCreateCustomField() {
 
 export function useWhatIf() {
   return useMutation({ mutationFn: (payload: WhatIfRequest) => runWhatIfSimulation(payload) });
+}
+
+/** Смена статуса аномалии может создать задачу в журнале и меняет сводку. */
+export function useUpdateAnomaly() {
+  const invalidate = useInvalidateAfterWrite();
+  return useMutation({
+    mutationFn: ({ anomalyId, payload }: { anomalyId: number; payload: AnomalyStatusUpdate }) =>
+      updateAnomalyStatus(anomalyId, payload),
+    onSuccess: () =>
+      invalidate(
+        queryKeys.anomalies,
+        queryKeys.overview,
+        queryKeys.offices,
+        queryKeys.office,
+        queryKeys.tasks,
+        queryKeys.auditLogs,
+      ),
+  });
+}
+
+export function useCheckVerifications() {
+  const invalidate = useInvalidateAfterWrite();
+  return useMutation({
+    mutationFn: (daysAhead: number) => checkVerifications(daysAhead),
+    onSuccess: () => invalidate(queryKeys.tasks, queryKeys.overview, queryKeys.auditLogs),
+  });
+}
+
+export function useCreateTariff() {
+  const invalidate = useInvalidateAfterWrite();
+  return useMutation({
+    mutationFn: (payload: TariffCreate) => createTariff(payload),
+    onSuccess: () => invalidate(queryKeys.tariffs, queryKeys.auditLogs),
+  });
+}
+
+export function useUpdateTariff() {
+  const invalidate = useInvalidateAfterWrite();
+  return useMutation({
+    mutationFn: ({ tariffId, payload }: { tariffId: number; payload: TariffUpdate }) =>
+      updateTariff(tariffId, payload),
+    onSuccess: () => invalidate(queryKeys.tariffs, queryKeys.auditLogs),
+  });
 }
