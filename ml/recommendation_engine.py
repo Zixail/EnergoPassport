@@ -4,6 +4,7 @@ from ml.measure_catalog import CATALOG
 from ml.economic_estimation import estimate, equipment_savings, number
 from ml.feature_engineering import build_features
 from ml.statistical_detector import detect_statistical_anomalies
+from ml.economic_data import prepare_economic_data, annual_baseline, tariff_for_period
 
 
 def _applicability(kind, office, equipment, resources, evidence):
@@ -36,6 +37,7 @@ def generate_recommendations(dataset, *, feature_result=None, statistical_predic
     capex, opex, optional night_tariff and night_share. Each is an assumption.
     """
     cfg=config or {}; scenarios=cfg.get('scenarios',{})
+    economic=prepare_economic_data(dataset)
     features=feature_result if feature_result is not None else build_features(dataset)
     stats=statistical_predictions if statistical_predictions is not None else detect_statistical_anomalies(features)
     ifs=if_predictions or []
@@ -45,8 +47,23 @@ def generate_recommendations(dataset, *, feature_result=None, statistical_predic
     for p in stats: predictions[(p.get('office_id'),p.get('resource_code'))].append(p)
     for p in ifs: if_index[(p.get('office_id'),p.get('resource_code'))].append(p)
     output=[]
+    quality_errors=defaultdict(set)
+    for issue in economic['quality']['issues']:
+        if issue.get('severity')=='ERROR' and issue.get('office_id') is not None:
+            quality_errors[(issue['office_id'],issue.get('resource_code'))].add(issue['issue_code'])
+    for (oid,resource),issues in sorted(quality_errors.items(),key=lambda item:str(item[0])):
+        output.append({'recommendation_id':f'{oid}:DATA:{resource}', 'office_id':oid,'measure_code':'data_quality_check',
+            'catalog_id':None,'recommendation_type':'diagnostic','title':'Проверка качества исходных данных',
+            'description':'Обнаружены критические ошибки данных; проверьте исходные показания или паспорт.',
+            'target_resources':[resource] if resource else [],'applicability_status':'requires_verification',
+            'evidence':[{'source':'data_quality','issue_codes':sorted(issues)}], 'assumptions':[],
+            'required_checks':['Исправить ошибки и повторить расчёт.'],'data_quality_status':'critical',
+            'estimated_savings':None,'estimated_annual_savings_rub':None,'estimated_annual_net_savings_rub':None,
+            'estimated_capex_rub':None,'payback_months':None,'payback_status':'not_applicable','priority':None,
+            'limitations':['Ошибка качества не является энергетической неисправностью.']})
     for office in sorted(dataset.get('post_offices',[]), key=lambda x:str(x.get('id'))):
         oid=office['id']
+        baseline=annual_baseline(economic,oid,'electricity',as_of_period=cfg.get('as_of_period')) if economic['last_period'] or cfg.get('as_of_period') else None
         for rid,(code,title,typ,targets,kind) in CATALOG.items():
             relevant=[p for resource in targets for p in predictions[(oid,resource)] if p.get('prediction_available') and p.get('status') in ('anomaly','suspicious')]
             if kind in ('water','electricity') and not relevant: continue
@@ -66,7 +83,22 @@ def generate_recommendations(dataset, *, feature_result=None, statistical_predic
                     fields=('quantity','old_power_kw','new_power_kw','annual_hours')
                     if not all(number(params.get(k)) for k in fields): continue
                     physical=equipment_savings(*(params[k] for k in fields))
-                    result=estimate(physical,params.get('tariff'),capex=params.get('capex'),opex=params.get('opex'),night_tariff=params.get('night_tariff'),night_share=params.get('night_share'))
+                    selected=tariff_for_period(economic,oid,'electricity',baseline['baseline_period']['end']) if baseline else {'tariff_status':'missing','tariff_source':None,'tariff_period':None}
+                    user_tariff=params.get('tariff') is not None
+                    price=params.get('tariff') if user_tariff else selected.get('day_price')
+                    night=params.get('night_tariff') if user_tariff else selected.get('night_price')
+                    result=estimate(physical,price,capex=params.get('capex'),opex=params.get('opex'),night_tariff=night,night_share=params.get('night_share'))
+                    result.update({'tariff_source':'user_scenario' if user_tariff else selected.get('tariff_source'),
+                        'tariff_status':'available' if user_tariff else selected['tariff_status'],
+                        'tariff_period':None if user_tariff else selected['tariff_period'],
+                        'tariff_assumptions':['Выбранный тариф сохраняется в будущем периоде.'],
+                        'baseline_period':baseline['baseline_period'] if baseline else None,
+                        'baseline_consumption':baseline['baseline_consumption'] if baseline else None,
+                        'baseline_completeness':baseline['baseline_completeness'] if baseline else 'unavailable',
+                        'data_quality_status':baseline['data_quality_status'] if baseline else 'unavailable',
+                        'estimation_status':'independent_engineering_scenario',
+                        'assumptions':['Параметры оборудования и часы заданы пользователем; история не подтверждает сценарий.'],
+                        'limitations':['Без известной доли ночной экономии двухзонная денежная оценка недоступна.']})
                     result['unit']='kWh/year'; scenario_results[name]=result
                 if scenario_results: assumed=['Сценарные параметры оборудования, часов, цены и затрат предоставлены пользователем; требуется проверка.', 'Сохранение выбранного тарифа на будущий год — допущение.']
             base=scenario_results.get('base',{})
@@ -74,7 +106,7 @@ def generate_recommendations(dataset, *, feature_result=None, statistical_predic
             output.append({'recommendation_id':f'{oid}:{rid}','office_id':oid,'measure_code':code,'catalog_id':rid,
                 'recommendation_type':typ,'title':title,'description':f'{title}. Проверьте применимость и исходные данные; статистическое отклонение не доказывает неисправность.',
                 'target_resources':targets,'applicability_status':status,'evidence':ev,'assumptions':assumed,'required_checks':checks,
-                'data_quality_status':'insufficient_data' if status=='insufficient_data' else 'verification_required',
+                'data_quality_status':baseline['data_quality_status'] if baseline and 'electricity' in targets else 'verification_required',
                 'estimated_savings':scenario_results or None,'estimated_annual_savings_rub':base.get('annual_gross_savings_rub'),
                 'estimated_annual_net_savings_rub':base.get('annual_net_savings_rub'),'estimated_capex_rub':base.get('capex_rub'),
                 'payback_months':base.get('payback_months'),'payback_status':base.get('payback_status','not_applicable' if typ=='diagnostic' else 'insufficient_data'),
@@ -82,7 +114,7 @@ def generate_recommendations(dataset, *, feature_result=None, statistical_predic
     # Separate ordinals per recommendation type; no false common score.
     for typ in ('diagnostic','operational','investment'):
         rows=[r for r in output if r['recommendation_type']==typ]
-        rows.sort(key=lambda r:(r['applicability_status']!='applicable',r['applicability_status']=='insufficient_data',
+        rows.sort(key=lambda r:(r['data_quality_status']!='critical',r['applicability_status']!='applicable',r['applicability_status']=='insufficient_data',
             r['payback_months'] is None,r['payback_months'] if r['payback_months'] is not None else 0,r['recommendation_id']))
         for i,r in enumerate(rows,1): r['priority']={'group':typ,'rank':i}
     return sorted(output,key=lambda r:(r['recommendation_type'],r['priority']['rank']))

@@ -21,6 +21,8 @@ def estimate(physical, tariff=None, *, capex=None, opex=None, night_tariff=None,
     if any(v is not None and v < 0 for v in (tariff, capex, night_tariff)): raise ValueError('negative price or capex')
     if night_share is not None and not 0 <= night_share <= 1: raise ValueError('invalid night share')
     effective = tariff
+    if night_tariff is not None and night_share is None:
+        effective = None
     if night_share is not None:
         effective = (tariff * (1-night_share) + night_tariff * night_share) if tariff is not None and night_tariff is not None else None
     gross = physical * effective if physical is not None and effective is not None else None
