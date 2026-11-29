@@ -163,7 +163,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
         ))}
       </div>
 
-      <div className="min-h-[480px]">
+      <div>
       {tab === 'building' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2 md:gap-0 md:divide-x md:divide-post-border">
