@@ -48,7 +48,7 @@ export function ExportPanel() {
       .map((p) => ({ value: p, label: formatPeriod(p) }));
   }, [readings.data]);
 
-  const download = (format: 'xlsx' | 'csv') => {
+  const download = (format: 'xlsx' | 'csv' | 'xml') => {
     downloadReadingsExport({
       format,
       region_id: regionId ? Number(regionId) : undefined,
@@ -64,7 +64,7 @@ export function ExportPanel() {
         <h2 className="text-base font-semibold">Выгрузка для 1С</h2>
       </div>
       <p className="mt-1 text-xs text-slate-500">
-        В Excel три листа: показания, сводка по регионам и аномалии с эффектом.
+        Пакет XML (EnterpriseData 1.16), Excel из трёх листов или CSV с кодами ОКЕИ, тарифами и договорами РСО/ТСО.
       </p>
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="sm:col-span-2">
@@ -95,7 +95,10 @@ export function ExportPanel() {
         </Field>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button size="sm" disabled={!allowed || wrongRange} onClick={() => download('xlsx')}>
+        <Button size="sm" disabled={!allowed || wrongRange} onClick={() => download('xml')}>
+          XML (1С EnterpriseData)
+        </Button>
+        <Button variant="secondary" size="sm" disabled={!allowed || wrongRange} onClick={() => download('xlsx')}>
           Скачать Excel
         </Button>
         <Button variant="secondary" size="sm" disabled={!allowed || wrongRange} onClick={() => download('csv')}>

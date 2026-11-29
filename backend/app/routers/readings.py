@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import calendar
 import csv
+from datetime import date, datetime, timezone
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
 import importlib.util
@@ -8,6 +10,8 @@ import io
 import re
 from statistics import median
 from typing import Any, Literal
+import uuid
+import xml.etree.ElementTree as ET
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
@@ -435,6 +439,441 @@ def create_reading(
     return _reading_to_out(record, res_by_id)
 
 
+_ENTERPRISE_DATA_NS = "http://v8.1c.ru/edi/edi_stnd/EnterpriseData/1.16"
+_ENTERPRISE_DATA_UUID_NS = uuid.UUID("7a4319b0-2c11-4d8e-9b1f-1c830090e51c")
+
+# Классификатор ОКЕИ и номенклатура услуг для обмена с 1С:Предприятие 8.3 (ERP / БП / УН)
+OKEI_RESOURCE_META: dict[str, tuple[str, str, str]] = {
+    "electricity": ("245", "кВт·ч", "Электроэнергия"),
+    "heat": ("233", "Гкал", "Тепловая энергия (отопление)"),
+    "cold_water": ("113", "м3", "Холодное водоснабжение (ХВС)"),
+    "hot_water": ("113", "м3", "Горячее водоснабжение (ГВС)"),
+    "gas": ("113", "м3", "Природный газ (газоснабжение)"),
+}
+
+_RU_MONTHS_TO_NUM: dict[str, str] = {
+    "январ": "01",
+    "феврал": "02",
+    "март": "03",
+    "апрел": "04",
+    "ма": "05",
+    "июн": "06",
+    "июл": "07",
+    "август": "08",
+    "сентябр": "09",
+    "октябр": "10",
+    "ноябр": "11",
+    "декабр": "12",
+}
+
+_HEADER_ALIASES_1C: dict[str, str] = {
+    "meter_id": "meter_id",
+    "id счетчика": "meter_id",
+    "ид счетчика": "meter_id",
+    "ид прибора": "meter_id",
+    "id прибора учета": "meter_id",
+    "id пу": "meter_id",
+    "serial_number": "serial_number",
+    "серийный номер": "serial_number",
+    "серийный номер пу": "serial_number",
+    "заводской номер": "serial_number",
+    "заводской номер пу": "serial_number",
+    "номер пу": "serial_number",
+    "номер прибора учета": "serial_number",
+    "прибор учета": "serial_number",
+    "счетчик": "serial_number",
+    "номер счетчика": "serial_number",
+    "postal_code": "postal_code",
+    "индекс": "postal_code",
+    "индекс опс": "postal_code",
+    "почтовый индекс": "postal_code",
+    "код опс": "postal_code",
+    "код подразделения": "postal_code",
+    "подразделение": "postal_code",
+    "опс": "postal_code",
+    "отделение": "postal_code",
+    "resource_code": "resource_code",
+    "ресурс": "resource_code",
+    "вид ресурса": "resource_code",
+    "код ресурса": "resource_code",
+    "коммунальный ресурс": "resource_code",
+    "вид коммунального ресурса": "resource_code",
+    "номенклатура": "resource_code",
+    "услуга": "resource_code",
+    "okei_code": "okei_code",
+    "код океи": "okei_code",
+    "океи": "okei_code",
+    "period": "period",
+    "период": "period",
+    "расчетный период": "period",
+    "месяц": "period",
+    "period_end_date": "period_end_date",
+    "дата": "period_end_date",
+    "дата документа": "period_end_date",
+    "дата показания": "period_end_date",
+    "reading_value": "reading_value",
+    "показание": "reading_value",
+    "показания": "reading_value",
+    "текущее показание": "reading_value",
+    "конечное показание": "reading_value",
+    "показание пу": "reading_value",
+    "показание на конец периода": "reading_value",
+    "night_share_pct": "night_share_pct",
+    "доля ночи": "night_share_pct",
+    "доля ночного потребления": "night_share_pct",
+    "доля ночного расхода": "night_share_pct",
+    "ночной расход": "night_share_pct",
+    "outdoor_temp_c": "outdoor_temp_c",
+    "температура наружного воздуха": "outdoor_temp_c",
+    "температура улицы": "outdoor_temp_c",
+    "т наруж": "outdoor_temp_c",
+    "indoor_temp_c": "indoor_temp_c",
+    "температура в помещении": "indoor_temp_c",
+    "температура зала": "indoor_temp_c",
+    "т внутр": "indoor_temp_c",
+    "supply_temp_c": "supply_temp_c",
+    "температура подачи": "supply_temp_c",
+    "т подачи": "supply_temp_c",
+    "т1": "supply_temp_c",
+    "return_temp_c": "return_temp_c",
+    "температура обратки": "return_temp_c",
+    "т обратки": "return_temp_c",
+    "т2": "return_temp_c",
+    "is_meter_replacement": "is_meter_replacement",
+    "замена счетчика": "is_meter_replacement",
+    "замена пу": "is_meter_replacement",
+    "признак замены": "is_meter_replacement",
+}
+
+_KNOWN_CANONICAL_HEADERS = frozenset(_HEADER_ALIASES_1C.values())
+
+
+def _canonical_1c_header(raw_header: Any) -> str:
+    cleaned = str(raw_header or "").strip().lower().replace("ё", "е")
+    cleaned = re.sub(r"[,%°()\[\]\"'«»]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return _HEADER_ALIASES_1C.get(cleaned, cleaned)
+
+
+def _decode_1c_csv_bytes(raw_bytes: bytes) -> str:
+    """Читает CSV из 1С и Excel: UTF-16 BOM, UTF-8/UTF-8-SIG или штатный Windows-1251 (ANSI 1С)."""
+    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw_bytes.decode("utf-16", errors="replace")
+    try:
+        return raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw_bytes.decode("cp1251", errors="replace")
+
+
+def _parse_1c_float(raw_val: Any) -> float:
+    if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+        return float(raw_val)
+    txt = str(raw_val if raw_val is not None else "").strip()
+    if not txt:
+        raise ValueError("Пустое числовое значение.")
+    # Удаляем неразрывные и обычные пробелы разрядов из выгрузки 1С ("21 500,45" / "21\xa0500,45")
+    txt = re.sub(r"[\s\u00a0\u202f]+", "", txt).replace(",", ".")
+    if txt.startswith("'") and len(txt) > 1:
+        txt = txt[1:]
+    return float(txt)
+
+
+def _normalize_1c_period(raw_val: Any) -> str:
+    """Приводит период/дату из 1С или Excel (YYYY-MM, DD.MM.YYYY, datetime, Месяц YYYY) к YYYY-MM."""
+    if isinstance(raw_val, (datetime, date)):
+        return f"{raw_val.year:04d}-{raw_val.month:02d}"
+    txt = str(raw_val or "").strip()
+    if txt.startswith("'"):
+        txt = txt[1:].strip()
+    if not txt:
+        return ""
+    # YYYY-MM или YYYY-MM-DD (включая ISO datetime 1С 2026-11-30T23:59:59)
+    m_iso = re.match(r"^(\d{4})[-/.](0?[1-9]|1[0-2])(?:[-/.]\d{1,2})?(?:[T\s].*)?$", txt)
+    if m_iso:
+        return f"{int(m_iso.group(1)):04d}-{int(m_iso.group(2)):02d}"
+    # DD.MM.YYYY (штатный формат даты в 1С: "30.11.2026" или "01.11.2026 0:00:00")
+    m_ru_date = re.match(r"^(\d{1,2})\.(0?[1-9]|1[0-2])\.(\d{4})(?:[T\s].*)?$", txt)
+    if m_ru_date:
+        return f"{int(m_ru_date.group(3)):04d}-{int(m_ru_date.group(2)):02d}"
+    # MM.YYYY ("11.2026")
+    m_my = re.match(r"^(0?[1-9]|1[0-2])[./-](\d{4})$", txt)
+    if m_my:
+        return f"{int(m_my.group(2)):04d}-{int(m_my.group(1)):02d}"
+    # Текстовый период 1С ("Ноябрь 2026 г.")
+    low = txt.lower().replace("ё", "е")
+    y_match = re.search(r"\b(20\d{2})\b", low)
+    if y_match:
+        for stem, m_num in _RU_MONTHS_TO_NUM.items():
+            if stem in low:
+                return f"{y_match.group(1)}-{m_num}"
+    return txt
+
+
+def _normalize_postal_code_1c(raw_val: Any) -> str:
+    if raw_val is None:
+        return ""
+    if isinstance(raw_val, int) and not isinstance(raw_val, bool):
+        return str(raw_val).zfill(6) if 0 < raw_val < 1_000_000 else str(raw_val)
+    if isinstance(raw_val, float) and raw_val.is_integer():
+        ival = int(raw_val)
+        return str(ival).zfill(6) if 0 < ival < 1_000_000 else str(ival)
+    txt = str(raw_val).strip()
+    if txt.endswith(".0") and txt[:-2].isdigit():
+        txt = txt[:-2]
+    m6 = re.search(r"\b(\d{6})\b", txt)
+    return m6.group(1) if m6 else txt
+
+
+def _normalize_resource_code_1c(raw_res: Any, raw_okei: Any = None) -> str:
+    txt = str(raw_res or "").strip().lower().replace("ё", "е")
+    if txt in ("electricity", "heat", "cold_water", "hot_water", "gas"):
+        return txt
+    if any(k in txt for k in ("электр", "ээ", "освещ", "квт")):
+        return "electricity"
+    if any(k in txt for k in ("тепл", "отопл", "гкал", "тэ")):
+        return "heat"
+    if any(k in txt for k in ("горяч", "гвс")):
+        return "hot_water"
+    if any(k in txt for k in ("холод", "хвс", "водоснаб", "вода")):
+        return "cold_water"
+    if "газ" in txt:
+        return "gas"
+    okei = str(raw_okei or "").strip()
+    if okei.endswith(".0"):
+        okei = okei[:-2]
+    if okei == "245":
+        return "electricity"
+    if okei == "233":
+        return "heat"
+    if okei == "113":
+        return "cold_water"
+    return txt or "electricity"
+
+
+def _parse_bool_1c(raw_val: Any) -> bool:
+    if isinstance(raw_val, bool):
+        return raw_val
+    txt = str(raw_val or "").strip().lower()
+    return txt in ("1", "true", "да", "истина", "yes")
+
+
+def _extract_tabular_rows_1c(raw_rows: list[list[Any]]) -> list[tuple[int, dict[str, Any]]]:
+    """Находит строку шапки (поддерживая отчёты 1С с заголовком над таблицей) и возвращает (row_num, dict)."""
+    if not raw_rows:
+        return []
+    header_idx = 0
+    for idx in range(min(len(raw_rows), 12)):
+        cand = [_canonical_1c_header(c) for c in raw_rows[idx]]
+        matched = sum(1 for c in cand if c in _KNOWN_CANONICAL_HEADERS)
+        if matched >= 2 and ("reading_value" in cand or "period" in cand or "period_end_date" in cand):
+            header_idx = idx
+            break
+    headers = [_canonical_1c_header(c) for c in raw_rows[header_idx]]
+    parsed: list[tuple[int, dict[str, Any]]] = []
+    for offset, row in enumerate(raw_rows[header_idx + 1 :], start=header_idx + 2):
+        if not any(cell not in (None, "") and str(cell).strip() != "" for cell in row):
+            continue
+        rdict: dict[str, Any] = {}
+        for col_idx, h_key in enumerate(headers):
+            if not h_key:
+                continue
+            val = row[col_idx] if col_idx < len(row) else None
+            if h_key not in rdict or rdict[h_key] in (None, ""):
+                rdict[h_key] = val
+        parsed.append((offset, rdict))
+    return parsed
+
+
+def _strip_xml_ns(tag: str) -> str:
+    return tag.split("}", 1)[1] if "}" in tag else tag
+
+
+def _child_text(elem: ET.Element | None, *names: str) -> str | None:
+    if elem is None:
+        return None
+    wanted = set(names)
+    for ch in elem:
+        if _strip_xml_ns(ch.tag) in wanted and ch.text is not None:
+            val = ch.text.strip()
+            if val != "":
+                return val
+    return None
+
+
+def _find_child(elem: ET.Element | None, *names: str) -> ET.Element | None:
+    if elem is None:
+        return None
+    wanted = set(names)
+    for ch in elem:
+        if _strip_xml_ns(ch.tag) in wanted:
+            return ch
+    return None
+
+
+def _parse_1c_xml_rows(raw_bytes: bytes) -> list[tuple[int, dict[str, Any]]]:
+    """Безопасный разбор пакета 1С XML (EnterpriseData 1.x или плоского реестра) без DTD/XXE."""
+    head_lower = raw_bytes[:8192].lower()
+    if b"<!doctype" in head_lower or b"<!entity" in head_lower:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Запрещены конструкции DOCTYPE/ENTITY в загружаемом XML-файле.",
+        )
+    try:
+        xml_text = _decode_1c_csv_bytes(raw_bytes)
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Некорректный формат XML-файла 1С: {exc}",
+        ) from exc
+
+    parsed: list[tuple[int, dict[str, Any]]] = []
+    item_idx = 1
+
+    # Вариант 1: Пакет 1С EnterpriseData (<Message> -> <Body> -> <Документ....>)
+    body_el = _find_child(root, "Body", "Тело")
+    body = body_el if body_el is not None else root
+    docs = [
+        ch
+        for ch in body
+        if _strip_xml_ns(ch.tag).startswith(("Документ.", "DocumentObject."))
+    ]
+    if docs:
+        for doc in docs:
+            key_props = _find_child(doc, "КлючевыеСвойства", "KeyProperties")
+            doc_date = (
+                _child_text(key_props, "Дата", "Date")
+                or _child_text(doc, "Период", "Дата", "Date")
+                or ""
+            )
+            subdiv = _find_child(doc, "Подразделение", "Subdivision")
+            doc_postal = (
+                _child_text(subdiv, "Код", "Code", "ИндексОПС")
+                or _child_text(doc, "ИндексОПС", "КодПодразделения", "postal_code")
+                or ""
+            )
+            for section_name in ("Услуги", "Товары", "Показания", "Services", "Items"):
+                sec = _find_child(doc, section_name)
+                if sec is None:
+                    continue
+                for line_el in sec:
+                    if _strip_xml_ns(line_el.tag) not in ("Строка", "Row", "Item"):
+                        continue
+                    item_idx += 1
+                    nom_el = _find_child(line_el, "Номенклатура", "Item")
+                    nom_name = (
+                        _child_text(nom_el, "Наименование", "Description", "Код")
+                        or _child_text(line_el, "Номенклатура", "ВидРесурса", "resource_code")
+                        or ""
+                    )
+                    unit_el = _find_child(line_el, "ЕдиницаИзмерения", "Unit")
+                    okei_val = _child_text(unit_el, "КодОКЕИ", "Code", "OKEICode") or _child_text(
+                        line_el, "КодОКЕИ", "okei_code"
+                    )
+                    extra_props: dict[str, str] = {}
+                    extra_sec = _find_child(line_el, "ДополнительныеРеквизиты", "AdditionalProperties")
+                    if extra_sec is not None:
+                        for prop_el in extra_sec:
+                            p_name = _child_text(prop_el, "Свойство", "Имя", "Name")
+                            p_val = _child_text(prop_el, "Значение", "Value")
+                            if p_name and p_val is not None:
+                                extra_props[p_name.strip().lower()] = p_val
+
+                    rdict: dict[str, Any] = {
+                        "meter_id": extra_props.get("идприбора")
+                        or extra_props.get("meter_id")
+                        or _child_text(line_el, "ИдПрибора", "meter_id"),
+                        "serial_number": extra_props.get("серийныйномерпу")
+                        or extra_props.get("serial_number")
+                        or _child_text(line_el, "СерийныйНомерПУ", "ЗаводскойНомер", "serial_number"),
+                        "postal_code": extra_props.get("индексопс")
+                        or _child_text(line_el, "ИндексОПС", "postal_code")
+                        or doc_postal,
+                        "resource_code": extra_props.get("кодресурса")
+                        or _child_text(line_el, "КодРесурса", "resource_code")
+                        or nom_name,
+                        "okei_code": okei_val,
+                        "period": extra_props.get("период")
+                        or _child_text(line_el, "Период", "period")
+                        or doc_date,
+                        "reading_value": extra_props.get("текущеепоказание")
+                        or extra_props.get("reading_value")
+                        or _child_text(line_el, "ТекущееПоказание", "Показание", "reading_value"),
+                        "night_share_pct": extra_props.get("доляночногопотребления")
+                        or _child_text(line_el, "ДоляНочногоПотребления", "night_share_pct"),
+                        "outdoor_temp_c": extra_props.get("температуранаружноговоздуха")
+                        or _child_text(line_el, "ТемператураНаружногоВоздуха", "outdoor_temp_c"),
+                        "indoor_temp_c": extra_props.get("температуравпомещении")
+                        or _child_text(line_el, "ТемператураВПомещении", "indoor_temp_c"),
+                        "supply_temp_c": extra_props.get("температураподачи")
+                        or _child_text(line_el, "ТемператураПодачи", "supply_temp_c"),
+                        "return_temp_c": extra_props.get("температураобратки")
+                        or _child_text(line_el, "ТемператураОбратки", "return_temp_c"),
+                        "is_meter_replacement": extra_props.get("заменасчетчика")
+                        or _child_text(line_el, "ЗаменаСчетчика", "is_meter_replacement"),
+                    }
+                    parsed.append((item_idx, rdict))
+        return parsed
+
+    # Вариант 2: Плоский XML-реестр (<Readings><Reading .../></Readings> или <Выгрузка1С><Строка>...</Строка>)
+    for row_el in body:
+        item_idx += 1
+        rdict = {_canonical_1c_header(k): v for k, v in row_el.attrib.items()}
+        for ch in row_el:
+            ckey = _canonical_1c_header(_strip_xml_ns(ch.tag))
+            if ch.text is not None and ch.text.strip() != "":
+                rdict[ckey] = ch.text.strip()
+        if rdict:
+            parsed.append((item_idx, rdict))
+    return parsed
+
+
+def _period_end_date(period_ym: str) -> str:
+    m = re.match(r"^(\d{4})-(0[1-9]|1[0-2])$", str(period_ym or "").strip())
+    if not m:
+        return ""
+    year, month = int(m.group(1)), int(m.group(2))
+    last_day = calendar.monthrange(year, month)[1]
+    return f"{year:04d}-{month:02d}-{last_day:02d}"
+
+
+def _resolve_supplier_1c(office: PostOffice | None, rcode: str) -> tuple[str, str]:
+    cf = (office.custom_fields or {}) if office else {}
+    pcode = office.postal_code if office else "000000"
+    reg_code = office.region.code if (office and office.region) else ""
+    if rcode == "heat":
+        sup = str(cf.get("tso_name") or "").strip()
+        ctr = str(cf.get("tso_contract") or "").strip()
+        if sup or ctr:
+            return (sup or "ТСО по договору филиала", ctr or f"ТСО-{pcode}/26")
+    default_suppliers: dict[tuple[str, str], str] = {
+        ("RU-MOW", "electricity"): "АО «Мосэнергосбыт»",
+        ("RU-MOW", "heat"): "ПАО «МОЭК»",
+        ("RU-MOW", "cold_water"): "АО «Мосводоканал»",
+        ("RU-MOW", "hot_water"): "ПАО «МОЭК»",
+        ("RU-MOW", "gas"): "АО «МОСГАЗ»",
+        ("RU-SPE", "electricity"): "АО «Петербургская сбытовая компания»",
+        ("RU-SPE", "heat"): "ГУП «ТЭК СПб»",
+        ("RU-SPE", "cold_water"): "ГУП «Водоканал Санкт-Петербурга»",
+        ("RU-SPE", "hot_water"): "ГУП «ТЭК СПб»",
+        ("RU-SPE", "gas"): "ООО «Газпром межрегионгаз Санкт-Петербург»",
+        ("RU-MUR", "electricity"): "АО «АтомЭнергоСбыт» (Мурманск)",
+        ("RU-MUR", "heat"): "АО «Мурманэнергосбыт»",
+        ("RU-MUR", "cold_water"): "ГОУП «Мурманскводоканал»",
+        ("RU-MUR", "hot_water"): "АО «Мурманэнергосбыт»",
+        ("RU-MUR", "gas"): "АО «Мурманоблгаз»",
+        ("RU-KDA", "electricity"): "ПАО «ТНС энерго Кубань»",
+        ("RU-KDA", "heat"): "АО «Краснодартеплосеть»",
+        ("RU-KDA", "cold_water"): "ООО «Краснодар Водоканал»",
+        ("RU-KDA", "hot_water"): "АО «Краснодартеплосеть»",
+        ("RU-KDA", "gas"): "ООО «Газпром межрегионгаз Краснодар»",
+    }
+    prefix_map = {"electricity": "ЭЭ", "heat": "ТСО", "cold_water": "ХВС", "hot_water": "ГВС", "gas": "ГАЗ"}
+    sup_name = default_suppliers.get((reg_code, rcode), "РСО по договору филиала УФПС")
+    ctr_num = f"{prefix_map.get(rcode, 'РСО')}-{pcode}/26"
+    return sup_name, ctr_num
+
+
 @router.post(
     "/readings/import",
     response_model=ImportResult,
@@ -453,7 +892,7 @@ async def import_readings(
     orig_filename, raw_bytes = await _extract_uploaded_file(request, max_bytes)
 
     filename = orig_filename.lower()
-    rows_dicts: list[dict[str, Any]] = []
+    numbered_rows: list[tuple[int, dict[str, Any]]] = []
 
     if filename.endswith(".xlsx"):
         from openpyxl import load_workbook
@@ -461,80 +900,105 @@ async def import_readings(
         wb = load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
         ws = wb.active
         if ws is not None:
-            all_rows = list(ws.iter_rows(values_only=True))
-            if all_rows:
-                headers = [str(h or "").strip().lower() for h in all_rows[0]]
-                for row in all_rows[1:]:
-                    if any(cell is not None for cell in row):
-                        rows_dicts.append(dict(zip(headers, row)))
+            all_rows = [list(r) for r in ws.iter_rows(values_only=True)]
+            numbered_rows = _extract_tabular_rows_1c(all_rows)
     elif filename.endswith(".csv"):
-        text_content = raw_bytes.decode("utf-8-sig", errors="replace")
-        delimiter = ";" if text_content.splitlines() and ";" in text_content.splitlines()[0] else ","
-        reader = csv.DictReader(io.StringIO(text_content), delimiter=delimiter)
-        for row in reader:
-            rows_dicts.append({(k or "").strip().lower(): v for k, v in row.items()})
+        text_content = _decode_1c_csv_bytes(raw_bytes)
+        lines = [ln for ln in text_content.splitlines() if ln.strip()]
+        sample_head = "\n".join(lines[:5])
+        if ";" in sample_head:
+            delimiter = ";"
+        elif "\t" in sample_head:
+            delimiter = "\t"
+        else:
+            delimiter = ","
+        raw_csv_rows = list(csv.reader(io.StringIO(text_content), delimiter=delimiter))
+        numbered_rows = _extract_tabular_rows_1c(raw_csv_rows)
+    elif filename.endswith(".xml"):
+        numbered_rows = _parse_1c_xml_rows(raw_bytes)
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Поддерживаются только файлы форматов .csv и .xlsx.",
+            detail="Поддерживаются только файлы форматов .csv, .xlsx и .xml (1С EnterpriseData).",
         )
 
     res_types = db.scalars(select(ResourceType)).all()
     res_by_id = {rt.id: rt for rt in res_types}
     res_by_code = {rt.code: rt for rt in res_types}
     meters = db.scalars(select(Meter).options(selectinload(Meter.office))).all()
+    meter_by_id = {m.id: m for m in meters}
     meter_by_serial = {m.serial_number.lower(): m for m in meters}
     meter_by_postal_res = {
         (m.office.postal_code, m.resource_type_id): m for m in meters if m.office
     }
 
+    # Хронологическая сортировка пакета по периоду (ASC) с сохранением исходного номера строки:
+    # выгрузки из 1С часто идут от новых месяцев к старым (DESC), и без сортировки вставка
+    # более раннего месяца после позднего из того же файла ложно триггерит антифрод AF-1.
+    def _batch_sort_key(item: tuple[int, dict[str, Any]]) -> tuple[int, str, int]:
+        row_num, rdict = item
+        p_norm = _normalize_1c_period(rdict.get("period") or rdict.get("period_end_date"))
+        is_valid_ym = 0 if re.match(r"^\d{4}-(0[1-9]|1[0-2])$", p_norm) else 1
+        return (is_valid_ym, p_norm, row_num)
+
+    ordered_rows = sorted(numbered_rows, key=_batch_sort_key)
+
     imported = 0
     skipped = 0
-    errors: list[str] = []
+    indexed_errors: list[tuple[int, str]] = []
     affected_targets: set[tuple[int, int, str]] = set()
 
-    for idx, rdict in enumerate(rows_dicts, start=2):
+    for idx, rdict in ordered_rows:
         try:
             meter_id_val = rdict.get("meter_id")
             if meter_id_val not in (None, ""):
-                resolved_meter_id = int(meter_id_val)
-            elif rdict.get("serial_number"):
-                m_found = meter_by_serial.get(str(rdict["serial_number"]).strip().lower())
+                resolved_meter_id = int(_parse_1c_float(meter_id_val))
+            elif rdict.get("serial_number") not in (None, ""):
+                s_clean = str(rdict["serial_number"]).strip()
+                if s_clean.startswith("'"):
+                    s_clean = s_clean[1:].strip()
+                m_found = meter_by_serial.get(s_clean.lower())
                 if not m_found:
                     raise ValueError(f"Счётчик '{rdict['serial_number']}' не найден.")
                 resolved_meter_id = m_found.id
             else:
-                pcode = str(rdict.get("postal_code") or "").strip()
-                rcode = str(rdict.get("resource_code") or "electricity").strip()
+                pcode = _normalize_postal_code_1c(rdict.get("postal_code"))
+                rcode = _normalize_resource_code_1c(rdict.get("resource_code"), rdict.get("okei_code"))
                 rt = res_by_code.get(rcode)
                 m_found = meter_by_postal_res.get((pcode, rt.id)) if rt else None
                 if not m_found:
                     raise ValueError(f"Не найден счётчик для ОПС '{pcode}' и ресурса '{rcode}'.")
                 resolved_meter_id = m_found.id
 
-            period_str = str(rdict.get("period") or "").strip()
-            reading_val = float(str(rdict.get("reading_value")).replace(",", "."))
-            night_pct = float(str(rdict.get("night_share_pct") or 20.0).replace(",", "."))
+            m_obj = meter_by_id.get(resolved_meter_id)
+            m_rt = res_by_id.get(m_obj.resource_type_id) if m_obj else None
+            default_night = 20.0 if (m_rt is None or m_rt.code == "electricity") else 0.0
+
+            period_str = _normalize_1c_period(rdict.get("period") or rdict.get("period_end_date"))
+            reading_val = _parse_1c_float(rdict.get("reading_value"))
+            raw_night = rdict.get("night_share_pct")
+            night_pct = _parse_1c_float(raw_night) if raw_night not in (None, "") else default_night
             out_t = (
-                float(str(rdict["outdoor_temp_c"]).replace(",", "."))
+                _parse_1c_float(rdict["outdoor_temp_c"])
                 if rdict.get("outdoor_temp_c") not in (None, "")
                 else None
             )
             in_t = (
-                float(str(rdict["indoor_temp_c"]).replace(",", "."))
+                _parse_1c_float(rdict["indoor_temp_c"])
                 if rdict.get("indoor_temp_c") not in (None, "")
                 else None
             )
             sup_t = (
-                float(str(rdict["supply_temp_c"]).replace(",", "."))
+                _parse_1c_float(rdict["supply_temp_c"])
                 if rdict.get("supply_temp_c") not in (None, "")
                 else None
             )
             ret_t = (
-                float(str(rdict["return_temp_c"]).replace(",", "."))
+                _parse_1c_float(rdict["return_temp_c"])
                 if rdict.get("return_temp_c") not in (None, "")
                 else None
             )
+            is_repl = _parse_bool_1c(rdict.get("is_meter_replacement"))
 
             create_req = MeterReadingCreate(
                 meter_id=resolved_meter_id,
@@ -545,6 +1009,7 @@ async def import_readings(
                 indoor_temp_c=in_t,
                 supply_temp_c=sup_t,
                 return_temp_c=ret_t,
+                is_meter_replacement=is_repl,
                 source="excel_import",
             )
             rec = _create_or_update_reading_core(
@@ -557,13 +1022,15 @@ async def import_readings(
                 db.rollback()
                 raise
             skipped += 1
-            errors.append(f"Строка {idx}: {http_exc.detail}")
+            indexed_errors.append((idx, f"Строка {idx}: {http_exc.detail}"))
         except Exception as exc:
             skipped += 1
-            errors.append(f"Строка {idx}: {exc}")
+            indexed_errors.append((idx, f"Строка {idx}: {exc}"))
 
     if affected_targets:
         recalculate_anomalies_for_targets(db, affected_targets)
+
+    errors = [msg for _, msg in sorted(indexed_errors, key=lambda x: x[0])]
 
     write_audit_log(
         db=db,
@@ -837,9 +1304,171 @@ def download_import_template(
     )
 
 
+def _build_1c_enterprisedata_xml(
+    rows: list[MeterReading],
+    tariffs_by_reg_res: dict[tuple[int, int], list[Tariff]],
+) -> bytes:
+    """Формирует пакет обмена XML в формате 1С EnterpriseData 1.16 (Документ.ПоступлениеТоваровУслуг)."""
+    ET.register_namespace("", _ENTERPRISE_DATA_NS)
+    ET.register_namespace("xs", "http://www.w3.org/2001/XMLSchema")
+    ET.register_namespace("xsi", "http://www.w3.org/2001/XMLSchema-instance")
+
+    msg = ET.Element(
+        f"{{{_ENTERPRISE_DATA_NS}}}Message",
+        {
+            "xmlns:xs": "http://www.w3.org/2001/XMLSchema",
+            "xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+        },
+    )
+    hdr = ET.SubElement(msg, f"{{{_ENTERPRISE_DATA_NS}}}Header")
+    ET.SubElement(hdr, f"{{{_ENTERPRISE_DATA_NS}}}Format").text = _ENTERPRISE_DATA_NS
+    ET.SubElement(hdr, f"{{{_ENTERPRISE_DATA_NS}}}CreationDate").text = (
+        datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+    avail = ET.SubElement(hdr, f"{{{_ENTERPRISE_DATA_NS}}}AvailableVersion")
+    avail.text = "1.16"
+    sender = ET.SubElement(hdr, f"{{{_ENTERPRISE_DATA_NS}}}Sender")
+    ET.SubElement(sender, f"{{{_ENTERPRISE_DATA_NS}}}Code").text = "POSTCODE_ENERGOPASSPORT"
+    ET.SubElement(sender, f"{{{_ENTERPRISE_DATA_NS}}}Name").text = "АИС «Почта.ЭнергоПаспорт»"
+    recipient = ET.SubElement(hdr, f"{{{_ENTERPRISE_DATA_NS}}}Recipient")
+    ET.SubElement(recipient, f"{{{_ENTERPRISE_DATA_NS}}}Code").text = "1C_ENTERPRISE_83"
+    ET.SubElement(recipient, f"{{{_ENTERPRISE_DATA_NS}}}Name").text = (
+        "1С:Предприятие 8.3 (ERP / Бухгалтерия / Управление недвижимостью)"
+    )
+
+    body = ET.SubElement(msg, f"{{{_ENTERPRISE_DATA_NS}}}Body")
+
+    # Группируем строки по (ОПС, период, поставщик РСО/ТСО) -> отдельный документ поступления услуг в 1С
+    grouped: dict[tuple[int, str, str, str], list[MeterReading]] = {}
+    for r in rows:
+        if not r.office:
+            continue
+        rcode = r.resource_type.code if r.resource_type else "electricity"
+        sup_name, ctr_num = _resolve_supplier_1c(r.office, rcode)
+        key = (r.office_id, r.period, sup_name, ctr_num)
+        grouped.setdefault(key, []).append(r)
+
+    for (office_id, period_ym, sup_name, ctr_num), grp_rows in grouped.items():
+        office = grp_rows[0].office
+        pcode = office.postal_code if office else str(office_id)
+        end_dt = _period_end_date(period_ym) or f"{period_ym}-28"
+        doc_guid = str(
+            uuid.uuid5(_ENTERPRISE_DATA_UUID_NS, f"ptu:{pcode}:{period_ym}:{ctr_num}")
+        )
+        doc_num = f"ЭП-{pcode}-{period_ym.replace('-', '')}"
+        doc_total = round(sum(float(x.cost_rub or 0.0) for x in grp_rows), 2)
+
+        doc_el = ET.SubElement(
+            body, f"{{{_ENTERPRISE_DATA_NS}}}Документ.ПоступлениеТоваровУслуг"
+        )
+        kp = ET.SubElement(doc_el, f"{{{_ENTERPRISE_DATA_NS}}}КлючевыеСвойства")
+        ET.SubElement(kp, f"{{{_ENTERPRISE_DATA_NS}}}Ссылка").text = doc_guid
+        ET.SubElement(kp, f"{{{_ENTERPRISE_DATA_NS}}}Дата").text = f"{end_dt}T23:59:59"
+        ET.SubElement(kp, f"{{{_ENTERPRISE_DATA_NS}}}Номер").text = doc_num
+
+        ET.SubElement(doc_el, f"{{{_ENTERPRISE_DATA_NS}}}ХозяйственнаяОперация").text = (
+            "ПокупкаУПоставщика"
+        )
+        ET.SubElement(doc_el, f"{{{_ENTERPRISE_DATA_NS}}}Валюта").text = "643"
+        ET.SubElement(doc_el, f"{{{_ENTERPRISE_DATA_NS}}}СуммаВключаетНДС").text = "true"
+        ET.SubElement(doc_el, f"{{{_ENTERPRISE_DATA_NS}}}СуммаДокумента").text = f"{doc_total:.2f}"
+
+        org_el = ET.SubElement(doc_el, f"{{{_ENTERPRISE_DATA_NS}}}Организация")
+        ET.SubElement(org_el, f"{{{_ENTERPRISE_DATA_NS}}}Наименование").text = "АО «Почта России»"
+        ET.SubElement(org_el, f"{{{_ENTERPRISE_DATA_NS}}}ИНН").text = "7724490000"
+
+        sub_el = ET.SubElement(doc_el, f"{{{_ENTERPRISE_DATA_NS}}}Подразделение")
+        ET.SubElement(sub_el, f"{{{_ENTERPRISE_DATA_NS}}}Код").text = pcode
+        ET.SubElement(sub_el, f"{{{_ENTERPRISE_DATA_NS}}}Наименование").text = (
+            office.name if office else f"ОПС {pcode}"
+        )
+        ET.SubElement(sub_el, f"{{{_ENTERPRISE_DATA_NS}}}УФПС").text = (
+            office.region.name if (office and office.region) else ""
+        )
+
+        cnt_el = ET.SubElement(doc_el, f"{{{_ENTERPRISE_DATA_NS}}}Контрагент")
+        ET.SubElement(cnt_el, f"{{{_ENTERPRISE_DATA_NS}}}Наименование").text = sup_name
+
+        ctr_el = ET.SubElement(doc_el, f"{{{_ENTERPRISE_DATA_NS}}}Договор")
+        ET.SubElement(ctr_el, f"{{{_ENTERPRISE_DATA_NS}}}Номер").text = ctr_num
+        ET.SubElement(ctr_el, f"{{{_ENTERPRISE_DATA_NS}}}Наименование").text = (
+            f"Договор энергоснабжения № {ctr_num}"
+        )
+
+        srv_sec = ET.SubElement(doc_el, f"{{{_ENTERPRISE_DATA_NS}}}Услуги")
+        for r in grp_rows:
+            rcode = r.resource_type.code if r.resource_type else "electricity"
+            okei_code, okei_unit, nom_title = OKEI_RESOURCE_META.get(
+                rcode, ("245", r.resource_type.unit if r.resource_type else "ед.", rcode)
+            )
+            reg_id = r.office.region_id if r.office else 0
+            cand_tariffs = tariffs_by_reg_res.get((reg_id, r.resource_type_id), [])
+            t_obj = select_tariff_for_period(
+                cand_tariffs, reg_id, r.resource_type_id, period=r.period
+            )
+            base_price = (
+                t_obj.price_per_unit_rub if t_obj else DEFAULT_TARIFF_PRICES.get(rcode, 7.0)
+            )
+            cons = float(r.consumption or 0.0)
+            cost = float(r.cost_rub or 0.0)
+            eff_price = round(cost / cons, 4) if cons > 0 else round(float(base_price), 4)
+
+            line_el = ET.SubElement(srv_sec, f"{{{_ENTERPRISE_DATA_NS}}}Строка")
+            nom_el = ET.SubElement(line_el, f"{{{_ENTERPRISE_DATA_NS}}}Номенклатура")
+            ET.SubElement(nom_el, f"{{{_ENTERPRISE_DATA_NS}}}Код").text = f"RES-{rcode.upper()}"
+            ET.SubElement(nom_el, f"{{{_ENTERPRISE_DATA_NS}}}Наименование").text = nom_title
+
+            unit_el = ET.SubElement(line_el, f"{{{_ENTERPRISE_DATA_NS}}}ЕдиницаИзмерения")
+            ET.SubElement(unit_el, f"{{{_ENTERPRISE_DATA_NS}}}КодОКЕИ").text = okei_code
+            ET.SubElement(unit_el, f"{{{_ENTERPRISE_DATA_NS}}}Наименование").text = okei_unit
+
+            ET.SubElement(line_el, f"{{{_ENTERPRISE_DATA_NS}}}Количество").text = f"{cons:.4f}"
+            ET.SubElement(line_el, f"{{{_ENTERPRISE_DATA_NS}}}Цена").text = f"{eff_price:.4f}"
+            ET.SubElement(line_el, f"{{{_ENTERPRISE_DATA_NS}}}Сумма").text = f"{cost:.2f}"
+            ET.SubElement(line_el, f"{{{_ENTERPRISE_DATA_NS}}}СтавкаНДС").text = "НДС20"
+
+            extra_el = ET.SubElement(line_el, f"{{{_ENTERPRISE_DATA_NS}}}ДополнительныеРеквизиты")
+            props_pairs: list[tuple[str, str | None]] = [
+                ("ИдПрибора", str(r.meter_id)),
+                ("СерийныйНомерПУ", r.meter.serial_number if r.meter else ""),
+                ("ИндексОПС", pcode),
+                ("КодРесурса", rcode),
+                ("Период", r.period),
+                ("ТекущееПоказание", f"{float(r.reading_value):.4f}"),
+                ("ДоляНочногоПотребления", f"{float(r.night_share_pct or 0.0):.2f}"),
+                (
+                    "ТемператураНаружногоВоздуха",
+                    f"{r.outdoor_temp_c:.2f}" if r.outdoor_temp_c is not None else None,
+                ),
+                (
+                    "ТемператураВПомещении",
+                    f"{r.indoor_temp_c:.2f}" if r.indoor_temp_c is not None else None,
+                ),
+                (
+                    "ТемператураПодачи",
+                    f"{r.supply_temp_c:.2f}" if r.supply_temp_c is not None else None,
+                ),
+                (
+                    "ТемператураОбратки",
+                    f"{r.return_temp_c:.2f}" if r.return_temp_c is not None else None,
+                ),
+                ("ДатаОчереднойПоверки", r.meter.next_verification_date if r.meter else None),
+                ("ПризнакАномалии", "true" if r.anomaly_detected else "false"),
+            ]
+            for p_key, p_val in props_pairs:
+                if p_val is None or p_val == "":
+                    continue
+                p_el = ET.SubElement(extra_el, f"{{{_ENTERPRISE_DATA_NS}}}Строка")
+                ET.SubElement(p_el, f"{{{_ENTERPRISE_DATA_NS}}}Свойство").text = p_key
+                ET.SubElement(p_el, f"{{{_ENTERPRISE_DATA_NS}}}Значение").text = p_val
+
+    ET.indent(msg, space="  ")
+    return ET.tostring(msg, encoding="utf-8", xml_declaration=True)
+
+
 @router.get("/export/readings", tags=["Integration & Export"])
 def export_readings(
-    format: Literal["csv", "xlsx"] = Query(default="csv"),
+    format: Literal["csv", "xlsx", "xml"] = Query(default="csv"),
     region_id: int | None = Query(default=None),
     period_from: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
     period_to: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
@@ -870,6 +1499,21 @@ def export_readings(
     if region_id is not None:
         rows = [r for r in rows if r.office and r.office.region_id == region_id]
 
+    all_tariffs = list(db.scalars(select(Tariff)).all())
+    tariffs_by_reg_res: dict[tuple[int, int], list[Tariff]] = {}
+    for t in all_tariffs:
+        tariffs_by_reg_res.setdefault((t.region_id, t.resource_type_id), []).append(t)
+
+    if format == "xml":
+        xml_bytes = _build_1c_enterprisedata_xml(rows, tariffs_by_reg_res)
+        return Response(
+            content=xml_bytes,
+            media_type="application/xml; charset=utf-8",
+            headers={
+                "Content-Disposition": 'attachment; filename="energopassport_1c_enterprisedata.xml"'
+            },
+        )
+
     headers = [
         "period",
         "postal_code",
@@ -889,7 +1533,25 @@ def export_readings(
         "source",
         "anomaly_detected",
         "next_verification_date",
+        "period_end_date",
+        "okei_code",
+        "tariff_rub",
+        "supplier_name",
+        "contract_number",
     ]
+
+    def _accounting_tail(r: MeterReading) -> tuple[str, str, float, str, str]:
+        rcode = r.resource_type.code if r.resource_type else "electricity"
+        okei_code = OKEI_RESOURCE_META.get(rcode, ("245", "", ""))[0]
+        reg_id = r.office.region_id if r.office else 0
+        cand_t = tariffs_by_reg_res.get((reg_id, r.resource_type_id), [])
+        t_obj = select_tariff_for_period(cand_t, reg_id, r.resource_type_id, period=r.period)
+        base_price = t_obj.price_per_unit_rub if t_obj else DEFAULT_TARIFF_PRICES.get(rcode, 7.0)
+        cons = float(r.consumption or 0.0)
+        cost = float(r.cost_rub or 0.0)
+        eff_tariff = round(cost / cons, 4) if cons > 0 else round(float(base_price), 4)
+        sup_name, ctr_num = _resolve_supplier_1c(r.office, rcode)
+        return (_period_end_date(r.period), okei_code, eff_tariff, sup_name, ctr_num)
 
     if format == "xlsx":
         from openpyxl import Workbook
@@ -911,6 +1573,7 @@ def export_readings(
         ws.append(headers)
         _style_header(ws)
         for r in rows:
+            end_dt, okei_code, eff_tariff, sup_name, ctr_num = _accounting_tail(r)
             raw_row = [
                 r.period,
                 r.office.postal_code if r.office else "",
@@ -930,6 +1593,11 @@ def export_readings(
                 r.source,
                 r.anomaly_detected,
                 r.meter.next_verification_date if r.meter else "",
+                end_dt,
+                okei_code,
+                eff_tariff,
+                sup_name,
+                ctr_num,
             ]
             ws.append([escape_formula_cell(cell) for cell in raw_row])
 
@@ -963,6 +1631,8 @@ def export_readings(
                 "total_electricity_kwh",
                 "total_heat_gcal",
                 "total_cold_water_m3",
+                "total_hot_water_m3",
+                "total_gas_m3",
                 "total_cost_rub",
                 "active_anomalies_count",
                 "potential_saving_year_rub",
@@ -988,6 +1658,8 @@ def export_readings(
                     "electricity": 0.0,
                     "heat": 0.0,
                     "cold_water": 0.0,
+                    "hot_water": 0.0,
+                    "gas": 0.0,
                     "total_cost_rub": 0.0,
                     "active_anomalies_count": 0,
                     "potential_saving_year_rub": 0.0,
@@ -1004,7 +1676,7 @@ def export_readings(
             bucket["readings_count"] += 1
             bucket["total_cost_rub"] += float(r.cost_rub or 0.0)
             rcode = r.resource_type.code if r.resource_type else ""
-            if rcode in ("electricity", "heat", "cold_water"):
+            if rcode in ("electricity", "heat", "cold_water", "hot_water", "gas"):
                 bucket[rcode] += float(r.consumption or 0.0)
 
         for a in anomalies:
@@ -1027,6 +1699,8 @@ def export_readings(
                 round(bucket["electricity"], 2),
                 round(bucket["heat"], 3),
                 round(bucket["cold_water"], 2),
+                round(bucket["hot_water"], 2),
+                round(bucket["gas"], 2),
                 round(bucket["total_cost_rub"], 2),
                 bucket["active_anomalies_count"],
                 round(bucket["potential_saving_year_rub"], 2),
@@ -1093,6 +1767,7 @@ def export_readings(
     writer = csv.writer(out_str, delimiter=";")
     writer.writerow(headers)
     for r in rows:
+        end_dt, okei_code, eff_tariff, sup_name, ctr_num = _accounting_tail(r)
         csv_row = [
             r.period,
             r.office.postal_code if r.office else "",
@@ -1112,6 +1787,11 @@ def export_readings(
             r.source,
             "1" if r.anomaly_detected else "0",
             r.meter.next_verification_date if r.meter else "",
+            end_dt,
+            okei_code,
+            eff_tariff,
+            sup_name,
+            ctr_num,
         ]
         writer.writerow([escape_formula_cell(cell) for cell in csv_row])
 

@@ -535,7 +535,7 @@ export interface ReadingsFilterParams {
 }
 
 export interface ExportReadingsParams {
-  format?: 'csv' | 'xlsx';
+  format?: 'csv' | 'xlsx' | 'xml';
   region_id?: number;
   period_from?: string;
   period_to?: string;
