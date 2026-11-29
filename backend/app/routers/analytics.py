@@ -537,7 +537,7 @@ def download_anomaly_act(
     return Response(
         content=html_body.encode("utf-8"),
         media_type="text/html; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="act_anomaly_{anomaly.id}.html"'},
+        headers={"Content-Disposition": f'inline; filename="act_anomaly_{anomaly.id}.html"'},
     )
 
 
