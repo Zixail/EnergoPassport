@@ -50,11 +50,10 @@ export function ImportPanel() {
     <Card>
       <div className="flex items-center gap-2.5">
         <FileSpreadsheet className="h-5 w-5 text-emerald-700" />
-        <h2 className="text-base font-semibold">Пакетный импорт CSV / Excel</h2>
+        <h2 className="text-base font-semibold">Импорт из 1С / Excel / CSV</h2>
       </div>
       <p className="mt-1 text-xs text-slate-500">
-        Стоимость считается по тарифам региона. Шаблон заполнен действующими счётчиками: впишите
-        показания и загрузите файл.
+        Поддерживаются пакеты XML (1С EnterpriseData), CSV (UTF-8 / Windows-1251) и Excel (.xlsx) с русскими или системными заголовками.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <label
@@ -63,10 +62,10 @@ export function ImportPanel() {
           }`}
           title={canImport ? undefined : 'Недоступно для выбранной роли'}
         >
-          {importer.isPending ? 'Загружаем…' : 'Выбрать CSV / XLSX'}
+          {importer.isPending ? 'Загружаем…' : 'Выбрать XML / CSV / XLSX'}
           <input
             type="file"
-            accept=".csv,.xlsx"
+            accept=".csv,.xlsx,.xml"
             disabled={!canImport || importer.isPending}
             onChange={handleImport}
             className="hidden"

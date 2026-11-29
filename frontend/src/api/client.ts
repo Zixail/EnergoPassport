@@ -340,7 +340,11 @@ async function downloadFile(path: string, query: object | undefined, fileName: s
 
 export function downloadReadingsExport(params?: ExportReadingsParams): Promise<void> {
   const format = params?.format ?? 'csv';
-  return downloadFile('/export/readings', { ...params, format }, `energopassport_readings.${format}`);
+  const fileName =
+    format === 'xml'
+      ? 'energopassport_1c_enterprisedata.xml'
+      : `energopassport_readings.${format}`;
+  return downloadFile('/export/readings', { ...params, format }, fileName);
 }
 
 export function downloadImportTemplate(format: 'xlsx' | 'csv'): Promise<void> {

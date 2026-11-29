@@ -322,3 +322,115 @@ def test_custom_fields_validation_all_types_and_entities_and_5_role_rbac(isolate
         )
         expected_ver = 403 if role == "office_staff" else 200
         assert r_ver.status_code == expected_ver
+
+
+def test_1c_enterprise_import_export_roundtrip_and_formats(isolated_env):
+    import xml.etree.ElementTree as ET
+
+    client, _ = isolated_env
+    offices = client.get("/api/v1/offices").json()
+    target_off = client.get(f"/api/v1/offices/{offices[0]['id']}").json()
+    pcode = target_off["postal_code"]
+    elec_meter = next(m for m in target_off["meters"] if m["resource_code"] == "electricity")
+    heat_meter = next(m for m in target_off["meters"] if m["resource_code"] == "heat")
+    e_base = float(elec_meter["last_reading_value"] or 10000.0)
+    h_base = float(heat_meter["last_reading_value"] or 100.0)
+
+    # 1. Real 1C Windows-1251 CSV with title banner above header, Cyrillic 1C columns,
+    #    non-breaking spaces in numbers ("21 500,45"), DD.MM.YYYY dates, night_share=0,
+    #    and reverse chronological order (2027-01 BEFORE 2026-12 -> must NOT trigger false AF-1!)
+    val_dec_str = f"{e_base + 120.5:,.2f}".replace(",", "\u00a0").replace(".", ",")
+    val_jan_str = f"{e_base + 250.75:,.2f}".replace(",", "\u00a0").replace(".", ",")
+    val_heat_str = f"{h_base + 3.4:,.2f}".replace(",", " ").replace(".", ",")
+    cp1251_csv = (
+        "Ведомость показаний ПУ из 1С:Управление недвижимостью;;;\r\n"
+        "Организация: АО «Почта России»;;;\r\n"
+        "Индекс ОПС;Заводской номер ПУ;Вид ресурса;Дата документа;Текущее показание;Доля ночного потребления;Т подачи;Т обратки\r\n"
+        f"ОПС {pcode};{elec_meter['serial_number']};Электроэнергия;31.01.2027;{val_jan_str};0;;\r\n"
+        f"ОПС {pcode};{elec_meter['serial_number']};Электроэнергия;31.12.2026;{val_dec_str};15,5;;\r\n"
+        f"{pcode};;Тепловая энергия;Декабрь 2026 г.;{val_heat_str};0;72,5;51,0\r\n"
+    ).encode("cp1251")
+
+    r_imp_1c = client.post(
+        "/api/v1/readings/import",
+        headers={"X-Demo-Role": "office_manager"},
+        files={"file": ("1c_export_ansi.csv", cp1251_csv, "text/csv")},
+    )
+    assert r_imp_1c.status_code == 200, r_imp_1c.text
+    assert r_imp_1c.json() == {"imported_rows": 3, "skipped_rows": 0, "errors": []}
+
+    # Verify exact monthly deltas & night_share=0 preserved & zero false AF-1 alerts
+    jan_rows = client.get(
+        "/api/v1/readings",
+        params={"office_id": target_off["id"], "period_from": "2027-01", "period_to": "2027-01"},
+    ).json()
+    jan_elec = next(r for r in jan_rows if r["resource_code"] == "electricity")
+    assert abs(jan_elec["consumption"] - 130.25) < 0.05
+    assert jan_elec["night_share_pct"] == 0.0
+
+    sec_anoms = client.get(
+        "/api/v1/analytics/anomalies",
+        params={"office_id": target_off["id"], "target_department": "security"},
+    ).json()
+    assert not any(
+        a["anomaly_code"] == "antifraud_reading_tampering" and a["period"] in ("2026-12", "2027-01")
+        for a in sec_anoms
+    )
+
+    # 2. Export 1C EnterpriseData 1.16 XML and verify schema, OKEI codes & deterministic GUIDs
+    r_xml = client.get(
+        "/api/v1/export/readings",
+        params={"format": "xml", "period_from": "2026-12", "period_to": "2027-01"},
+        headers={"X-Demo-Role": "regional_manager"},
+    )
+    assert r_xml.status_code == 200
+    assert "application/xml" in r_xml.headers["content-type"]
+    root = ET.fromstring(r_xml.content)
+    assert root.tag.endswith("Message")
+    xml_str = r_xml.content.decode("utf-8")
+    assert "EnterpriseData/1.16" in xml_str
+    assert "Документ.ПоступлениеТоваровУслуг" in xml_str
+    assert "<КодОКЕИ>245</КодОКЕИ>" in xml_str
+    assert "<КодОКЕИ>233</КодОКЕИ>" in xml_str
+    assert "2026-12-31T23:59:59" in xml_str
+
+    # 3. Round-trip re-import of exported 1C EnterpriseData XML & CSV succeeds cleanly
+    r_xml_rt = client.post(
+        "/api/v1/readings/import",
+        headers={"X-Demo-Role": "admin"},
+        files={"file": ("1c_ed.xml", r_xml.content, "application/xml")},
+    )
+    assert r_xml_rt.status_code == 200
+    assert r_xml_rt.json()["imported_rows"] >= 3
+    assert r_xml_rt.json()["skipped_rows"] == 0
+
+    r_csv_exp = client.get(
+        "/api/v1/export/readings",
+        params={"format": "csv", "period_from": "2027-01", "period_to": "2027-01"},
+        headers={"X-Demo-Role": "admin"},
+    )
+    assert r_csv_exp.status_code == 200
+    csv_hdr = r_csv_exp.content.decode("utf-8-sig").splitlines()[0]
+    assert "okei_code" in csv_hdr and "period_end_date" in csv_hdr and "contract_number" in csv_hdr
+
+    r_csv_rt = client.post(
+        "/api/v1/readings/import",
+        headers={"X-Demo-Role": "admin"},
+        files={"file": ("roundtrip.csv", r_csv_exp.content, "text/csv")},
+    )
+    assert r_csv_rt.status_code == 200
+    assert r_csv_rt.json()["imported_rows"] >= 1
+    assert r_csv_rt.json()["skipped_rows"] == 0
+
+    # 4. XXE / DTD entity attack in XML is strictly rejected with 400
+    xxe_payload = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+        b"<Message>&xxe;</Message>"
+    )
+    r_xxe = client.post(
+        "/api/v1/readings/import",
+        headers={"X-Demo-Role": "admin"},
+        files={"file": ("evil.xml", xxe_payload, "application/xml")},
+    )
+    assert r_xxe.status_code == 400

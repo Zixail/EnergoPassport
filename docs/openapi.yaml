@@ -372,7 +372,7 @@ paths:
 
   /readings/import:
     post:
-      summary: Пакетный импорт показаний из файла CSV / Excel (.xlsx)
+      summary: Пакетный импорт показаний из 1С XML (EnterpriseData), CSV (UTF-8 / Windows-1251) или Excel (.xlsx)
       tags: [Meters & Readings]
       requestBody:
         required: true
@@ -483,12 +483,12 @@ paths:
 
   /export/readings:
     get:
-      summary: Выгрузка показаний и аналитики в CSV / многолистовой Excel (.xlsx) для интеграции с 1С
+      summary: Выгрузка показаний и аналитики в 1С XML (EnterpriseData 1.16), CSV (UTF-8 BOM) или 3-листовой Excel (.xlsx)
       tags: [Integration & Export]
       parameters:
         - name: format
           in: query
-          schema: { type: string, enum: [csv, xlsx], default: csv }
+          schema: { type: string, enum: [csv, xlsx, xml], default: csv }
         - name: region_id
           in: query
           schema: { type: integer }
