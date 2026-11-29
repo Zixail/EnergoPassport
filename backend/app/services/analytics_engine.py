@@ -2636,8 +2636,13 @@ def build_anomaly_act_html(db: Session, anomaly: Anomaly) -> str:
         f"<td>{e(ctx['resource_name'])}, ПУ № {e(ctx['meter_serial'])} (поверка до {e(ctx['meter_verif_date'])})</td></tr>",
         f"<tr><td>2</td><td>Характер зафиксированного отклонения</td><td>{e(anom_label)}</td></tr>",
         f"<tr><td>3</td><td>Фактический расход за {e(ctx['period_ru'])}</td><td>{e(actual_fmt)} {e(ctx['unit'])}</td></tr>",
-        f"<tr><td>4</td><td>Расчётный норматив по сопоставимой группе ОПС</td>"
-        f"<td>{e(expected_fmt)} {e(ctx['unit'])} (превышение факта над нормой: +{e(over_fmt)}%)</td></tr>",
+        (
+            f"<tr><td>4</td><td>Ожидаемый расход после выполнения мероприятий</td>"
+            f"<td>{e(expected_fmt)} {e(ctx['unit'])}</td></tr>"
+            if ctx["anomaly_code"] == "staff_microclimate_risk"
+            else f"<tr><td>4</td><td>Расчётный норматив по сопоставимой группе ОПС</td>"
+            f"<td>{e(expected_fmt)} {e(ctx['unit'])} (превышение факта над нормой: +{e(over_fmt)}%)</td></tr>"
+        ),
     ]
     next_idx = 5
 
@@ -2974,6 +2979,7 @@ def _get_trusted_isolation_forest_bundle() -> dict[str, Any] | None:
             config={
                 "heating_base_c": _ML_HEATING_BASE_C,
                 "confirm_gas_heating_by_passport": True,
+                "confirm_electric_heating_by_passport": True,
             },
             quality_report=quality,
         )
@@ -3153,6 +3159,7 @@ def _ensure_ml_pipeline_cache(db: Session) -> dict[str, Any]:
                 "feature_engineering": {
                     "heating_base_c": _ML_HEATING_BASE_C,
                     "confirm_gas_heating_by_passport": True,
+                    "confirm_electric_heating_by_passport": True,
                 },
             },
         )
@@ -3207,29 +3214,32 @@ def _build_ml_confirmation_lookup(db: Session) -> dict[tuple[int, str, str], str
 
 
 def enrich_open_anomalies_with_ml(db: Session, anomalies: list[Anomaly] | None = None) -> None:
-    """Идемпотентно дополняет карточки открытых не-антифрод аномалий подтверждениями ML-моделей."""
+    """Идемпотентно синхронизирует подтверждения ML-моделей на открытых не-антифрод аномалиях."""
     rows = anomalies if anomalies is not None else list(db.scalars(select(Anomaly)).all())
     candidates = [
         a
         for a in rows
         if a.status in ("open", "in_progress")
         and a.anomaly_code not in ANTIFRAUD_ANOMALY_CODES
-        and "Подтверждено " not in (a.explanation_ru or "")
     ]
     if not candidates:
         return
 
     res_code_by_id = {rt.id: rt.code for rt in db.scalars(select(ResourceType)).all()}
     confirmations = _build_ml_confirmation_lookup(db)
-    if not confirmations:
-        return
 
     updated = False
     for anom in candidates:
         rcode = res_code_by_id.get(anom.resource_type_id, "")
-        note = confirmations.get((anom.office_id, rcode, anom.period))
-        if note:
-            anom.explanation_ru = _append_ml_confirmation(anom.explanation_ru, note)
+        # Нарушение микроклимата оценивается по датчику температуры в зале, а не по пику счётчика
+        note = (
+            None
+            if anom.anomaly_code == "staff_microclimate_risk"
+            else confirmations.get((anom.office_id, rcode, anom.period))
+        )
+        new_expl = _append_ml_confirmation(anom.explanation_ru, note)
+        if new_expl != (anom.explanation_ru or "").strip():
+            anom.explanation_ru = new_expl
             updated = True
     if updated and anomalies is not None:
         db.commit()

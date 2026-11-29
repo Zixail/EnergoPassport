@@ -106,8 +106,23 @@ def predict_isolation_forest(model_bundle, feature_result, *, config=None):
             f = row.get('features') or {}; score = scores.get(id(row)); direction = None
             # Positive history or peer deviation supports upward direction. A negative
             # result requires all available evidence to be non-positive.
-            evidence = [f.get(k) for k in ('historical_median_relative_deviation','peer_relative_deviation') if _number(f.get(k))]
-            if evidence: direction = any(x > 0 for x in evidence)
+            is_elec_heat = (
+                resource == 'electricity'
+                and (row.get('metadata') or {}).get('electric_heating_confirmed') is True
+                and _number(f.get('heating_degree_days'))
+                and f.get('heating_degree_days') >= 240
+            )
+            if is_elec_heat:
+                eh_ev = []
+                if _number(f.get('peer_relative_deviation')):
+                    eh_ev.append(f.get('peer_relative_deviation') > 0)
+                if _number(f.get('change_12')):
+                    eh_ev.append(f.get('change_12') > 0.15)
+                if eh_ev:
+                    direction = any(eh_ev)
+            else:
+                evidence = [f.get(k) for k in ('historical_median_relative_deviation','peer_relative_deviation') if _number(f.get(k))]
+                if evidence: direction = any(x > 0 for x in evidence)
             raw = score is not None and score > cfg['thresholds'].get(resource, model['threshold'])
             uncertain = cfg['mode'] == 'directional' and raw and direction is None
             alert = bool(raw and (cfg['mode'] == 'raw' or direction is True))

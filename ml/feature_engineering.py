@@ -201,13 +201,14 @@ def build_features(dataset, *, config=None, quality_report=None):
     """Build month/office/resource rows; an externally supplied report must match this exact input ordering."""
     started=time.perf_counter()
     config={} if config is None else config
-    if not isinstance(config,dict) or set(config)-{'heating_base_c','cooling_base_c','min_history','min_peers','assume_single_meter','confirm_gas_heating_by_passport'}:
+    if not isinstance(config,dict) or set(config)-{'heating_base_c','cooling_base_c','min_history','min_peers','assume_single_meter','confirm_gas_heating_by_passport','confirm_electric_heating_by_passport'}:
         raise ValueError('invalid feature configuration')
     heat_base=config.get('heating_base_c',18.0); cool_base=config.get('cooling_base_c',22.0)
     min_history=config.get('min_history',3); min_peers=config.get('min_peers',2)
     assume=config.get('assume_single_meter',False)
     confirm_gas=config.get('confirm_gas_heating_by_passport',False)
-    if not _number(heat_base) or not _number(cool_base) or type(min_history) is not int or not 1<=min_history<=3 or type(min_peers) is not int or min_peers<1 or type(assume) is not bool or type(confirm_gas) is not bool:
+    confirm_elec=config.get('confirm_electric_heating_by_passport',False)
+    if not _number(heat_base) or not _number(cool_base) or type(min_history) is not int or not 1<=min_history<=3 or type(min_peers) is not int or min_peers<1 or type(assume) is not bool or type(confirm_gas) is not bool or type(confirm_elec) is not bool:
         raise ValueError('invalid feature configuration values')
     q0=time.perf_counter()
     report=validate_dataset(dataset,config={'deduplicate_identical':True}) if quality_report is None else quality_report
@@ -341,6 +342,8 @@ def build_features(dataset, *, config=None, quality_report=None):
         metadata={'completeness':complete,'expected_meter_count':meter_count,'observed_meter_count':len(chosen),'visitor_source':visitor_source if visitor is not None else None,'schedule_source':'passport_estimate' if op is not None else None,'quality_warning':any(i in warnings for i in chosen)}
         if confirm_gas and code=='gas' and office.get('heating_source')=='own_gas_boiler' and 'heating_source' not in fields_bad:
             metadata['gas_heating_confirmed']=True
+        if confirm_elec and code=='electricity' and office.get('heating_source')=='electric_heating' and 'heating_source' not in fields_bad:
+            metadata['electric_heating_confirmed']=True
         rows.append({'office_id':oid,'resource_code':code,'period':period,'features':f,'missing_reasons':reasons,'metadata':metadata})
     aggregation_time=time.perf_counter()-aggregation_start
     history_start=time.perf_counter()

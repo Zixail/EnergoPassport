@@ -70,8 +70,9 @@ def detect_statistical_anomalies(feature_result, *, config=None):
             if valid:
                 days = f.get('calendar_days'); hdd = f.get('heating_degree_days'); area = f.get('area_m2')
                 gas_heat = resource == 'gas' and meta.get('gas_heating_confirmed') is True
-                climate_resource = resource == 'heat' or gas_heat
-                if resource in ('electricity', 'cold_water', 'hot_water'):
+                elec_heat = resource == 'electricity' and meta.get('electric_heating_confirmed') is True
+                climate_resource = resource == 'heat' or gas_heat or elec_heat
+                if resource in ('electricity', 'cold_water', 'hot_water') and not elec_heat:
                     history = [previous[n]['features']['consumption'] for n in range(number-6, number) if n in previous]
                     if len(history) >= cfg['min_history']:
                         median = statistics.median(history)
@@ -91,13 +92,13 @@ def detect_statistical_anomalies(feature_result, *, config=None):
                             expected = old_value * days / old_days
                     if expected is not None:
                         evidence['seasonal'] = _channel(value, expected, cfg, reference_period=prior['period'])
-                if climate_resource and _number(hdd) and hdd > 0 and _number(area) and area > 0:
+                if climate_resource and _number(hdd) and (hdd >= 240 if elec_heat else hdd > 0) and _number(area) and area > 0:
                     ratios = []
                     for n in range(number-24, number):
                         old = previous.get(n)
                         if old:
                             of = old['features']; oh = of.get('heating_degree_days'); oa = of.get('area_m2'); ov = of.get('consumption')
-                            if _number(oh) and oh > 0 and _number(oa) and oa > 0 and _number(ov):
+                            if _number(oh) and (oh >= 240 if elec_heat else oh > 0) and _number(oa) and oa > 0 and _number(ov):
                                 ratios.append(ov / (oh * oa))
                     if len(ratios) >= cfg['min_history']:
                         mid = statistics.median(ratios); mad = statistics.median(abs(x-mid) for x in ratios)

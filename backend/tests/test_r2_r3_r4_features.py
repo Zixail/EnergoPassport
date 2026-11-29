@@ -1296,3 +1296,31 @@ def test_r4_electric_heating_benchmark_score_and_reactive_consistency(isolated_e
         a["period"] == "2026-12" and a["anomaly_code"] == "overconsumption_spike"
         for a in anoms
     )
+
+    # 5. ML pipeline (statistical + Isolation Forest) respects electric_heating climate on 184010
+    #    and microclimate anomaly does NOT carry misleading consumption-ML confirmation
+    ml_diag = client.get(
+        "/api/v1/analytics/ml-diagnostics",
+        params={"office_id": off_184010["id"]},
+    ).json()
+    stat_nov = next(
+        p
+        for p in ml_diag["statistical_predictions"]
+        if p["resource_code"] == "electricity" and p["period"] == "2026-11"
+    )
+    if_nov = next(
+        p
+        for p in ml_diag["isolation_forest_predictions"]
+        if p["resource_code"] == "electricity" and p["period"] == "2026-11"
+    )
+    assert stat_nov["status"] == "normal"
+    assert stat_nov["predicted_anomaly"] is False
+    assert if_nov["status"] == "normal"
+    assert if_nov["predicted_anomaly"] is False
+
+    anoms_184010 = client.get(
+        "/api/v1/analytics/anomalies",
+        params={"office_id": off_184010["id"]},
+    ).json()
+    hr_anom = next(a for a in anoms_184010 if a["anomaly_code"] == "staff_microclimate_risk")
+    assert "Подтверждено " not in hr_anom["explanation_ru"]

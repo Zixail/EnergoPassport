@@ -64,6 +64,24 @@ function MetricsStrip({ item }: { item: AnomalyRecommendation }) {
       </>
     );
   }
+  if (item.anomaly_code === 'staff_microclimate_risk') {
+    const valDigits = item.resource_code === 'heat' ? 2 : 1;
+    return (
+      <>
+        <MetricInline label="Расход за месяц" value={withUnit(formatNumber(item.actual_value, valDigits))} />
+        <MetricInline
+          label="Ожидаемо после мер"
+          value={withUnit(formatNumber(item.expected_twin_value, valDigits))}
+          tone="text-emerald-700"
+        />
+        <MetricInline label="Потери в месяц" value={formatRub(item.potential_saving_rub_month)} />
+        <MetricInline
+          label="Вложения / окупаемость"
+          value={`${formatRub(item.est_capex_rub ?? 0)}${item.payback_months ? ` (${formatNumber(item.payback_months, 1)} мес.)` : ''}`}
+        />
+      </>
+    );
+  }
   const valDigits = item.resource_code === 'heat' ? 2 : 1;
   return (
     <>
@@ -116,6 +134,10 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
           </Link>{' '}
           {antifraud ? (
             <span className="font-semibold text-rose-800">· {labelOf(ANOMALY_CODE_LABELS, item.anomaly_code)}</span>
+          ) : item.anomaly_code === 'staff_microclimate_risk' ? (
+            <span className="font-normal text-post-metal">
+              · Отклонение микроклимата от СанПиН ({labelOf(RESOURCE_LABELS, item.resource_code)})
+            </span>
           ) : (
             <span className="font-normal text-post-metal">
               · {labelOf(RESOURCE_LABELS, item.resource_code)}: +{formatNumber(item.overconsumption_pct, 1)}% к эталону

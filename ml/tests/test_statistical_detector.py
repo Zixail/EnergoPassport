@@ -96,3 +96,28 @@ class StatisticalTests(unittest.TestCase):
         self.assertEqual(p['status'], 'insufficient_data')
         with self.assertRaises(ValueError): predict([row('2024-01'),row('2024-01')])
         with self.assertRaises(ValueError): predict([], config={'anomaly_score':.2})
+
+    def test_electric_heating_confirmed_uses_climate_instead_of_summer_rolling_median(self):
+        # Summer months (650 kWh) vs winter electric heating (2000 kWh at 900 HDD) must NOT flag historical overconsumption
+        rows = []
+        prior_specs = [
+            ('2025-11', 2020.0, 880.0),
+            ('2026-05', 1350.0, 480.0),
+            ('2026-06', 1050.0, 290.0),
+            ('2026-07', 650.0, 170.0),
+            ('2026-08', 660.0, 170.0),
+            ('2026-09', 1240.0, 390.0),
+            ('2026-10', 1620.0, 640.0),
+            ('2026-11', 2000.0, 885.0),
+        ]
+        for per, val, hdd_v in prior_specs:
+            r = row(per, val, 'electricity', heating_degree_days=hdd_v, area_m2=52.0)
+            r['metadata']['electric_heating_confirmed'] = True
+            rows.append(r)
+        res = predict(rows)
+        nov_26 = next(p for p in res if p['period'] == '2026-11')
+        self.assertEqual(nov_26['status'], 'normal')
+        self.assertFalse(nov_26['predicted_anomaly'])
+        self.assertNotIn('historical', nov_26['evidence'])
+        self.assertIn('seasonal', nov_26['evidence'])
+        self.assertIn('climate', nov_26['evidence'])
