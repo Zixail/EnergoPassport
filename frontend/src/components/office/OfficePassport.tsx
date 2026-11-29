@@ -163,6 +163,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
         ))}
       </div>
 
+      <div>
       {tab === 'building' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2 md:gap-0 md:divide-x md:divide-post-border">
@@ -319,6 +320,7 @@ export function OfficePassport({ officeId }: { officeId: number }) {
       {tab === 'ml' && <OfficeMlDiagnostics officeId={office.id} />}
 
       {tab === 'maintenance' && <OfficeTasks officeId={office.id} />}
+      </div>
 
       {editOpen && <OfficeFormModal office={office} onClose={() => setEditOpen(false)} />}
       {equipmentOpen && (

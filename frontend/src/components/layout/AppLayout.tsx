@@ -170,7 +170,7 @@ export function AppLayout() {
           <aside
             className={`${
               mobileMenuOpen ? 'block' : 'hidden'
-            } fixed inset-y-0 left-0 z-40 w-64 overflow-y-auto border-r border-post-border bg-[#FAFAFD] px-3 py-5 shadow-lg md:static md:z-auto md:block md:w-56 md:shrink-0 md:overflow-visible md:shadow-none lg:w-60`}
+            } fixed inset-y-0 left-0 z-40 w-64 overflow-y-auto border-r border-post-border bg-[#FAFAFD] px-3 py-5 shadow-lg md:sticky md:top-[64px] md:z-auto md:block md:h-[calc(100vh-64px)] md:w-56 md:shrink-0 md:self-start md:overflow-y-auto md:shadow-none lg:w-60`}
           >
             <button
               type="button"
