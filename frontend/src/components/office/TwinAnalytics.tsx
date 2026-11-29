@@ -15,6 +15,7 @@ import type { PostOfficeDetail, TwinBenchmarkResponse } from '../../api/types';
 import { formatDecimal, formatNumber, formatPeriodShort, formatRub } from '../../lib/format';
 import { RESOURCE_LABELS, labelOf, humanizeCodes } from '../../lib/labels';
 import { Badge, EfficiencyBadge } from '../ui/Badges';
+import { ScoreValue } from '../ui/Score';
 
 const RESOURCE_UNITS: Record<string, string> = {
   electricity: 'кВт·ч/м²',
@@ -220,8 +221,9 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
             <thead className="border-b border-slate-200 text-[11px] uppercase text-slate-500">
               <tr>
                 <th className="py-1.5 pr-3">ОПС</th>
-                <th className="py-1.5 pr-3">Класс</th>
-                <th className="py-1.5 pr-3">кВт·ч/м²</th>
+                <th className="py-1.5 pr-3">Класс · индекс</th>
+                <th className="py-1.5 pr-3">Тепло, Мкал/(м²·ГСОП)</th>
+                <th className="py-1.5 pr-3">ЭЭ, кВт·ч/м²</th>
                 <th className="py-1.5">Затраты/мес</th>
               </tr>
             </thead>
@@ -236,10 +238,18 @@ export function TwinAnalytics({ office, benchmark }: TwinAnalyticsProps) {
                     {peer.postal_code} • {peer.name.replace(/^ОПС №\s*\d+\s*/, '')}
                   </td>
                   <td className="py-2 pr-3">
-                    <EfficiencyBadge value={peer.efficiency_class} prefix="" />
+                    <span className="inline-flex items-center gap-2">
+                      <EfficiencyBadge value={peer.efficiency_class} prefix="" />
+                      <ScoreValue score={peer.efficiency_score} />
+                    </span>
                   </td>
-                  <td className="py-2 pr-3">{formatNumber(peer.specific_kwh_per_sqm, 1)}</td>
-                  <td className="py-2 font-semibold">{formatRub(peer.total_cost_month_rub)}</td>
+                  <td className="py-2 pr-3 font-semibold tabular-nums text-post-black">
+                    {peer.specific_gcal_per_sqm_hdd > 0
+                      ? formatNumber(peer.specific_gcal_per_sqm_hdd, 3)
+                      : '—'}
+                  </td>
+                  <td className="py-2 pr-3 tabular-nums">{formatNumber(peer.specific_kwh_per_sqm, 1)}</td>
+                  <td className="py-2 font-semibold tabular-nums">{formatRub(peer.total_cost_month_rub)}</td>
                 </tr>
               ))}
             </tbody>

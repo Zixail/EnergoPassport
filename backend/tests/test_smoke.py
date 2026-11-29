@@ -252,6 +252,29 @@ def test_full_api_smoke_contract():
         )
         assert r_reset_forbidden.status_code == 403
 
+        r_reset_40 = client.post(
+            "/api/v1/system/demo-reset",
+            headers={"X-Demo-Role": "admin"},
+            json={"office_count": 40, "months": 12},
+        )
+        assert r_reset_40.status_code == 200
+        assert r_reset_40.json()["offices_count"] == 40
+        offices_40 = client.get("/api/v1/offices").json()
+        assert len(offices_40) == 40
+        for off in offices_40:
+            assert "Synthetic office" not in off["name"]
+            assert not off["postal_code"].startswith("900")
+
+        ov_40 = client.get("/api/v1/analytics/overview").json()
+        assert ov_40["passport_completeness_pct"] < 90.0
+
+        office_190013_id = next(o["id"] for o in offices_40 if o["postal_code"] == "190013")
+        r_readings_page = client.get("/api/v1/readings?postal_code=190013&limit=5&offset=0")
+        assert r_readings_page.status_code == 200
+        paged_items = r_readings_page.json()
+        assert len(paged_items) == 5
+        assert all(it["office_id"] == office_190013_id for it in paged_items)
+
         r_reset_ok = client.post(
             "/api/v1/system/demo-reset",
             headers={"X-Demo-Role": "admin"},

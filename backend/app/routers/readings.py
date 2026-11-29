@@ -376,9 +376,12 @@ def _create_or_update_reading_core(
 @router.get("/readings", response_model=list[MeterReadingOut], tags=["Meters & Readings"])
 def list_readings(
     office_id: int | None = Query(default=None),
+    postal_code: str | None = Query(default=None),
     resource_code: str | None = Query(default=None),
     period_from: str | None = Query(default=None),
     period_to: str | None = Query(default=None),
+    limit: int | None = Query(default=None, ge=1, le=5000),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     _actor: ActorContext = Depends(get_current_actor),
 ) -> list[MeterReadingOut]:
@@ -389,6 +392,10 @@ def list_readings(
     stmt = select(MeterReading)
     if office_id is not None:
         stmt = stmt.where(MeterReading.office_id == office_id)
+    if postal_code and postal_code.strip():
+        q_pcode = f"%{postal_code.strip()}%"
+        matching_ids = select(PostOffice.id).where(PostOffice.postal_code.ilike(q_pcode))
+        stmt = stmt.where(MeterReading.office_id.in_(matching_ids))
     if resource_code:
         rt = res_by_code.get(resource_code)
         if not rt:
@@ -400,6 +407,10 @@ def list_readings(
         stmt = stmt.where(MeterReading.period <= period_to)
 
     stmt = stmt.order_by(MeterReading.period.desc(), MeterReading.id.desc())
+    if offset > 0:
+        stmt = stmt.offset(offset)
+    if limit is not None:
+        stmt = stmt.limit(limit)
     rows = db.scalars(stmt).all()
     return [_reading_to_out(r, res_by_id) for r in rows]
 

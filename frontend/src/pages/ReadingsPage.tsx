@@ -13,6 +13,7 @@ import { Input } from '../components/ui/Field';
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/States';
 import { useToast } from '../components/ui/Toast';
 import { useOcr, useOffices, useReadings } from '../hooks/queries';
+import { useDebounced } from '../hooks/useDebounced';
 import { errorMessage } from '../lib/errors';
 import { formatDecimal, formatNumber, formatPeriod, formatRub } from '../lib/format';
 import { READING_SOURCE_LABELS, RESOURCE_LABELS, labelOf } from '../lib/labels';
@@ -33,7 +34,6 @@ const OCR_SAMPLES: ReadonlyArray<{ label: string; filename: string; mime: string
 export function ReadingsPage() {
   const { can } = useRole();
   const toast = useToast();
-  const readings = useReadings();
   const offices = useOffices();
   const postalById = useMemo(
     () => new Map((offices.data ?? []).map((o) => [o.id, o.postal_code])),
@@ -46,6 +46,13 @@ export function ReadingsPage() {
   const [resourceFilter, setResourceFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
   const [page, setPage] = useState(1);
+
+  const debouncedPostal = useDebounced(postalQuery.trim(), 250);
+  const readings = useReadings({
+    postal_code: debouncedPostal || undefined,
+    resource_code: resourceFilter || undefined,
+    limit: 500,
+  });
 
   const canOcr = can('reading:ocr');
   const canCreate = can('reading:create');

@@ -41,7 +41,7 @@ def _load_single_office(db: Session, office_id: int) -> PostOffice:
         .options(
             selectinload(PostOffice.region),
             selectinload(PostOffice.equipment),
-            selectinload(PostOffice.meters).selectinload(Meter.readings),
+            selectinload(PostOffice.meters),
             selectinload(PostOffice.readings),
             selectinload(PostOffice.anomalies),
         )
