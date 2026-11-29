@@ -1170,20 +1170,76 @@ def generate_dataset(seed: int = 42, *, office_count: int = 30, months: int = 12
     blueprints = _build_office_blueprints()
 
     templates = blueprints[:]
+    extra_locations_by_region: dict[int, tuple[tuple[str, str], ...]] = {
+        1: (
+            ("Мурманск (Первомайское)", "г. Мурманск, Кольский пр-кт"),
+            ("Североморск", "Мурманская обл., г. Североморск, ул. Сафонова"),
+            ("Апатиты", "Мурманская обл., г. Апатиты, ул. Ферсмана"),
+            ("Мончегорск", "Мурманская обл., г. Мончегорск, пр-кт Металлургов"),
+            ("Кандалакша", "Мурманская обл., г. Кандалакша, ул. Первомайская"),
+            ("Оленегорск", "Мурманская обл., г. Оленегорск, Строительный пр-кт"),
+            ("Кола", "Мурманская обл., г. Кола, пр-кт Защитников Заполярья"),
+        ),
+        2: (
+            ("Санкт-Петербург (Выборгское)", "г. Санкт-Петербург, пр-кт Энгельса"),
+            ("Санкт-Петербург (Приморское)", "г. Санкт-Петербург, Богатырский пр-кт"),
+            ("Санкт-Петербург (Невское)", "г. Санкт-Петербург, пр-кт Большевиков"),
+            ("Санкт-Петербург (Калининское)", "г. Санкт-Петербург, Гражданский пр-кт"),
+            ("Гатчина", "Ленинградская обл., г. Гатчина, пр-кт 25 Октября"),
+            ("Всеволожск", "Ленинградская обл., г. Всеволожск, Всеволожский пр-кт"),
+            ("Выборг", "Ленинградская обл., г. Выборг, пр-кт Ленина"),
+        ),
+        3: (
+            ("Москва (Сокольники)", "г. Москва, ул. Русаковская"),
+            ("Москва (Хамовники)", "г. Москва, Комсомольский пр-кт"),
+            ("Москва (Таганское)", "г. Москва, ул. Таганская"),
+            ("Москва (Замоскворечье)", "г. Москва, ул. Пятницкая"),
+            ("Химки", "Московская обл., г. Химки, Юбилейный пр-кт"),
+            ("Мытищи", "Московская обл., г. Мытищи, Олимпийский пр-кт"),
+            ("Подольск", "Московская обл., г. Подольск, пр-кт Ленина"),
+        ),
+        4: (
+            ("Сочи (Хостинское)", "Краснодарский край, г. Сочи, Курортный пр-кт"),
+            ("Сочи (Адлерское)", "Краснодарский край, г. Сочи, ул. Ленина"),
+            ("Сочи (Лазаревское)", "Краснодарский край, г. Сочи, ул. Победы"),
+            ("Краснодар (Центральное)", "г. Краснодар, ул. Красная"),
+            ("Краснодар (Прикубанское)", "г. Краснодар, ул. Тургенева"),
+            ("Новороссийск", "Краснодарский край, г. Новороссийск, пр-кт Ленина"),
+            ("Туапсе", "Краснодарский край, г. Туапсе, ул. Маршала Жукова"),
+        ),
+    }
+    postal_base_by_region: dict[int, int] = {1: 183101, 2: 191101, 3: 105101, 4: 350101}
+    postal_seq_by_region: dict[int, int] = {1: 0, 2: 0, 3: 0, 4: 0}
+    used_postal_codes: set[str] = {str(item["postal_code"]) for item in templates}
+
     for extra in range(max(0, office_count - len(templates))):
         # Cycle across regions instead of repeating the original region blocks.
         region_id = extra % 4 + 1
         candidates = [bp for bp in templates if bp["region_id"] == region_id]
         bp = dict(candidates[(extra // 4) % len(candidates)])
         bp.pop("anomaly_case", None)
-        code = f"{900000 + extra:06d}"
+        while True:
+            seq = postal_seq_by_region[region_id]
+            postal_seq_by_region[region_id] = seq + 1
+            code = f"{postal_base_by_region[region_id] + seq:06d}"
+            if code not in used_postal_codes:
+                used_postal_codes.add(code)
+                break
+        locs = extra_locations_by_region[region_id]
+        loc_title, street_prefix = locs[(extra // 4) % len(locs)]
+        house_num = ((extra * 7) % 88) + 3
         factor = rng.uniform(0.80, 1.20)
-        bp.update(postal_code=code, name=f"Synthetic office {code}",
-                  address=f"Synthetic region {region_id}, Fictional street {extra + 1}",
-                  area_sqm=round(bp["area_sqm"] * factor, 1),
-                  staff_count=max(1, round(bp["staff_count"] * factor * rng.uniform(0.9, 1.1))),
-                  monthly_visitors=max(1, round(bp["monthly_visitors"] * factor * rng.uniform(0.85, 1.15))),
-                  work_hours_per_week=round(bp["work_hours_per_week"] * rng.uniform(0.95, 1.05), 1))
+        bp.update(
+            postal_code=code,
+            name=f"ОПС № {code} {loc_title}",
+            address=f"{street_prefix}, д. {house_num} (учебный адрес)",
+            lat=round(float(bp["lat"]) + (((extra % 9) - 4) * 0.005), 4),
+            lon=round(float(bp["lon"]) + ((((extra // 4) % 9) - 4) * 0.006), 4),
+            area_sqm=round(bp["area_sqm"] * factor, 1),
+            staff_count=max(1, round(bp["staff_count"] * factor * rng.uniform(0.9, 1.1))),
+            monthly_visitors=max(1, round(bp["monthly_visitors"] * factor * rng.uniform(0.85, 1.15))),
+            work_hours_per_week=round(bp["work_hours_per_week"] * rng.uniform(0.95, 1.05), 1),
+        )
         blueprints.append(bp)
 
     for idx, bp in enumerate(blueprints[:office_count], start=1):

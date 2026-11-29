@@ -241,7 +241,7 @@ export function OfficeMlDiagnostics({ officeId }: { officeId: number }) {
             3. Кандидаты инженерного обследования ({recs.length})
           </h3>
           <span className="text-[11px] text-post-metal">
-            Подбор применимых мер каталога R01–R12 по техпаспорту и сигналам моделей
+            Чек-лист очной проверки R01–R12 до замеров на объекте (бюджетный ROI мер — во вкладке «Что если»)
           </span>
         </div>
 

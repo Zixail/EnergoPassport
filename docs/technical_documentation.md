@@ -49,11 +49,11 @@ flowchart LR
 
 В ORM описаны **13 таблиц** (`SQLAlchemy 2.0`).
 
-> **Важное уточнение (отличия актуального кода `models.py` от `docs/architecture.md`):**
-> 1. Для переносимости между PostgreSQL 16 и SQLite поля `floor_plan_json`, `custom_fields`, `meta_json` и `diff_json` объявлены как универсальный тип `SQLAlchemy JSON` (вместо PostgreSQL-специфичного `JSONB`).
-> 2. В `meter_readings` добавлен столбец `anomaly_detected` (`Boolean`, по умолчанию `False`), а имя столбца доли ночного расхода — `night_share_pct` (в `docs/architecture.md` была опечатка регистра `night_Share_pct`).
-> 3. В `maintenance_tasks` добавлен столбец `created_at` (`DateTime(timezone=True)`) для расчёта времени до закрытия заявки в правиле антифрода **AF-2**; функция `_ensure_maintenance_created_at_column` в `seed_loader.py` автоматически выполняет `ALTER TABLE` на уже существующих БД при старте.
-> 4. В `audit_logs` фактически реализованы **16** типов событий `action` (вместо 4 примеров в `docs/architecture.md`).
+> **Особенности кросс-СУБД реализации (`PostgreSQL 16` + `SQLite`):**
+> 1. Для переносимости между `PostgreSQL 16` и `SQLite` поля `floor_plan_json`, `custom_fields`, `meta_json` и `diff_json` объявлены как универсальный тип `SQLAlchemy JSON`.
+> 2. В `meter_readings` хранятся как энергетические величины и доля ночного расхода (`night_share_pct`), так и параметры теплоносителя ТСО (`supply_temp_c`, `return_temp_c`) и флаг `anomaly_detected`.
+> 3. В `maintenance_tasks` ведётся метка `created_at` (`DateTime(timezone=True)`) для расчёта времени до закрытия заявки в правиле антифрода **AF-2** (`_ensure_maintenance_created_at_column` в `seed_loader.py` автоматически выполняет миграцию `ALTER TABLE` на существующих БД).
+> 4. В `audit_logs` фиксируются **22** типа событий `action`.
 
 | № | Таблица | Назначение и ключевые поля | Связи и примечания |
 |---|---|---|---|
@@ -63,16 +63,16 @@ flowchart LR
 | 4 | `resource_types` | Справочник энергоресурсов (`code` unique, `name`, `unit`, `is_custom`) | 5 базовых: `electricity`, `heat`, `cold_water`, `hot_water`, `gas` + No-Code расширение |
 | 5 | `tariffs` | Региональные тарифы (`region_id`, `resource_type_id`, `price_per_unit_rub`, `night_price_rub` nullable, `valid_from`) | Дневная и ночная ставка (для ЭЭ) |
 | 6 | `meters` | Приборы учёта (`office_id`, `resource_type_id`, `serial_number`, `install_location`, `installed_at`, `next_verification_date`, `is_active`) | При `POST /offices` автосоздаются 3 базовых прибора (`ЭЭ`, `ТЭ`, `ХВ`); при сидировании для `own_gas_boiler` также `ГЗ` |
-| 7 | `meter_readings` | Помесячные показания (16 полей: `meter_id`, `office_id`, `resource_type_id`, `period` `YYYY-MM`, `reading_value`, `consumption`, `night_share_pct`, `outdoor_temp_c`, `indoor_temp_c`, `cost_rub`, `source`, `anomaly_detected`, `created_by`, `created_at`) | Входная схема `MeterReadingCreate` дополнительно принимает флаг `is_meter_replacement` (не хранится отдельным столбцом, разрешает сброс/замену счётчика) |
+| 7 | `meter_readings` | Помесячные показания (18 полей: `meter_id`, `office_id`, `resource_type_id`, `period` `YYYY-MM`, `reading_value`, `consumption`, `night_share_pct`, `outdoor_temp_c`, `indoor_temp_c`, `supply_temp_c`, `return_temp_c`, `cost_rub`, `source`, `anomaly_detected`, `created_by`, `created_at`) | Входная схема `MeterReadingCreate` дополнительно принимает флаг `is_meter_replacement` (разрешает сброс/замену счётчика без срабатывания AF-1) |
 | 8 | `anomalies` | Выявленные отклонения и ИБ-инциденты (18 полей: `office_id`, `resource_type_id`, `period`, `severity`, `target_department`, `anomaly_code`, `actual_value`, `expected_twin_value`, `overconsumption_pct`, `potential_saving_rub_month`, `potential_saving_rub_year`, `explanation_ru`, `recommended_action_ru`, `est_capex_rub`, `payback_months`, `status`) | Службы: `maintenance`, `security`, `it`, `hr`; статусы: `open`, `in_progress`, `resolved`, `false_positive` |
 | 9 | `maintenance_tasks` | График уборок, ТО, поверок и ремонтов (13 полей: `office_id`, `task_type`, `title`, `contractor_name`, `scheduled_date`, `completed_date`, `status`, `cost_rub`, `linked_anomaly_id`, `notes`, `custom_fields`, `created_at`) | `created_at` обязателен для антифрода AF-2 |
 | 10 | `dictionaries` | Универсальные No-Code справочники (`dict_group`, `code`, `label`, `meta_json`, `is_system`) | Группы: `office_type`, `wall_material`, `equipment_category`, `work_type` |
 | 11 | `custom_field_defs` | Определения пользовательских полей (`entity_type`, `field_key`, `field_label`, `field_type`, `is_required`) | Типы полей: `text`, `number`, `date`, `boolean`; сущности: `post_office`, `equipment`, `maintenance_task`, `resource_type` |
 | 12 | `users` | Учётные записи для JWT и ролевой привязки (`username` unique, `full_name`, `role`, `region_id`, `office_id`, `password_hash`) | Хранит хеш `PBKDF2-SHA256` или `"demo-disabled"` при пустом `DEMO_DEFAULT_PASSWORD` |
-| 13 | `audit_logs` | Неизменяемый журнал ИБ и изменений (`timestamp`, `user_role`, `username`, `action`, `entity_type`, `entity_id`, `diff_json`, `ip_masked`) | Фиксирует 16 типов действий (см. ниже) |
+| 13 | `audit_logs` | Неизменяемый журнал ИБ и изменений (`timestamp`, `user_role`, `username`, `action`, `entity_type`, `entity_id`, `diff_json`, `ip_masked`) | Фиксирует 22 типа действий (см. ниже) |
 
-**Полный перечень 16 фактических значений `AuditLog.action` в коде:**
-`seed_initialized`, `auth_login_success`, `auth_login_failed`, `office_created`, `office_updated`, `equipment_added`, `reading_created`, `reading_updated`, `readings_batch_import`, `antifraud_reading_tampering`, `maintenance_task_created`, `maintenance_task_updated`, `antifraud_fast_closure`, `resource_type_added`, `dictionary_item_added`, `custom_field_added`.
+**Полный перечень 22 фактических значений `AuditLog.action` в коде:**
+`seed_initialized`, `demo_stand_reset`, `auth_login_success`, `auth_login_failed`, `office_created`, `office_updated`, `equipment_added`, `reading_created`, `reading_updated`, `readings_batch_import`, `antifraud_reading_tampering`, `anomaly_status_updated`, `maintenance_task_created`, `maintenance_task_updated`, `verification_reminder_created`, `verification_reminder_overdue`, `antifraud_fast_closure`, `tariff_created`, `tariff_changed`, `resource_type_added`, `dictionary_item_added`, `custom_field_added`.
 
 ### 1.3. Взаимодействие модулей и маршрутизация ИИ-провайдеров
 
@@ -332,7 +332,13 @@ python -m pytest backend/tests/e2e -v
 
 ### 4.1. Объёмы и структура демо-датасета (`data/generate_seed.py`)
 
-Генератор использует детерминированный `seed = 42`. Верифицированный запуск `python -m data.generate_seed` формирует следующую структуру:
+Генератор использует детерминированный `seed = 42` и поддерживает масштабируемые пресеты:
+- **Базовый снэпшот CLI / модульных тестов:** `30 ОПС × 12 мес.` (`1 380` показаний, контрольная сумма SHA-256 зафиксирована в `ml/tests/test_parametric_seed.py`);
+- **Стандарт Docker Compose (`SEED_OFFICE_COUNT=60`, `SEED_MONTHS=18`):** `60 ОПС × 18 мес.` (`4 158` показаний, доступно сравнение `YoY`, дополнительные ОПС `31..N` получают подлинные региональные индексы `1831xx` / `1911xx` / `1051xx` / `3501xx` и русскоязычные наименования);
+- **Расширенный пресет в UI «Сброс демо»:** `100 ОПС × 24 мес.` (`9 240` показаний);
+- **Полнота паспортов после импорта из `1С`:** ~`85,3%` по сети (`84,2%–85,9%` по филиалам УФПС, флаг `low_data_reliability: true` при `< 90%`).
+
+Структура базового ядра `30 ОПС × 12 мес.` (`python -m data.generate_seed`):
 
 | Сущность | Количество | Детализация |
 |---|---|---|
@@ -484,7 +490,7 @@ $$F_{\text{combined}} = 1 - \prod_{i} \left(1 - \min(0.65,\ f_i)\right), \qquad 
 | 8 | `GET /api/v1/offices/{office_id}` | Полный цифровой паспорт здания ОПС | Любая роль | — | `200`, `401`, `404` |
 | 9 | `PATCH /api/v1/offices/{office_id}` | Обновление паспорта и `custom_fields` | `office_manager`, `maintenance_service`, `regional_manager`, `admin` | — | `200`, `401`, `403`, `404` |
 | 10 | `POST /api/v1/offices/{office_id}/equipment` | Добавление оборудования (с теплоотдачей) | `office_manager`, `maintenance_service`, `regional_manager`, `admin` | — | `201`, `401`, `403`, `404` |
-| 11 | `GET /api/v1/readings` | История показаний с фильтрацией | Любая роль | — | `200`, `401` |
+| 11 | `GET /api/v1/readings` | История показаний с фильтрацией (`office_id`, `postal_code`, `resource_code`, `period`, `limit`, `offset`) | Любая роль | — | `200`, `401` |
 | 12 | `POST /api/v1/readings` | Ручной ввод показания + реактивный пересчёт аномалий + AF-1 | `office_staff`, `office_manager`, `regional_manager`, `admin` | — | `201`, `400`, `401`, `403`, `404` |
 | 13 | `POST /api/v1/readings/import` | Пакетный импорт `.csv`/`.xlsx` + батч-пересчёт аномалий | `office_manager`, `maintenance_service`, `regional_manager`, `admin` | — | `200`, `400`, `401`, `403`, `413` |
 | 14 | `GET /api/v1/readings/import/template` | Скачивание шаблона `.xlsx`/`.csv` с реальными ПУ из БД | `office_manager`, `maintenance_service`, `regional_manager`, `admin` | — | `200`, `401`, `403` |
@@ -494,6 +500,7 @@ $$F_{\text{combined}} = 1 - \prod_{i} \left(1 - \min(0.65,\ f_i)\right), \qquad 
 | 18 | `GET /api/v1/analytics/benchmark/{office_id}` | Когортное сравнение с `k=5` близнецами и ГСОП | Любая роль | — | `200`, `401`, `404` |
 | 19 | `GET /api/v1/analytics/anomalies` | Реестр аномалий и рекомендаций в ₽ | Любая роль | — | `200`, `401` |
 | 20 | `PATCH /api/v1/analytics/anomalies/{id}` | Смена статуса инцидента + автосоздание задачи ремонта | `maintenance_service`, `regional_manager`, `admin` | — | `200`, `400`, `401`, `403`, `404`, `409` |
+| 20а | `GET /api/v1/analytics/anomalies/{id}/act` | Выгрузка печатного Акта осмотра / претензии в ТСО и УК (`format=html|xlsx`) | `maintenance_service`, `regional_manager`, `admin` | — | `200`, `401`, `403`, `404` |
 | 21 | `GET /api/v1/analytics/period-comparison` | Сравнение периодов `YoY / MoM` с погодной дельтой ГСОП | Любая роль | — | `200`, `401`, `422` |
 | 22 | `POST /api/v1/analytics/what-if` | Симулятор «Что если» (ПЗА ≤ 12 мес. и масштаб на 30 000 ОПС) | Любая роль | — | `200`, `401`, `403` |
 | 22а | `GET /api/v1/analytics/ml-diagnostics` | Единый ML-конвейер (`summary` по сети и `office` по `office_id`) | Любая роль | — | `200`, `401`, `404` |
@@ -527,7 +534,7 @@ $$F_{\text{combined}} = 1 - \prod_{i} \left(1 - \min(0.65,\ f_i)\right), \qquad 
 
 ### 6.3. Реализованный функциональный контур и направления масштабирования
 
-1. **Полнота паспортизации (`Data Completeness`) и многоуровневый индекс `0..100`:** расчёт `passport_completeness_pct` по карточкам после первичной выгрузки из `1С` (~`70%`), выделение **теплоснабжения** в отдельный главный контур скоринга и отображение шкалы `0..100` на 4 уровнях (`РФ → Макрорегион → УФПС → ОПС`).
+1. **Полнота паспортизации (`Data Completeness`) и многоуровневый индекс `0..100`:** расчёт `passport_completeness_pct` по карточкам после первичной выгрузки из `1С` (~`85%` по филиалам УФПС, контроль порога `< 90%`), выделение **теплоснабжения** в отдельный главный контур скоринга и отображение шкалы `0..100` на 4 уровнях (`РФ → Макрорегион → УФПС → ОПС`).
 2. **Контур договоров ТСО и печатные Акты:** учёт размещения в арендованных/жилых МКД vs собственных зданиях, контроль температурного графика ТСО ($T_{\text{подачи}} / T_{\text{обратки}}$) и формирование печатных **Актов осмотра / претензий в ТСО и УК** (`GET /api/v1/analytics/anomalies/{id}/act`).
 3. **Единый конвейер `ml/` и `data/`:** проверка качества данных (`ml/data_quality.py`), каузальный расчёт признаков (`ml/feature_engineering.py`), 4-канальный статистический детектор, ресурсный `IsolationForest` (`directional`) и подбор инженерных мер `R01–R12` (`ml/recommendation_engine.py`, `ml/multi_resource_economics.py`).
 4. **Лаконичный клиентский интерфейс (`frontend/`):** 5 ключевых управленческих экранов, фирменный стиль Почты России (`Golos Text`, `#1937FF`), печатный предпросмотр Актов и отсутствие визуального шума ежедневных обходов и бытового клининга.

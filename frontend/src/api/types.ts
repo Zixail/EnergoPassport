@@ -526,9 +526,12 @@ export interface OfficesFilterParams {
 
 export interface ReadingsFilterParams {
   office_id?: number;
+  postal_code?: string;
   resource_code?: string;
   period_from?: string;
   period_to?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export interface ExportReadingsParams {

@@ -642,12 +642,17 @@ def build_office_detail(
     res_code_by_id = {rid: rt.code for rid, rt in res_types_by_id.items()}
     summary = build_office_summary(office, res_code_by_id)
 
+    readings_by_meter: dict[int, list[MeterReading]] = {}
+    for r in office.readings:
+        readings_by_meter.setdefault(r.meter_id, []).append(r)
+
     meters_out: list[MeterOut] = []
     for m in office.meters:
         rt = res_types_by_id.get(m.resource_type_id)
         last_val: float | None = None
-        if m.readings:
-            latest_r = max(m.readings, key=lambda r: (r.period, r.id))
+        m_readings = readings_by_meter.get(m.id)
+        if m_readings:
+            latest_r = max(m_readings, key=lambda r: (r.period, r.id))
             last_val = latest_r.reading_value
         meters_out.append(
             MeterOut(
@@ -703,7 +708,7 @@ def load_offices_with_relations(db: Session) -> list[PostOffice]:
         .options(
             selectinload(PostOffice.region),
             selectinload(PostOffice.equipment),
-            selectinload(PostOffice.meters).selectinload(Meter.readings),
+            selectinload(PostOffice.meters),
             selectinload(PostOffice.readings),
             selectinload(PostOffice.anomalies),
         )

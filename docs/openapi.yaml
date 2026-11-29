@@ -298,12 +298,15 @@ paths:
 
   /readings:
     get:
-      summary: История показаний счётчиков и расхода ресурсов (с фильтрами)
+      summary: История показаний счётчиков и расхода ресурсов (с фильтрами и пагинацией)
       tags: [Meters & Readings]
       parameters:
         - name: office_id
           in: query
           schema: { type: integer }
+        - name: postal_code
+          in: query
+          schema: { type: string, example: "190013" }
         - name: resource_code
           in: query
           schema: { type: string }
@@ -313,6 +316,12 @@ paths:
         - name: period_to
           in: query
           schema: { type: string, example: "2026-11" }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 5000 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
       responses:
         "200":
           description: Показания и расчёт стоимости

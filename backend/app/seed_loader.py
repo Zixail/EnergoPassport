@@ -46,18 +46,26 @@ REGION_TSO_DEFAULTS: dict[str, tuple[str, str]] = {
     "RU-KDA": ("МУП «Сочитеплоэнерго»", "90/70"),
 }
 
-# Негероические ОПС с частично заполненными карточками после первичного импорта из 1С (~75% полноты)
+# Негероические ОПС с частично заполненными карточками после первичного импорта из 1С (~75% полноты, сводная полнота по УФПС ~84–87% < 90%)
 PARTIAL_1C_POSTAL_CODES: set[str] = {
     "183010",
     "183025",
     "183032",
+    "184209",
+    "195220",
     "196105",
     "197198",
+    "190960",
+    "188640",
     "101001",
     "101005",
+    "101006",
+    "102960",
+    "141580",
     "354001",
     "354002",
     "354004",
+    "354395",
 }
 
 BASE_RESOURCE_TYPES = [
@@ -575,7 +583,7 @@ def _load_dataset_into_db(
         h_src = str(o_raw.get("heating_source", "central_tso"))
         cf_raw = dict(o_raw.get("custom_fields") or {})
         pcode_str = str(o_raw["postal_code"])
-        is_partial_1c = (pcode_str in PARTIAL_1C_POSTAL_CODES) or (idx > 30 and idx % 3 == 1)
+        is_partial_1c = (pcode_str in PARTIAL_1C_POSTAL_CODES) or (idx > 30 and (idx - 31) % 3 != 2)
         own_type = None if is_partial_1c else (
             o_raw.get("ownership_type") or (
                 "rented_mkd" if o_type == "mkd_builtin" else "own_building"
