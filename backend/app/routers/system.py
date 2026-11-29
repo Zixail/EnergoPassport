@@ -15,9 +15,12 @@ from app.rbac import (
     mask_ip,
     require_roles,
     verify_password,
+    write_audit_log,
 )
 from app.schemas import (
     AuditLogEntry,
+    DemoResetRequest,
+    DemoResetResponse,
     HealthResponse,
     LoginRequest,
     RoleCode,
@@ -25,6 +28,7 @@ from app.schemas import (
     TokenResponse,
     UserProfile,
 )
+from app.seed_loader import reset_and_reseed_demo_db
 
 router = APIRouter()
 
@@ -166,6 +170,32 @@ def get_roles(actor: ActorContext = Depends(get_current_actor)) -> RolesResponse
         current_role=actor.role,
         available_roles=list(ROLE_DEFINITIONS.values()),
     )
+
+
+@router.post("/system/demo-reset", response_model=DemoResetResponse, tags=["System"])
+def reset_demo_stand(
+    payload: DemoResetRequest | None = None,
+    db: Session = Depends(get_db),
+    actor: ActorContext = Depends(require_roles("admin")),
+) -> DemoResetResponse:
+    settings = get_settings()
+    if not settings.DEMO_MODE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Сброс и перегенерация данных доступны только при включённом DEMO_MODE=true.",
+        )
+    req = payload or DemoResetRequest()
+    stats = reset_and_reseed_demo_db(db, office_count=req.office_count, months=req.months)
+    write_audit_log(
+        db=db,
+        actor=actor,
+        action="demo_stand_reset",
+        entity_type="post_office",
+        entity_id=None,
+        diff_json=stats,
+    )
+    db.commit()
+    return DemoResetResponse(status="ok", **stats)
 
 
 @router.get("/audit-logs", response_model=list[AuditLogEntry], tags=["Security & Audit"])

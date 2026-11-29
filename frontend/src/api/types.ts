@@ -50,6 +50,19 @@ export interface HealthResponse {
   demo_mode: boolean;
 }
 
+export interface DemoResetRequest {
+  office_count?: number;
+  months?: number;
+}
+
+export interface DemoResetResponse {
+  status: string;
+  offices_count: number;
+  months: number;
+  readings_count: number;
+  anomalies_count: number;
+}
+
 export interface RoleOption {
   code: RoleCode;
   label: string;

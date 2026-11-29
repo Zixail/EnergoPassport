@@ -152,6 +152,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   auth_login_success: 'Вход в систему',
   auth_login_failed: 'Неудачная попытка входа',
   seed_initialized: 'Загружены демонстрационные данные',
+  demo_stand_reset: 'Сброс и перегенерация демо-стенда',
   antifraud_reading_tampering: 'Антифрод: подозрительная правка показаний',
   antifraud_fast_closure: 'Антифрод: слишком быстрое закрытие работы',
   anomaly_status_updated: 'Изменён статус аномалии',

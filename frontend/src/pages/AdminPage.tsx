@@ -1,11 +1,12 @@
 import { AuditLogPanel } from '../components/admin/AuditLogPanel';
 import { CustomFieldForm } from '../components/admin/CustomFieldForm';
+import { DemoResetPanel } from '../components/admin/DemoResetModal';
 import { DictionaryItemForm } from '../components/admin/DictionaryItemForm';
 import { TariffsPanel } from '../components/admin/TariffsPanel';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Badge } from '../components/ui/Badges';
 import { ErrorState, Skeleton } from '../components/ui/States';
-import { useAuditLogs, useDictionaries, useTariffs } from '../hooks/queries';
+import { useAuditLogs, useDictionaries, useHealth, useTariffs } from '../hooks/queries';
 import { errorMessage } from '../lib/errors';
 import { CUSTOM_FIELD_ENTITY_LABELS, CUSTOM_FIELD_TYPE_LABELS, labelOf } from '../lib/labels';
 import { useRole } from '../lib/role';
@@ -18,7 +19,8 @@ const DICT_GROUP_LABELS: Record<string, string> = {
 };
 
 export function AdminPage() {
-  const { can } = useRole();
+  const { can, user } = useRole();
+  const health = useHealth();
   const dictionaries = useDictionaries();
   const audit = useAuditLogs(can('audit:read'));
   const tariffs = useTariffs(can('tariff:read'));
@@ -55,6 +57,8 @@ export function AdminPage() {
           />
         </div>
       )}
+
+      {health.data?.demo_mode && (!user || user.role === 'admin') && <DemoResetPanel />}
 
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
         <TariffsPanel />

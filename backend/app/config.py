@@ -93,6 +93,10 @@ class Settings(BaseSettings):
     ANTIFRAUD_MEDIAN_UNDERSTATEMENT_RATIO: float = 0.35
     ANTIFRAUD_MIN_REPAIR_MINUTES: int = 15
 
+    # Параметры генератора синтетических демо-данных при инициализации пустой БД
+    SEED_OFFICE_COUNT: int = 30
+    SEED_MONTHS: int = 12
+
     # Rate limiting (запросов в скользящем окне)
     RATE_LIMIT_AI_CHAT_REQUESTS: int = 20
     RATE_LIMIT_OCR_REQUESTS: int = 10

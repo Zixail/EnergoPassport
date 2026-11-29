@@ -26,4 +26,4 @@ benchmark = analyze_network(dataset["post_offices"], dataset.get("office_equipme
 strict_result = analyze_network(dataset["post_offices"], strict_data=True)
 ```
 
-Обычный benchmark продолжает использовать прежние допущения и fallback; отключение legacy IF само по себе не делает этот расчёт строгим. Рекомендации требуют проверки применимости, сценарная экономия не является измеренной. Полный интеграционный API в этом патче не создаётся.
+Обычный benchmark продолжает обслуживать доменную витрину рейтингов и ТСО; отключение `enable_legacy_isolation_forest=False` исключает дублирование с новым ресурсным `IsolationForest`. Единый промышленный оркестратор реализован в `ml/integration_pipeline.py` (`analyze_dataset` с поддержкой единой базы ГСОП `heating_base_c=20.0`), профили выдачи `summary` и `office` — в `ml/result_views.py`, а серверный REST-маршрут `GET /api/v1/analytics/ml-diagnostics` интегрирован с предпрогревом при старте и инвалидацией кеша по `SHA-256`.

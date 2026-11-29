@@ -9,6 +9,8 @@ import type {
   AuthRolesResponse,
   CustomFieldDef,
   CustomFieldDefCreate,
+  DemoResetRequest,
+  DemoResetResponse,
   DictionariesBundle,
   DictionaryItemCreate,
   Equipment,
@@ -209,6 +211,14 @@ async function request<T>(path: string, config: RequestConfig = {}): Promise<T> 
 
 export function getHealth(): Promise<HealthResponse> {
   return request<HealthResponse>('/health');
+}
+
+export function resetDemoStand(payload?: DemoResetRequest): Promise<DemoResetResponse> {
+  return request<DemoResetResponse>('/system/demo-reset', {
+    method: 'POST',
+    body: payload ?? {},
+    roleOverride: 'admin',
+  });
 }
 
 export function getAuthRoles(): Promise<AuthRolesResponse> {

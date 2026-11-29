@@ -1,5 +1,5 @@
 import { useMemo, useState, type ChangeEvent } from 'react';
-import { ScanLine, Search } from 'lucide-react';
+import { Download, ScanLine, Search } from 'lucide-react';
 import type { OcrResult } from '../api/types';
 import { ExportPanel } from '../components/forms/ExportPanel';
 import { ImportPanel } from '../components/forms/ImportPanel';
@@ -21,6 +21,14 @@ import { useRole } from '../lib/role';
 const FILE_BUTTON =
   'mt-3 inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition';
 const PAGE_SIZE = 25;
+
+const OCR_SAMPLES: ReadonlyArray<{ label: string; filename: string; mime: string }> = [
+  { label: 'Тепло 183038 (PNG)', filename: '01_teplo_183038_murmansk.png', mime: 'image/png' },
+  { label: 'Электро 190013 (PNG)', filename: '02_elektro_190013_spb.png', mime: 'image/png' },
+  { label: 'ХВС 354000 (PNG)', filename: '03_hvs_354000_sochi.png', mime: 'image/png' },
+  { label: 'Табло счётчика (PNG)', filename: '04_tablo_schetchika_24680.png', mime: 'image/png' },
+  { label: 'Пустой кадр (отказ)', filename: '06_pustoy_kadr_bez_pokazaniy.png', mime: 'image/png' },
+];
 
 export function ReadingsPage() {
   const { can } = useRole();
@@ -55,6 +63,23 @@ export function ReadingsPage() {
         input.value = '';
       },
     });
+  };
+
+  const handleSampleOcr = async (sample: { filename: string; mime: string }) => {
+    try {
+      const resp = await fetch(`/sample-receipts/${sample.filename}`);
+      if (!resp.ok) {
+        throw new Error('Образец не найден');
+      }
+      const blob = await resp.blob();
+      const file = new File([blob], sample.filename, { type: sample.mime });
+      ocr.mutate(file, {
+        onSuccess: (result) => setOcrResult(result),
+        onError: (err) => toast.error(errorMessage(err, 'Ошибка OCR-распознавания')),
+      });
+    } catch (err) {
+      toast.error(errorMessage(err, 'Не удалось загрузить демонстрационный образец'));
+    }
   };
 
   // Свежие показания сверху + фильтрация по индексу ОПС, ресурсу и источнику/аномалиям
@@ -110,13 +135,44 @@ export function ReadingsPage() {
               {ocr.isPending ? 'Распознаём…' : 'Загрузить фото / скан'}
               <input
                 type="file"
-                accept="image/*,.pdf"
+                accept="image/*,.pdf,.txt"
                 capture="environment"
                 disabled={!canOcr || ocr.isPending}
                 onChange={handleOcrUpload}
                 className="hidden"
               />
             </label>
+
+            <div className="mt-3 rounded-xl border border-slate-200/80 bg-post-surface/60 p-2.5">
+              <div className="text-[11px] font-medium text-slate-600">
+                Тестовые образцы квитанций и счётчиков (проверить в 1 клик или скачать файл):
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {OCR_SAMPLES.map((s) => (
+                  <span
+                    key={s.filename}
+                    className="inline-flex items-center overflow-hidden rounded-lg border border-slate-200 bg-white text-[11px]"
+                  >
+                    <button
+                      type="button"
+                      disabled={!canOcr || ocr.isPending}
+                      onClick={() => void handleSampleOcr(s)}
+                      className="px-2 py-1 font-medium text-post-black transition hover:bg-post-light disabled:opacity-50"
+                    >
+                      {s.label}
+                    </button>
+                    <a
+                      href={`/sample-receipts/${s.filename}`}
+                      download={s.filename}
+                      title={`Скачать ${s.filename}`}
+                      className="border-l border-slate-200 px-1.5 py-1 text-slate-500 transition hover:bg-slate-100 hover:text-post-blue"
+                    >
+                      <Download className="h-3 w-3" />
+                    </a>
+                  </span>
+                ))}
+              </div>
+            </div>
             {ocrResult && (
               ocrResult.recognized ? (
                 <div className="mt-3 rounded-xl bg-post-light p-3 text-xs text-post-navy">

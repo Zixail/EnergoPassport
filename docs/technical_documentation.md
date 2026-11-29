@@ -27,7 +27,7 @@
 |---|---|---|---|
 | **База данных** | `PostgreSQL 16` (`postgres:16-alpine`) в Docker; `SQLite` (`sqlite:///./energopassport.db`) для локального запуска и `pytest` | `postcode-db` (порт `5432:5432`, том `pgdata`) | Хранение паспортов ОПС, показаний, аномалий, задач ТО, справочников, пользователей и аудит-лога |
 | **Backend API** | `Python 3.12`, `FastAPI >= 0.111.0`, `SQLAlchemy >= 2.0.29`, `Pydantic v2 >= 2.7.0`, `Uvicorn`, `OpenPyXL` | `postcode-backend` (порт `8000:8000`, нерутовый пользователь `appuser`) | REST API `/api/v1/*`, JWT/RBAC, антифрод, rate-limit, аудит-лог, импорт/экспорт 1С, оркестрация ИИ-чата |
-| **Аналитика и ML** | Изолированные Python-пакеты `ml/` и `data/` (`numpy`, `scikit-learn`, опционально `rapidocr-onnxruntime` с pure-Python fallback) | Внутри `postcode-backend` (`PYTHONPATH=/app:/app/backend`) | Физика теплопритоков, ГСОП, когорты `k=5`, конвейер `Data Quality` + `Statistical` + `IsolationForest` + `R01..R12`, симулятор «Что если», OCR, сидер |
+| **Аналитика и ML** | Изолированные Python-пакеты `ml/` и `data/` (`numpy`, `scikit-learn`, `Pillow`, `rapidocr-onnxruntime` + кириллическая модель `eslav_PP-OCRv5`) | Внутри `postcode-backend` (`PYTHONPATH=/app:/app/backend`) | Физика теплопритоков, ГСОП (`20 °C`), когорты `k=5`, конвейер `Data Quality` + `Statistical` + `IsolationForest` + `R01..R12` с `SHA-256` кешем, симулятор «Что если», CPU OCR, параметрический сидер |
 | **Frontend + Proxy** | `React 18.3`, `TypeScript 5.6`, `Vite 5.4`, `Tailwind CSS 3.4`, `Recharts 2.13`, `Lucide React`, `Nginx Alpine` | `postcode-frontend` (порт `3000:80`) | Одностраничное веб-приложение (6 экранов + панель ИИ-помощника) и reverse proxy к бэкенду |
 
 **Сетевое взаимодействие и Nginx Proxy (`frontend/nginx.conf`):**
@@ -169,6 +169,8 @@ docker compose up --build
 | `RATE_LIMIT_AI_CHAT_REQUESTS` | `20` | `20` | Лимит запросов на `POST /api/v1/ai/chat` в окне |
 | `RATE_LIMIT_OCR_REQUESTS` | `10` | `10` | Лимит запросов на `POST /api/v1/readings/ocr` в окне |
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | `60` | Размер скользящего окна rate-limit, с |
+| `SEED_OFFICE_COUNT` | `60` | `30` | Число синтетических ОПС при первичной загрузке пустой БД (`10..150`) |
+| `SEED_MONTHS` | `18` | `12` | Глубина истории в месяцах при первичной загрузке пустой БД (`12..24`) |
 
 ### 2.3. Локальный запуск (без Docker) и команды тестирования
 
@@ -352,23 +354,23 @@ python -m pytest backend/tests/e2e -v
 | ОПС | Регион | Код аномалии | Служба | Severity | Факт vs Эталон | Экономия ₽/год (ML) | CAPEX ₽ | Окупаемость (мес.) | Попадает в БД при автосиде? |
 |---|---|---|---|---|---|---:|---:|---:|---|
 | `190013` | `RU-SPE` | `illegal_tap_mining` | `security` | `critical` | ЭЭ `3370.6` vs `1609.1` (`+109.5%`, ночь `62%`) | `173 328` | `0` | `0.0` | **Да** |
-| `354003` | `RU-KDA` | `it_no_sleep` | `it` | `medium` | ЭЭ `2328.8` vs `1627.2` (`+43.1%`, ночь `44.5%`) | `65 124` | `12 500` | `2.3` | **Нет** *(см. пояснение)* |
+| `354003` | `RU-KDA` | `it_no_sleep` | `it` | `medium` | ЭЭ `2328.8` vs `1627.2` (`+43.1%`, ночь `44.5%`) | `65 124` | `12 500` | `2.3` | **Да** |
 | `183038` | `RU-MUR` | `envelope_heat_loss` | `maintenance` | `high` | Тепло `5.66` vs `4.07` (`+39.0%`) | `36 924` | `215 000` | `39.6` | **Да** |
 | `190025` | `RU-SPE` | `water_leak` | `maintenance` | `high` | ХВС `40.6` vs `11.83` (`+243.2%`, ночь `48.5%`) | `29 868` | `6 500` | `2.6` | **Да** |
 | `101002` | `RU-MOW` | `overheat_open_windows` | `maintenance` | `high` | Тепло `3.32` vs `2.32` (`+43.0%`, `t_in=26.5 °C`) | `19 071` | `185 000` | `63.1` | **Да** |
 | `184010` | `RU-MUR` | `staff_microclimate_risk` | `hr` | `medium` | ЭЭ `2038.6` vs `1753.2` (`t_in=16.8 °C`) | `16 800` | `38 000` | `15.8` | **Да** |
 | `101004` | `RU-MOW` | `warm_winter_trap` | `maintenance` | `medium` | Тепло `2.64` vs `2.36` (`+12.0%`, оттепель `+15.2%` к ГСОП) | `5 388` | `9 500` | `11.5` | **Да** |
 
-> **Критичное пояснение разницы между БД и standalone ML:**
-> - При **автономном вызове** `ml.passport_benchmark.analyze_network(ds['post_offices'], ds['office_equipment'], ds['meter_readings'], ds['tariffs'])` обнаруживаются все **7 аномалий** с суммарной экономией **`346 503 ₽/год`** (прямая экстраполяция на 30 000 ОПС: `346 503 000 ₽/год`).
-> - При **инициализации БД через бэкенд** (`backend/app/services/analytics_engine.py:493-538`) `run_anomaly_detection` формирует `offices_payload` только со скаляром `equipment_heat_kw`, но **не передаёт массив `equipment`** в `analyze_network(offices_payload, readings_payload, tariffs_payload)`. В результате `has_24h_it_ac` в `ml/passport_benchmark.py` остаётся `False`, и кейс `it_no_sleep` (`354003`, `65 124 ₽/год`) не попадает в таблицу `anomalies`. Поэтому через `GET /api/v1/analytics/overview` возвращаются **6 активных аномалий** на сумму **`281 379 ₽/год`**, а с консервативным множителем `0.65` поле `scaled_30k_saving_year_rub` составляет **`182 896 350 ₽/год`**.
+> **Синхронизация доменного детектора и ML-конвейера:**
+> При инициализации БД `run_anomaly_detection` передаёт в `ml.passport_benchmark.analyze_network` полные паспорта, `equipment_by_office`, показания и действующие тарифы на период, обнаруживая все **7 эталонных аномалий** (`346 503 ₽/год` на базовом сиде 30 ОПС; при консервативном коэффициенте `× 0.65` поле `scaled_30k_saving_year_rub` составляет **`225 226 950 ₽/год`**). Дополнительно каждая карточка открытой аномалии обогащается подтверждениями статистического детектора и направленного `Isolation Forest` из `ml/integration_pipeline.py` (на единой нормативной базе ГСОП `20.0 °C`).
 
 ### 4.3. Маркеры синтетики и лицензионная чистота
 
 - **Защита от утечки ПДн:** все ФИО содержат явный маркер `"(синтетические данные)"` (или `"(синтетика)"` в резервном мини-сиде `seed_loader.py`), все адреса — `"(учебный адрес)"`, все телефоны имеют синтетический формат `+7 (900) 000-XX-YY`, а запись `AuditLog(action="seed_initialized")` фиксирует `{"synthetic_only": True}`.
 - **Лицензии зависимостей:**
+  - Корневая лицензия репозитория: `MIT` (`LICENSE`).
   - `backend/requirements.txt`: `fastapi` (MIT), `uvicorn` (BSD-3-Clause), `sqlalchemy` (MIT), `pydantic` (MIT), `pydantic-settings` (MIT), `python-multipart` (Apache-2.0), `httpx` (BSD-3-Clause), `openpyxl` (MIT), `pyyaml` (MIT), `pytest` (MIT). **Оговорка:** пакет `psycopg[binary]` (используется только как драйвер PostgreSQL в Docker) распространяется под upstream-лицензией `LGPL-3.0`.
-  - `ml/requirements.txt`: `numpy` (BSD-3-Clause), `scikit-learn` (BSD-3-Clause); опциональные `rapidocr-onnxruntime` (Apache-2.0) и `catboost` (Apache-2.0) закомментированы и необязательны.
+  - `ml/requirements.txt`: `numpy` (BSD-3-Clause), `scikit-learn` (BSD-3-Clause), `Pillow` (MIT-CMU), `rapidocr-onnxruntime` и модель `eslav_PP-OCRv5_rec_mobile.onnx` (Apache-2.0).
   - `frontend/package.json`: `react` / `react-dom` (MIT), `recharts` (MIT), `lucide-react` (ISC), `vite` / `tailwindcss` / `postcss` / `autoprefixer` (MIT), `typescript` (Apache-2.0).
 
 ---
@@ -455,10 +457,10 @@ $$F_{\text{combined}} = 1 - \prod_{i} \left(1 - \min(0.65,\ f_i)\right), \qquad 
 
 ### 5.5. Алгоритм OCR квитанций и фото счётчиков (`ml/receipt_ocr.py`, `routers/readings.py`)
 
-1. Вход: файл до **10 МБ** (`HTTP 413` при превышении), допустимые расширения `{.png, .jpg, .jpeg, .webp, .bmp, .pdf, .txt}` (`HTTP 400` при другом расширении), лимит **`10 req / 60s`**.
-2. Проверка сигнатур изображений (`PNG`, `JPEG`, `BMP`, `WEBP`, `TIFF`). При наличии опционального `rapidocr-onnxruntime` запускается локальный CPU-OCR с расчётом среднего `confidence` (или `0.91`).
-3. При отсутствии `RapidOCR` или нераспознанном бинарном файле работает детерминированный `_fallback_parse`: извлекает поля regex-ами из UTF-8 текстовых подсказок (например, `.txt`/SVG, `confidence = 0.94`), иначе берёт число из имени файла или вычисляет детерминированный SHA-256 сдвиг (`confidence = 0.89`).
-4. На уровне роутера `readings.py` результат дополнительно сверяется с реальным прибором учёта в БД (`Meter`) и при отсутствии `reading_value` предлагает инкремент от последнего показания (`+1320.0` для ЭЭ, `+4.2` для тепла, `+15.0` для воды/газа).
+1. Вход: файл до **10 МБ** (`HTTP 413` при превышении), допустимые расширения `{.png, .jpg, .jpeg, .webp, .bmp, .tif, .tiff, .pdf, .txt}` (`HTTP 400` при другом расширении), лимит **`10 req / 60s`**.
+2. Для бинарных изображений (`PNG`, `JPEG`, `BMP`, `WEBP`, `TIFF`) вызывается `parse_meter_image` из `ml/receipt_ocr.py` на базе локального движка `rapidocr-onnxruntime` с кириллической моделью `eslav_PP-OCRv5_rec_mobile.onnx` (CPU).
+3. Если на изображении отсутствуют читаемые показания или число неоднозначно, эндпоинт честно возвращает `recognized=false` (`reading_value = 0.0`) без генерации вымышленных чисел; в интерфейсе отображается предупреждение без кнопки подстановки.
+4. Для текстовых ведомостей (`.txt`) выполняется строгий regex-разбор фактических полей (`_extract_fields_from_text`), а при наличии почтового индекса ОПС в распознанном тексте автоматически подтягивается серийный номер прибора учёта из таблицы `meters`. Набор готовых образцов для ручной и автоматической проверки формируется скриптом `data/generate_receipt_images.py` в `data/sample_receipts/`.
 
 ---
 
@@ -466,12 +468,13 @@ $$F_{\text{combined}} = 1 - \prod_{i} \left(1 - \min(0.65,\ f_i)\right), \qquad 
 
 ### 6.1. Полный реестр маршрутов REST API (`docs/openapi.yaml` v3.1.0)
 
-Все маршруты `/api/v1/*` и корневой `GET /` синхронизированы между FastAPI-роутерами и `docs/openapi.yaml` (проверяется автотестом `test_openapi_yaml_sync_with_app_openapi`, общий пакет автотестов — **`309 passed` backend/E2E + `183` ML-теста**).
+Все маршруты `/api/v1/*` и корневой `GET /` синхронизированы между FastAPI-роутерами и `docs/openapi.yaml` (проверяется автотестом `test_openapi_yaml_sync_with_app_openapi`, общий пакет автотестов — **`309 passed` backend/E2E + `184` ML-теста = `493` теста**).
 
 | № | Метод и путь | Назначение | Доступ (факт кода) | Rate Limit | Коды ответа (`openapi.yaml`) |
 |---|---|---|---|---|---|
 | 0 | `GET /` | Метаданные сервиса (вне `/api/v1`) | Публично | — | `200` |
 | 1 | `GET /api/v1/health` | Статус сервиса, БД, `llm_provider`, `demo_mode` | Публично | — | `200` |
+| 1а | `POST /api/v1/system/demo-reset` | Сброс и перегенерация синтетического стенда (`office_count`, `months`) при `DEMO_MODE=true` | `admin` (только при `DEMO_MODE=true`) | — | `200`, `401`, `403`, `422` |
 | 2 | `POST /api/v1/auth/login` | Вход по логину/паролю, выдача HS256 JWT | Публично | — | `200`, `401`, `422` |
 | 3 | `GET /api/v1/auth/me` | Профиль текущего авторизованного пользователя | Любая роль | — | `200`, `401` |
 | 4 | `GET /api/v1/auth/roles` | Список 5 ролей и активная роль | Любая роль | — | `200`, `401` |
