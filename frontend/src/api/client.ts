@@ -351,6 +351,32 @@ export function downloadAnomalyAct(anomalyId: number, format: 'html' | 'xlsx'): 
   return downloadFile(`/analytics/anomalies/${anomalyId}/act`, { format }, `akt_${anomalyId}.${format}`);
 }
 
+export async function fetchAnomalyActHtml(anomalyId: number): Promise<string> {
+  const token = getAuthToken();
+  const response = await fetch(
+    `${API_BASE_URL}/analytics/anomalies/${anomalyId}/act${buildQueryString({ format: 'html' })}`,
+    {
+      headers: {
+        'X-Demo-Role': activeDemoRole,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    },
+  );
+  if (!response.ok) {
+    let message = `Не удалось сформировать Акт (${response.status})`;
+    try {
+      const payload = (await response.json()) as { detail?: unknown };
+      if (typeof payload.detail === 'string') {
+        message = payload.detail;
+      }
+    } catch {
+      // тело ошибки не в формате JSON
+    }
+    throw new ApiError(response.status, message);
+  }
+  return response.text();
+}
+
 /** Открывает печатную форму Акта в новой вкладке браузера вместо принудительного скачивания файла. */
 export async function openAnomalyActPrintView(anomalyId: number): Promise<void> {
   const previewWin = window.open('', '_blank');

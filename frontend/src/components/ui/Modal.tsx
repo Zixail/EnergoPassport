@@ -7,7 +7,7 @@ interface ModalProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  size?: 'md' | 'lg';
+  size?: 'md' | 'lg' | 'xl';
 }
 
 /** Диалог: закрывается по Esc и клику на подложку; на телефоне выезжает снизу. */
@@ -39,8 +39,8 @@ export function Modal({ open, title, onClose, children, footer, size = 'md' }: M
         aria-modal="true"
         aria-label={title}
         onMouseDown={(event) => event.stopPropagation()}
-        className={`flex max-h-[90vh] w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl ${
-          size === 'lg' ? 'sm:max-w-3xl' : 'sm:max-w-lg'
+        className={`flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl ${
+          size === 'xl' ? 'sm:max-w-5xl' : size === 'lg' ? 'sm:max-w-3xl' : 'sm:max-w-lg'
         }`}
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">

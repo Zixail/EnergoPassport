@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { ClipboardPlus, FileSpreadsheet, MessageSquareText, Printer, ShieldAlert } from 'lucide-react';
 import { useAskAi } from '../ai/AiContext';
 import { Link } from 'react-router-dom';
-import { downloadAnomalyAct, openAnomalyActPrintView } from '../../api/client';
+import { downloadAnomalyAct } from '../../api/client';
 import type { AnomalyRecommendation, AnomalyStatusCode, MaintenanceTaskType } from '../../api/types';
 import { useOffices } from '../../hooks/queries';
 import { errorMessage } from '../../lib/errors';
@@ -20,6 +20,7 @@ import { TaskFormModal } from '../forms/TaskFormModal';
 import { AnomalyStatusBadge, SeverityBadge } from '../ui/Badges';
 import { Button } from '../ui/Button';
 import { useToast } from '../ui/Toast';
+import { ActPreviewModal } from './ActPreviewModal';
 import { AnomalyStatusModal } from './AnomalyStatusModal';
 
 function suggestedTaskType(item: AnomalyRecommendation): MaintenanceTaskType {
@@ -88,6 +89,7 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
   const toast = useToast();
   const offices = useOffices();
   const [taskOpen, setTaskOpen] = useState(false);
+  const [actPreviewOpen, setActPreviewOpen] = useState(false);
   const [target, setTarget] = useState<AnomalyStatusCode | null>(null);
   const antifraud = isAntifraud(item.anomaly_code);
 
@@ -96,9 +98,7 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
   const manageable = active && can('anomaly:manage') && (!office || inScope(office));
 
   const openPrintAct = () => {
-    openAnomalyActPrintView(item.id).catch((err: unknown) =>
-      toast.error(errorMessage(err, 'Не удалось открыть печатный Акт')),
-    );
+    setActPreviewOpen(true);
   };
 
   const downloadExcelAct = () => {
@@ -232,6 +232,10 @@ export function AnomalyCard({ item }: { item: AnomalyRecommendation }) {
           suggestedTaskType={suggestedTaskType(item)}
           onClose={() => setTarget(null)}
         />
+      )}
+
+      {actPreviewOpen && (
+        <ActPreviewModal item={item} onClose={() => setActPreviewOpen(false)} />
       )}
 
       {taskOpen && (

@@ -1625,6 +1625,11 @@ def _evaluate_reading_anomaly(
                 sav_y = round(sav_m * 7.0, 2)
                 capex = 165000.0
                 payback = round(capex / sav_m, 1) if sav_m > 0 else 0.0
+                win_ru = {
+                    "wood_old": "старые деревянные рамы",
+                    "pvc_single": "однокамерные ПВХ",
+                    "pvc_energy": "энергосберегающие ПВХ",
+                }.get(str(office.window_type or ""), str(office.window_type or "не указано"))
                 return {
                     "severity": "high",
                     "target_department": "maintenance",
@@ -1635,9 +1640,9 @@ def _evaluate_reading_anomaly(
                     "potential_saving_rub_month": sav_m,
                     "potential_saving_rub_year": sav_y,
                     "explanation_ru": (
-                        f"С учётом погодной нормализации (ГСОП месяца, T_улицы={reading.outdoor_temp_c or 0.0:.1f} °C) "
+                        f"С учётом погодной нормализации (ГСОП месяца, наружная температура {reading.outdoor_temp_c or 0.0:.1f} °C) "
                         f"расход тепла за {reading.period} ({consumption:.2f} Гкал) превышает медиану близнецов ({baseline:.2f} Гкал) на {eff_over:.1f}%. "
-                        f"Высокие трансмиссионные потери через ограждающие конструкции (окна: {office.window_type}, холодный тамбур: {'да' if office.has_cold_extension else 'нет'})."
+                        f"Повышенные трансмиссионные потери через ограждающие конструкции (остекление: {win_ru}, холодный тамбур: {'да' if office.has_cold_extension else 'нет'})."
                     ),
                     "recommended_action_ru": (
                         "Включить ОПС в адресную программу замены деревянных рам на энергосберегающие ПВХ-окна и установить воздушно-тепловую завесу тамбура."
@@ -2095,10 +2100,83 @@ def run_what_if_simulation(db: Session, req: WhatIfRequest) -> WhatIfResponse:
     )
 
 
+_ACT_MONTHS_RU = {
+    "01": "январь",
+    "02": "февраль",
+    "03": "март",
+    "04": "апрель",
+    "05": "май",
+    "06": "июнь",
+    "07": "июль",
+    "08": "август",
+    "09": "сентябрь",
+    "10": "октябрь",
+    "11": "ноябрь",
+    "12": "декабрь",
+}
+
+_ACT_CODE_REPLACEMENTS = (
+    ("wood_old", "старые деревянные рамы"),
+    ("pvc_single", "однокамерные ПВХ"),
+    ("pvc_energy", "энергосберегающие ПВХ"),
+    ("central_tso", "центральное теплоснабжение (ТСО)"),
+    ("own_gas_boiler", "собственная газовая котельная"),
+    ("electric_heating", "электроотопление"),
+    ("rented_mkd", "встроенное помещение в МКД"),
+    ("own_building", "собственное здание"),
+    ("T_улицы=", "наружная температура "),
+    ("T_зала=", "температура в зале "),
+    ("T_подачи=", "подача "),
+    ("T_обратки=", "обратка "),
+)
+
+
+def _clean_synthetic_tag(value: str | None) -> str:
+    cleaned = re.sub(
+        r"\s*\((?:учебный адрес|синтетические данные|тестовые данные|синтетика|тест)\)",
+        "",
+        str(value or ""),
+        flags=re.IGNORECASE,
+    ).strip()
+    return cleaned
+
+
+def _humanize_act_text(value: str | None) -> str:
+    txt = _clean_synthetic_tag(value)
+    for raw_token, ru_token in _ACT_CODE_REPLACEMENTS:
+        txt = txt.replace(raw_token, ru_token)
+    return txt
+
+
+def _format_act_rub(value: float | int | None) -> str:
+    if value is None:
+        return "—"
+    num = float(value)
+    if abs(num - round(num)) < 0.01:
+        return f"{int(round(num)):,}".replace(",", " ")
+    return f"{num:,.2f}".replace(",", " ").replace(".", ",")
+
+
+def _format_act_period(period: str | None) -> str:
+    raw = str(period or "").strip()
+    if len(raw) == 7 and raw[4] == "-":
+        m_name = _ACT_MONTHS_RU.get(raw[5:7])
+        if m_name:
+            return f"{m_name} {raw[:4]} г."
+    return raw or "—"
+
+
+def _format_act_date(iso_date: str) -> str:
+    if len(iso_date) == 10 and iso_date[4] == "-" and iso_date[7] == "-":
+        return f"{iso_date[8:10]}.{iso_date[5:7]}.{iso_date[:4]} г."
+    return iso_date
+
+
 def _build_anomaly_act_context(db: Session, anomaly: Anomaly) -> dict[str, Any]:
     office = anomaly.office
     region = office.region if office else None
     rt = anomaly.resource_type
+    res_code = rt.code if rt else "unknown"
     reading = db.scalar(
         select(MeterReading)
         .where(
@@ -2110,14 +2188,18 @@ def _build_anomaly_act_context(db: Session, anomaly: Anomaly) -> dict[str, Any]:
     )
 
     ownership_label = (
-        "Арендованное / встроенное помещение в МКД"
+        "Арендованное / встроенное помещение в жилом МКД"
         if (office and office.ownership_type == "rented_mkd")
-        else ("Собственное здание АО «Почта России»" if (office and office.ownership_type == "own_building") else "Не указано")
+        else (
+            "Собственное здание АО «Почта России»"
+            if (office and office.ownership_type == "own_building")
+            else "Основной фонд ОПС"
+        )
     )
     cf = (office.custom_fields or {}) if office else {}
-    uk_name = cf.get("uk_company_name") or ""
-    tso_name = (office.tso_name if office else None) or uk_name or "Ресурсоснабжающая организация / УК"
-    tso_contract = (office.tso_contract_number if office else None) or cf.get("tso_contract_number") or "Не указан"
+    uk_name = str(cf.get("uk_company_name") or "").strip()
+    tso_name = (office.tso_name if office else None) or uk_name or "Теплоснабжающая организация / УК"
+    tso_contract = (office.tso_contract_number if office else None) or cf.get("tso_contract_number") or "Б/Н"
     tso_schedule = (office.tso_temp_schedule if office else None) or "95/70"
 
     base_t = region.base_indoor_temp_c if region else 20.0
@@ -2125,22 +2207,61 @@ def _build_anomaly_act_context(db: Session, anomaly: Anomaly) -> dict[str, Any]:
     in_t = reading.indoor_temp_c if reading else None
     sup_t = reading.supply_temp_c if reading else None
     ret_t = reading.return_temp_c if reading else None
+    night_pct = reading.night_share_pct if reading else None
     hdd_val = round(compute_hdd_month(out_t, base_t), 1) if out_t is not None else None
-    exp_tso = expected_tso_temps(tso_schedule, out_t, base_t)
+    exp_tso = expected_tso_temps(tso_schedule, out_t, base_t) if res_code == "heat" else None
 
-    is_claim = (
-        anomaly.anomaly_code in ("overheat_open_windows", "tso_underheating", "tso_return_temp_violation", "water_leak")
-        or (office is not None and office.ownership_type == "rented_mkd")
-    )
-    act_title = (
-        "АКТ-ПРЕТЕНЗИЯ В ТСО / УК НА ПЕРЕРАСЧЁТ ПЛАТЫ И РЕГУЛИРОВКУ ПАРАМЕТРОВ"
-        if is_claim
-        else "АКТ КОМИССИОННОГО ОБСЛЕДОВАНИЯ ЭНЕРГОПОТРЕБЛЕНИЯ ОПС"
-    )
+    dept_labels = {
+        "maintenance": "Служба эксплуатации (АХД)",
+        "security": "Служба экономической и информационной безопасности (СБ)",
+        "it": "Департамент ИТ-инфраструктуры",
+        "hr": "Служба охраны труда и работы с персоналом",
+    }
+    dept_label = dept_labels.get(str(anomaly.target_department or ""), "Профильная служба УФПС")
 
+    is_heat = res_code == "heat"
+    is_water = res_code in ("cold_water", "hot_water")
+    is_mkd = bool(office is not None and office.ownership_type == "rented_mkd")
+
+    if is_heat:
+        is_heat_claim = (
+            anomaly.anomaly_code in ("overheat_open_windows", "tso_underheating", "tso_return_temp_violation", "warm_winter_trap")
+            or is_mkd
+        )
+        act_kind = "heat_claim" if is_heat_claim else "heat_audit"
+        act_title = (
+            "АКТ-ПРЕТЕНЗИЯ В ТСО / УК НА ПЕРЕРАСЧЁТ ПЛАТЫ ЗА ТЕПЛОСНАБЖЕНИЕ И РЕГУЛИРОВКУ ИТП"
+            if is_heat_claim
+            else "АКТ КОМИССИОННОГО ОБСЛЕДОВАНИЯ ТЕПЛОВОГО КОНТУРА И УЗЛА УЧЁТА ОПС"
+        )
+    elif is_water:
+        act_kind = "water_claim" if is_mkd else "water_audit"
+        act_title = (
+            "АКТ ОБСЛЕДОВАНИЯ УЗЛА ВОДОСНАБЖЕНИЯ И ПРЕТЕНЗИЯ В УК / РСО"
+            if is_mkd
+            else "АКТ КОМИССИОННОГО ОБСЛЕДОВАНИЯ СИСТЕМЫ ВОДОСНАБЖЕНИЯ ОПС"
+        )
+    elif anomaly.target_department == "security":
+        act_kind = "security_audit"
+        act_title = "АКТ КОМИССИОННОЙ ПРОВЕРКИ ЭЛЕКТРОПОТРЕБЛЕНИЯ И ВНУТРЕННЕГО КОНТРОЛЯ (СБ / АХД)"
+    else:
+        act_kind = "internal_audit"
+        act_title = "АКТ КОМИССИОННОГО ОБСЛЕДОВАНИЯ ЭНЕРГОПОТРЕБЛЕНИЯ ОПС"
+
+    raw_expl = str(anomaly.explanation_ru or "")
+    ml_match = _ML_CONFIRMATION_RE.search(raw_expl)
+    ml_verification_note = ml_match.group(0).strip() if ml_match else None
+    clean_expl = _ML_CONFIRMATION_RE.sub("", raw_expl).strip()
+
+    today_iso = date.today().isoformat()
     return {
-        "act_number": f"ЭП-{anomaly.id}-{anomaly.period}",
-        "act_date": date.today().isoformat(),
+        "act_kind": act_kind,
+        "is_heat": is_heat,
+        "is_water": is_water,
+        "is_mkd": is_mkd,
+        "act_number": f"ЭП-{anomaly.id}/{anomaly.period}",
+        "act_date": today_iso,
+        "act_date_ru": _format_act_date(today_iso),
         "act_title": act_title,
         "postal_code": office.postal_code if office else "",
         "office_name": office.name if office else "",
@@ -2149,13 +2270,17 @@ def _build_anomaly_act_context(db: Session, anomaly: Anomaly) -> dict[str, Any]:
         "macroregion": (region.macroregion if region and region.macroregion else "Макрорегион"),
         "ufps_name": (region.ufps_name if region and region.ufps_name else (region.name if region else "")),
         "ownership_label": ownership_label,
-        "responsible_name": (office.responsible_name if office else None) or "Руководитель ОПС / АХО",
+        "responsible_name": (office.responsible_name if office else None) or "Руководитель АХО / ОПС",
+        "dept_label": dept_label,
         "tso_name": tso_name,
+        "uk_or_water_org": uk_name or "Управляющая компания / Водоканал",
         "tso_contract": tso_contract,
         "tso_schedule": tso_schedule,
+        "resource_code": res_code,
         "resource_name": rt.name if rt else "Коммунальный ресурс",
         "unit": rt.unit if rt else "",
         "period": anomaly.period,
+        "period_ru": _format_act_period(anomaly.period),
         "anomaly_code": anomaly.anomaly_code,
         "severity": anomaly.severity,
         "actual_value": anomaly.actual_value,
@@ -2167,29 +2292,31 @@ def _build_anomaly_act_context(db: Session, anomaly: Anomaly) -> dict[str, Any]:
         "indoor_temp_c": in_t,
         "supply_temp_c": sup_t,
         "return_temp_c": ret_t,
+        "night_share_pct": night_pct,
         "exp_supply_temp_c": exp_tso[0] if exp_tso else None,
         "exp_return_temp_c": exp_tso[1] if exp_tso else None,
         "hdd_month": hdd_val,
-        "explanation_ru": anomaly.explanation_ru,
+        "explanation_ru": clean_expl,
+        "ml_verification_note": ml_verification_note,
         "recommended_action_ru": anomaly.recommended_action_ru,
     }
 
 
 def build_anomaly_act_html(db: Session, anomaly: Anomaly) -> str:
-    """Формирует безопасный (html.escape) печатный HTML Акт осмотра / Акт-претензию в ТСО/УК."""
+    """Формирует безопасный (html.escape) печатный бланк A4 Акта обследования / претензии в ТСО или УК."""
     ctx = _build_anomaly_act_context(db, anomaly)
     anomaly_labels_ru = {
-        "illegal_tap_mining": "Несанкционированное подключение",
-        "overheat_open_windows": "Перетоп клиентского зала",
-        "envelope_heat_loss": "Теплопотери ограждающих конструкций",
-        "water_leak": "Скрытая утечка ХВС",
-        "it_no_sleep": "Работа ИТ-оборудования без ночного режима",
-        "staff_microclimate_risk": "Нарушение температурного режима рабочих мест",
-        "warm_winter_trap": "Скрытый перерасход тепла в оттепель",
-        "tso_underheating": "Недогрев теплоносителя со стороны ТСО",
-        "tso_return_temp_violation": "Завышение температуры обратной сетевой воды",
-        "overconsumption_spike": "Скачок потребления ресурса",
-        "overconsumption": "Превышение нормы потребления",
+        "illegal_tap_mining": "Несанкционированное подключение сторонней нагрузки",
+        "overheat_open_windows": "Перетоп помещения сверх температурного графика",
+        "envelope_heat_loss": "Повышенные теплопотери ограждающих конструкций",
+        "water_leak": "Скрытая утечка в системе водоснабжения",
+        "it_no_sleep": "Круглосуточная работа ИТ-оборудования вне смены",
+        "staff_microclimate_risk": "Отклонение микроклимата рабочих мест от нормы СанПиН",
+        "warm_winter_trap": "Превышение удельного расхода тепла в оттепель",
+        "tso_underheating": "Недогрев теплоносителя на вводе со стороны ТСО",
+        "tso_return_temp_violation": "Превышение температуры обратной сетевой воды",
+        "overconsumption_spike": "Сверхнормативный скачок потребления ресурса",
+        "overconsumption": "Превышение когортной нормы потребления",
     }
     severity_labels_ru = {
         "low": "низкая",
@@ -2197,94 +2324,217 @@ def build_anomaly_act_html(db: Session, anomaly: Anomaly) -> str:
         "high": "высокая",
         "critical": "критическая",
     }
-    clean_addr = re.sub(
-        r"\s*\((?:учебный адрес|синтетические данные|тестовые данные|синтетика|тест)\)",
-        "",
-        str(ctx["address"] or ""),
-        flags=re.IGNORECASE,
-    ).strip()
-    clean_resp = re.sub(
-        r"\s*\((?:учебный адрес|синтетические данные|тестовые данные|синтетика|тест)\)",
-        "",
-        str(ctx["responsible_name"] or ""),
-        flags=re.IGNORECASE,
-    ).strip()
-    clean_tso = re.sub(
-        r"\s*\((?:учебный адрес|синтетические данные|тестовые данные|синтетика|тест)\)",
-        "",
-        str(ctx["tso_name"] or ""),
-        flags=re.IGNORECASE,
-    ).strip()
-    view_ctx = {
-        **ctx,
-        "address": clean_addr or ctx["address"],
-        "responsible_name": clean_resp or ctx["responsible_name"],
-        "tso_name": clean_tso or ctx["tso_name"],
-        "anomaly_label_ru": anomaly_labels_ru.get(str(ctx["anomaly_code"]), str(ctx["anomaly_code"])),
-        "severity_label_ru": severity_labels_ru.get(str(ctx["severity"]), str(ctx["severity"])),
-    }
-    esc = {k: html.escape(str(v)) if v is not None else "—" for k, v in view_ctx.items()}
+
+    clean_addr = _clean_synthetic_tag(ctx["address"]) or str(ctx["address"] or "—")
+    clean_resp = _clean_synthetic_tag(ctx["responsible_name"]) or "Руководитель АХО / ОПС"
+    clean_tso = _clean_synthetic_tag(ctx["tso_name"]) or str(ctx["tso_name"] or "—")
+    clean_uk = _clean_synthetic_tag(ctx["uk_or_water_org"]) or "Управляющая компания / РСО"
+    clean_expl = _humanize_act_text(ctx["explanation_ru"]) or "—"
+    clean_rec = _humanize_act_text(ctx["recommended_action_ru"]) or "—"
+
+    e = lambda v: html.escape(str(v)) if v is not None else "—"
+    digits = 2 if ctx["resource_code"] == "heat" else 1
+    actual_fmt = f"{float(ctx['actual_value'] or 0.0):.{digits}f}"
+    expected_fmt = f"{float(ctx['expected_twin_value'] or 0.0):.{digits}f}"
+    over_fmt = f"{float(ctx['overconsumption_pct'] or 0.0):.1f}"
+    area_fmt = f"{float(ctx['area_sqm'] or 0.0):.1f}".replace(".", ",")
+    rub_m_fmt = _format_act_rub(ctx["potential_saving_rub_month"])
+    rub_y_fmt = _format_act_rub(ctx["potential_saving_rub_year"])
+
+    # Дополнительные строки раздела 1 по типу ресурса
+    if ctx["is_heat"]:
+        sec1_extra_rows = (
+            f"<tr><th>Теплоснабжающая организация (ТСО) / УК</th><td>{e(clean_tso)}</td></tr>\n"
+            f"      <tr><th>Договор теплоснабжения и график</th><td>№ {e(ctx['tso_contract'])} · температурный график {e(ctx['tso_schedule'])} °C</td></tr>"
+        )
+    elif ctx["is_water"] and ctx["is_mkd"]:
+        sec1_extra_rows = (
+            f"<tr><th>Обслуживающая организация (УК / РСО)</th><td>{e(clean_uk)}</td></tr>\n"
+            f"      <tr><th>Профильное подразделение Почты России</th><td>{e(ctx['dept_label'])}</td></tr>"
+        )
+    else:
+        sec1_extra_rows = (
+            f"<tr><th>Профильное подразделение контроля</th><td>{e(ctx['dept_label'])}</td></tr>"
+        )
+
+    # Строки параметров режима в разделе 2 по типу ресурса
+    regime_rows: list[str] = []
+    if ctx["is_heat"]:
+        out_str = f"{float(ctx['outdoor_temp_c']):.1f} °C" if ctx["outdoor_temp_c"] is not None else "—"
+        in_str = f"{float(ctx['indoor_temp_c']):.1f} °C" if ctx["indoor_temp_c"] is not None else "—"
+        hdd_str = f"{float(ctx['hdd_month']):.1f} °C·сут" if ctx["hdd_month"] is not None else "—"
+        regime_rows.append(
+            f"<tr><th>Погодные условия и микроклимат</th>"
+            f"<td>Наружный воздух: {e(out_str)} · Помещение ОПС: {e(in_str)} · ГСОП периода: {e(hdd_str)}</td></tr>"
+        )
+        if ctx["supply_temp_c"] is not None or ctx["return_temp_c"] is not None:
+            sup_str = f"{float(ctx['supply_temp_c']):.1f} °C" if ctx["supply_temp_c"] is not None else "—"
+            ret_str = f"{float(ctx['return_temp_c']):.1f} °C" if ctx["return_temp_c"] is not None else "—"
+            esup_str = f"{float(ctx['exp_supply_temp_c']):.1f} °C" if ctx["exp_supply_temp_c"] is not None else "—"
+            eret_str = f"{float(ctx['exp_return_temp_c']):.1f} °C" if ctx["exp_return_temp_c"] is not None else "—"
+            regime_rows.append(
+                f"<tr><th>Параметры теплоносителя (подача / обратка)</th>"
+                f"<td>Подача факт: <b>{e(sup_str)}</b> (по графику {e(esup_str)}) · "
+                f"Обратка факт: <b>{e(ret_str)}</b> (по графику {e(eret_str)})</td></tr>"
+            )
+        elif ctx["exp_supply_temp_c"] is not None and ctx["exp_return_temp_c"] is not None:
+            regime_rows.append(
+                f"<tr><th>Расчётный режим по графику ТСО ({e(ctx['tso_schedule'])} °C)</th>"
+                f"<td>Нормативная подача / обратка при данной погоде: "
+                f"{float(ctx['exp_supply_temp_c']):.1f} °C / {float(ctx['exp_return_temp_c']):.1f} °C "
+                f"(подлежит инструментальной фиксации при осмотре ИТП)</td></tr>"
+            )
+    else:
+        if ctx["night_share_pct"] is not None:
+            regime_rows.append(
+                f"<tr><th>Доля ночного потребления (вне рабочей смены)</th>"
+                f"<td><b>{float(ctx['night_share_pct']):.1f}%</b> от месячного объёма</td></tr>"
+            )
+        if ctx["indoor_temp_c"] is not None or ctx["outdoor_temp_c"] is not None:
+            out_str = f"{float(ctx['outdoor_temp_c']):.1f} °C" if ctx["outdoor_temp_c"] is not None else "—"
+            in_str = f"{float(ctx['indoor_temp_c']):.1f} °C" if ctx["indoor_temp_c"] is not None else "—"
+            regime_rows.append(
+                f"<tr><th>Температурные условия периода</th>"
+                f"<td>Наружный воздух: {e(out_str)} · Клиентский зал ОПС: {e(in_str)}</td></tr>"
+            )
+
+    if ctx["ml_verification_note"]:
+        regime_rows.append(
+            f"<tr><th>Верификация АИС «Почта.ЭнергоПаспорт»</th>"
+            f"<td>{e(ctx['ml_verification_note'])}</td></tr>"
+        )
+
+    money_row_label = (
+        "Расчётная сумма перерасхода / база перерасчёта"
+        if ctx["act_kind"] in ("heat_claim", "water_claim")
+        else "Оценка финансовых потерь от перерасхода"
+    )
+
+    if ctx["is_heat"]:
+        right_sign_caption = f"Представитель ТСО / УК ({e(clean_tso)})"
+        right_sign_sub = "должность, ФИО, подпись, М.П."
+    elif ctx["is_water"] and ctx["is_mkd"]:
+        right_sign_caption = f"Представитель УК / РСО ({e(clean_uk)})"
+        right_sign_sub = "должность, ФИО, подпись, М.П."
+    else:
+        right_sign_caption = f"Представитель профильной службы ({e(ctx['dept_label'])})"
+        right_sign_sub = "должность, ФИО, подпись"
+
+    anom_label = anomaly_labels_ru.get(str(ctx["anomaly_code"]), str(ctx["anomaly_code"]))
+    sev_label = severity_labels_ru.get(str(ctx["severity"]), str(ctx["severity"]))
+    sec2_extra_html = "\n      ".join(regime_rows)
+
     return f"""<!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
-  <title>Акт {esc['act_number']} — ОПС {esc['postal_code']}</title>
+  <title>Акт {e(ctx['act_number'])} — ОПС {e(ctx['postal_code'])}</title>
   <style>
-    body {{ font-family: 'Golos Text', Arial, sans-serif; color: #2B2D34; max-width: 920px; margin: 28px auto; padding: 0 24px; line-height: 1.45; }}
-    h1 {{ font-size: 18px; color: #1937FF; margin-bottom: 4px; }}
-    h2 {{ font-size: 14px; color: #1A34E8; margin-top: 20px; border-bottom: 1px solid #E1E0E2; padding-bottom: 4px; }}
-    .toolbar {{ display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #F2F2FA; border: 1px solid #D6D8EB; border-radius: 10px; padding: 10px 14px; margin-bottom: 20px; font-size: 13px; }}
-    .print-btn {{ background: #1937FF; color: #fff; border: none; border-radius: 8px; padding: 8px 16px; font-size: 13px; font-weight: 600; cursor: pointer; }}
+    * {{ box-sizing: border-box; }}
+    html, body {{ margin: 0; padding: 0; background: #F2F2FA; color: #252630; font-family: 'Golos Text', 'Segoe UI', Arial, sans-serif; line-height: 1.45; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+    .toolbar {{ max-width: 210mm; margin: 18px auto 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #FFFFFF; border: 1px solid #D6D8EB; border-radius: 10px; padding: 10px 16px; font-size: 13px; box-shadow: 0 2px 8px rgba(10, 20, 110, 0.05); }}
+    .print-btn {{ background: #1937FF; color: #FFFFFF; border: none; border-radius: 8px; padding: 8px 16px; font-size: 13px; font-weight: 600; cursor: pointer; }}
     .print-btn:hover {{ background: #1A34E8; }}
-    .meta {{ font-size: 13px; color: #504F55; margin-bottom: 16px; }}
-    table {{ width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }}
-    th, td {{ border: 1px solid #E1E0E2; padding: 6px 10px; text-align: left; vertical-align: top; }}
-    th {{ background: #F6F7F9; width: 38%; }}
-    .highlight {{ font-weight: bold; color: #b91c1c; }}
-    .signs {{ margin-top: 32px; display: flex; justify-content: space-between; gap: 24px; font-size: 13px; }}
-    .sign-box {{ width: 48%; border-top: 1px solid #475569; padding-top: 6px; }}
+    .sheet {{ max-width: 210mm; min-height: 282mm; margin: 0 auto 28px; background: #FFFFFF; padding: 18mm 20mm; border: 1px solid #E2E4F0; border-radius: 4px; box-shadow: 0 8px 28px rgba(15, 23, 42, 0.07); }}
+    .doc-header {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; border-bottom: 2px solid #1937FF; padding-bottom: 12px; margin-bottom: 16px; }}
+    .brand-org {{ font-size: 15px; font-weight: 800; letter-spacing: 0.03em; color: #1937FF; text-transform: uppercase; }}
+    .brand-sub {{ font-size: 11.5px; color: #595967; margin-top: 3px; }}
+    .stamp-box {{ text-align: right; font-size: 11.5px; color: #252630; background: #F6F7FB; border: 1px solid #D6D8EB; border-radius: 6px; padding: 6px 10px; white-space: nowrap; }}
+    .stamp-box b {{ color: #1937FF; }}
+    h1 {{ font-size: 15.5px; font-weight: 800; color: #252630; text-transform: uppercase; letter-spacing: -0.01em; margin: 8px 0 4px; line-height: 1.35; }}
+    .doc-subtitle {{ font-size: 12px; color: #595967; margin-bottom: 14px; }}
+    h2 {{ font-size: 13px; font-weight: 700; color: #1A34E8; text-transform: uppercase; letter-spacing: 0.02em; margin: 18px 0 6px; }}
+    table {{ width: 100%; border-collapse: collapse; font-size: 12.5px; }}
+    th, td {{ border: 1px solid #D6D8EB; padding: 6.5px 10px; text-align: left; vertical-align: top; }}
+    th {{ background: #F6F7FB; color: #3F4150; font-weight: 600; width: 39%; }}
+    .highlight {{ font-weight: 700; color: #B91C1C; background: #FFF5F5; }}
+    .conclusion-box {{ margin-top: 8px; border: 1px solid #D6D8EB; border-left: 3px solid #1937FF; border-radius: 4px; padding: 10px 12px; background: #FAFBFD; font-size: 12.5px; }}
+    .conclusion-box p {{ margin: 0 0 8px; }}
+    .conclusion-box p:last-child {{ margin-bottom: 0; }}
+    .signs {{ margin-top: 26px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; font-size: 12px; page-break-inside: avoid; }}
+    .sign-box {{ border: 1px solid #E2E4F0; border-radius: 6px; padding: 10px 12px; background: #FFFFFF; }}
+    .sign-role {{ font-weight: 700; color: #252630; min-height: 32px; }}
+    .sign-line {{ margin-top: 22px; border-bottom: 1px solid #475569; height: 1px; }}
+    .sign-caption {{ margin-top: 4px; font-size: 10.5px; color: #595967; display: flex; justify-content: space-between; }}
+    .doc-footer {{ margin-top: 18px; padding-top: 8px; border-top: 1px dashed #D6D8EB; font-size: 10.5px; color: #71717A; display: flex; justify-content: space-between; }}
+    @page {{ size: A4 portrait; margin: 12mm 14mm; }}
     @media print {{
+      html, body {{ background: #FFFFFF; }}
       .no-print {{ display: none !important; }}
-      body {{ margin: 12px; padding: 0; max-width: none; }}
+      .sheet {{ margin: 0; padding: 0; border: none; box-shadow: none; min-height: 0; max-width: none; }}
     }}
   </style>
 </head>
 <body>
   <div class="toolbar no-print">
-    <span>Печатная форма документа · АО «Почта России» (ЭнергоПаспорт)</span>
+    <span>Печатная форма А4 · АО «Почта России» (АИС «ЭнергоПаспорт»)</span>
     <button type="button" class="print-btn" onclick="window.print()">Печать / Сохранить в PDF</button>
   </div>
-  <h1>{esc['act_title']}</h1>
-  <div class="meta">№ {esc['act_number']} от {esc['act_date']} &nbsp;|&nbsp; АО «Почта России» — Почта.ЭнергоПаспорт</div>
 
-  <h2>1. Реквизиты объекта недвижимости и договора ТСО / УК</h2>
-  <table>
-    <tr><th>Отделение почтовой связи (ОПС)</th><td>{esc['postal_code']} — {esc['office_name']}</td></tr>
-    <tr><th>Макрорегион / Филиал (УФПС)</th><td>{esc['macroregion']} / {esc['ufps_name']}</td></tr>
-    <tr><th>Адрес и площадь</th><td>{esc['address']} ({esc['area_sqm']} м²)</td></tr>
-    <tr><th>Форма размещения</th><td>{esc['ownership_label']}</td></tr>
-    <tr><th>Ответственный со стороны АХО/ОПС</th><td>{esc['responsible_name']}</td></tr>
-    <tr><th>Поставщик тепла (ТСО) / УК</th><td>{esc['tso_name']}</td></tr>
-    <tr><th>Номер договора / температурный график</th><td>{esc['tso_contract']} / {esc['tso_schedule']} °C</td></tr>
-  </table>
+  <main class="sheet">
+    <div class="doc-header">
+      <div>
+        <div class="brand-org">АО «Почта России»</div>
+        <div class="brand-sub">{e(ctx['macroregion'])} · {e(ctx['ufps_name'])}</div>
+        <div class="brand-sub">Автоматизированная система энергоменеджмента «Почта.ЭнергоПаспорт» (261-ФЗ)</div>
+      </div>
+      <div class="stamp-box">
+        <div>Экз. № 1 · <b>Акт № {e(ctx['act_number'])}</b></div>
+        <div>Дата: {e(ctx['act_date_ru'])}</div>
+        <div>Период учёта: {e(ctx['period_ru'])}</div>
+      </div>
+    </div>
 
-  <h2>2. Зафиксированные параметры и расчёт отклонения ({esc['period']})</h2>
-  <table>
-    <tr><th>Коммунальный ресурс / вид отклонения</th><td>{esc['resource_name']} — {esc['anomaly_label_ru']} (критичность: {esc['severity_label_ru']})</td></tr>
-    <tr><th>Фактический расход / норма когорты</th><td>{esc['actual_value']} {esc['unit']} против нормы {esc['expected_twin_value']} {esc['unit']} (+{esc['overconsumption_pct']}%)</td></tr>
-    <tr><th>Температура наружного воздуха / в зале</th><td>T_улицы = {esc['outdoor_temp_c']} °C, T_зала = {esc['indoor_temp_c']} °C (ГСОП месяца = {esc['hdd_month']})</td></tr>
-    <tr><th>Факт подачи / обратки ТСО</th><td>T_подачи = {esc['supply_temp_c']} °C (норма {esc['exp_supply_temp_c']} °C), T_обратки = {esc['return_temp_c']} °C (норма {esc['exp_return_temp_c']} °C)</td></tr>
-    <tr><th>Сумма перерасхода / требования к перерасчёту</th><td class="highlight">{esc['potential_saving_rub_month']} ₽/мес ({esc['potential_saving_rub_year']} ₽/год)</td></tr>
-  </table>
+    <h1>{e(ctx['act_title'])}</h1>
+    <div class="doc-subtitle">Основание: автоматизированный контроль удельного энергопотребления и паспортных нормативов ОПС {e(ctx['postal_code'])}</div>
 
-  <h2>3. Техническое заключение и требования</h2>
-  <p><strong>Выявленное нарушение:</strong> {esc['explanation_ru']}</p>
-  <p><strong>Требуемые мероприятия / претензия:</strong> {esc['recommended_action_ru']}</p>
+    <h2>1. Сведения об объекте недвижимости</h2>
+    <table>
+      <tr><th>Отделение почтовой связи (ОПС)</th><td><b>{e(ctx['postal_code'])}</b> — {e(ctx['office_name'])}</td></tr>
+      <tr><th>Адрес объекта и отапливаемая площадь</th><td>{e(clean_addr)} · <b>{e(area_fmt)} м²</b></td></tr>
+      <tr><th>Правовой режим размещения</th><td>{e(ctx['ownership_label'])}</td></tr>
+      <tr><th>Ответственное лицо со стороны АХО / ОПС</th><td>{e(clean_resp)}</td></tr>
+      {sec1_extra_rows}
+    </table>
 
-  <div class="signs">
-    <div class="sign-box">Представитель АО «Почта России» (АХО / АХД): ___________________ / {esc['responsible_name']} /</div>
-    <div class="sign-box">Представитель ТСО / УК ({esc['tso_name']}): ___________________ / ФИО, подпись /</div>
-  </div>
+    <h2>2. Зафиксированные показатели за {e(ctx['period_ru'])}</h2>
+    <table>
+      <tr><th>Ресурс и классификация инцидента</th><td><b>{e(ctx['resource_name'])}</b> — {e(anom_label)} (уровень критичности: {e(sev_label)})</td></tr>
+      <tr><th>Фактический расход против эталона когорты</th><td><b>{e(actual_fmt)} {e(ctx['unit'])}</b> при норме сопоставимых ОПС <b>{e(expected_fmt)} {e(ctx['unit'])}</b> (превышение <b>+{e(over_fmt)}%</b>)</td></tr>
+      {sec2_extra_html}
+      <tr><th>{e(money_row_label)}</th><td class="highlight">{e(rub_m_fmt)} ₽/мес &nbsp;({e(rub_y_fmt)} ₽ в годовом выражении)</td></tr>
+    </table>
+
+    <h2>3. Комиссионное заключение и требуемые мероприятия</h2>
+    <div class="conclusion-box">
+      <p><b>Установленные обстоятельства:</b> {e(clean_expl)}</p>
+      <p><b>Требования / предписанные действия:</b> {e(clean_rec)}</p>
+    </div>
+
+    <div class="signs">
+      <div class="sign-box">
+        <div class="sign-role">От АО «Почта России» (АХО / АХД УФПС):</div>
+        <div class="sign-line"></div>
+        <div class="sign-caption">
+          <span>{e(clean_resp)}</span>
+          <span>«___» ____________ 2026 г.</span>
+        </div>
+      </div>
+      <div class="sign-box">
+        <div class="sign-role">{right_sign_caption}:</div>
+        <div class="sign-line"></div>
+        <div class="sign-caption">
+          <span>{right_sign_sub}</span>
+          <span>«___» ____________ 2026 г.</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="doc-footer">
+      <span>Документ сформирован в АИС «Почта.ЭнергоПаспорт» · Код объекта {e(ctx['postal_code'])}</span>
+      <span>Стр. 1 из 1</span>
+    </div>
+  </main>
 </body>
 </html>"""
 
@@ -2297,38 +2547,67 @@ def build_anomaly_act_xlsx(db: Session, anomaly: Anomaly) -> bytes:
     ctx = _build_anomaly_act_context(db, anomaly)
     wb = Workbook()
     ws = wb.active
-    ws.title = "Акт_ТСО_ОПС"
+    ws.title = "Акт_ОПС"
 
     header_fill = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
     bold_font = Font(bold=True)
 
-    rows = [
+    rows: list[tuple[str, Any]] = [
         ("Документ", ctx["act_title"]),
-        ("Номер и дата акта", f"{ctx['act_number']} от {ctx['act_date']}"),
+        ("Номер и дата акта", f"{ctx['act_number']} от {ctx['act_date_ru']}"),
         ("ОПС (индекс, наименование)", f"{ctx['postal_code']} — {ctx['office_name']}"),
         ("Макрорегион / УФПС", f"{ctx['macroregion']} / {ctx['ufps_name']}"),
-        ("Адрес", ctx["address"]),
+        ("Адрес", _clean_synthetic_tag(ctx["address"]) or ctx["address"]),
         ("Площадь, м²", ctx["area_sqm"]),
         ("Форма размещения", ctx["ownership_label"]),
-        ("ТСО / УК", ctx["tso_name"]),
-        ("Договор ТСО / график", f"{ctx['tso_contract']} / {ctx['tso_schedule']}"),
-        ("Период", ctx["period"]),
-        ("Ресурс / код аномалии", f"{ctx['resource_name']} ({ctx['anomaly_code']})"),
-        (f"Фактический расход ({ctx['unit']})", ctx["actual_value"]),
-        (f"Норма когорты ({ctx['unit']})", ctx["expected_twin_value"]),
-        ("Отклонение, %", ctx["overconsumption_pct"]),
-        ("ГСОП месяца", ctx["hdd_month"]),
-        ("T_улицы, °C", ctx["outdoor_temp_c"]),
-        ("T_зала, °C", ctx["indoor_temp_c"]),
-        ("T_подачи фактическая, °C", ctx["supply_temp_c"]),
-        ("T_обратки фактическая, °C", ctx["return_temp_c"]),
-        ("T_подачи по графику, °C", ctx["exp_supply_temp_c"]),
-        ("T_обратки по графику, °C", ctx["exp_return_temp_c"]),
-        ("Сумма перерасчёта (₽/мес)", ctx["potential_saving_rub_month"]),
-        ("Сумма перерасчёта (₽/год)", ctx["potential_saving_rub_year"]),
-        ("Заключение", ctx["explanation_ru"]),
-        ("Рекомендуемые меры / претензия", ctx["recommended_action_ru"]),
+        ("Ответственное лицо АХО / ОПС", _clean_synthetic_tag(ctx["responsible_name"]) or ctx["responsible_name"]),
     ]
+    if ctx["is_heat"]:
+        rows.extend(
+            [
+                ("ТСО / УК", _clean_synthetic_tag(ctx["tso_name"]) or ctx["tso_name"]),
+                ("Договор ТСО / график", f"{ctx['tso_contract']} / {ctx['tso_schedule']} °C"),
+            ]
+        )
+    elif ctx["is_water"] and ctx["is_mkd"]:
+        rows.append(("Обслуживающая организация (УК / РСО)", _clean_synthetic_tag(ctx["uk_or_water_org"])))
+    else:
+        rows.append(("Профильное подразделение контроля", ctx["dept_label"]))
+
+    rows.extend(
+        [
+            ("Отчётный период", ctx["period_ru"]),
+            ("Ресурс", ctx["resource_name"]),
+            (f"Фактический расход ({ctx['unit']})", ctx["actual_value"]),
+            (f"Норма когорты ({ctx['unit']})", ctx["expected_twin_value"]),
+            ("Отклонение к эталону, %", ctx["overconsumption_pct"]),
+        ]
+    )
+    if ctx["is_heat"]:
+        rows.extend(
+            [
+                ("ГСОП месяца, °C·сут", ctx["hdd_month"]),
+                ("Температура наружного воздуха, °C", ctx["outdoor_temp_c"]),
+                ("Температура в помещении ОПС, °C", ctx["indoor_temp_c"]),
+                ("Подача фактическая, °C", ctx["supply_temp_c"]),
+                ("Обратка фактическая, °C", ctx["return_temp_c"]),
+                ("Подача по графику ТСО, °C", ctx["exp_supply_temp_c"]),
+                ("Обратка по графику ТСО, °C", ctx["exp_return_temp_c"]),
+            ]
+        )
+    elif ctx["night_share_pct"] is not None:
+        rows.append(("Доля ночного потребления, %", ctx["night_share_pct"]))
+
+    rows.extend(
+        [
+            ("Финансовая оценка перерасхода (₽/мес)", ctx["potential_saving_rub_month"]),
+            ("Финансовая оценка перерасхода (₽/год)", ctx["potential_saving_rub_year"]),
+            ("Установленные обстоятельства", _humanize_act_text(ctx["explanation_ru"])),
+            ("Требуемые мероприятия", _humanize_act_text(ctx["recommended_action_ru"])),
+        ]
+    )
+    if ctx["ml_verification_note"]:
+        rows.append(("Верификация АИС", ctx["ml_verification_note"]))
 
     ws.append(["Параметр", "Значение"])
     for cell in ws[1]:
@@ -2337,8 +2616,8 @@ def build_anomaly_act_xlsx(db: Session, anomaly: Anomaly) -> bytes:
     for label, val in rows:
         ws.append([escape_formula_cell(label), escape_formula_cell(val)])
 
-    ws.column_dimensions["A"].width = 36
-    ws.column_dimensions["B"].width = 72
+    ws.column_dimensions["A"].width = 40
+    ws.column_dimensions["B"].width = 78
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -2349,7 +2628,7 @@ _ML_IFOREST_BUNDLE: dict[str, Any] | None = None
 _ML_PIPELINE_CACHE_KEY: str | None = None
 _ML_PIPELINE_CACHE_RESULT: dict[str, Any] | None = None
 _ML_CONFIRMATION_RE = re.compile(
-    r"\s*Подтверждено (?:ML-конвейером|статистической ML-моделью|моделью Isolation Forest)[^.]*\."
+    r"\s*Подтверждено (?:ML-конвейером|статистической ML-моделью|моделью Isolation Forest)\s*\([^)]*\)\."
 )
 _ML_HEATING_BASE_C = 20.0
 
