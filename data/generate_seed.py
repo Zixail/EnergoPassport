@@ -1442,6 +1442,9 @@ def generate_dataset(seed: int = 42, *, office_count: int = 30, months: int = 12
                         win_f = WINDOW_FACTORS.get(office["window_type"], 1.0)
                         auto_f = 0.88 if office["has_weather_automation"] else 1.0
                         consumption = office["area_sqm"] * hdd * 0.0044 * wall_f * win_f * auto_f * noise
+                        if idx == 60 and period in ("2026-10", "2026-11"):
+                            # Закоксованность теплообменника / падение КПД газового котла (~+62% расхода газа)
+                            consumption = consumption * 1.62
                         night_share = 34.0
                     else:
                         # Летом только подогрев воды в газовом двухконтурном котле

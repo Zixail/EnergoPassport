@@ -2368,18 +2368,26 @@ def _get_trusted_isolation_forest_bundle() -> dict[str, Any] | None:
 
         train_ds = generate_dataset(
             777,
-            office_count=30,
+            office_count=120,
             months=24,
             end_period="2024-11",
-            consumption_model="physical",
+            consumption_model="legacy",
         )
+        for tf in train_ds.get("tariffs", []):
+            tf["valid_from"] = "2022-01-01"
         quality = validate_dataset(train_ds, config={"deduplicate_identical": True})
         features = build_features(
             train_ds,
-            config={"heating_base_c": _ML_HEATING_BASE_C},
+            config={
+                "heating_base_c": _ML_HEATING_BASE_C,
+                "confirm_gas_heating_by_passport": True,
+            },
             quality_report=quality,
         )
-        _ML_IFOREST_BUNDLE = fit_isolation_forest(features)
+        _ML_IFOREST_BUNDLE = fit_isolation_forest(
+            features,
+            config={"contamination": 0.04},
+        )
     except Exception as exc:
         logger.info("Ресурсный Isolation Forest недоступен в текущем окружении (%s)", type(exc).__name__)
         _ML_IFOREST_BUNDLE = None
@@ -2549,7 +2557,10 @@ def _ensure_ml_pipeline_cache(db: Session) -> dict[str, Any]:
             isolation_forest_bundle=bundle,
             config={
                 "isolation_forest": {"mode": "directional"},
-                "feature_engineering": {"heating_base_c": _ML_HEATING_BASE_C},
+                "feature_engineering": {
+                    "heating_base_c": _ML_HEATING_BASE_C,
+                    "confirm_gas_heating_by_passport": True,
+                },
             },
         )
         _ML_PIPELINE_CACHE_KEY = cache_key
