@@ -2628,7 +2628,7 @@ _ML_IFOREST_BUNDLE: dict[str, Any] | None = None
 _ML_PIPELINE_CACHE_KEY: str | None = None
 _ML_PIPELINE_CACHE_RESULT: dict[str, Any] | None = None
 _ML_CONFIRMATION_RE = re.compile(
-    r"\s*Подтверждено (?:ML-конвейером|статистической ML-моделью|моделью Isolation Forest)[^.]*\."
+    r"\s*Подтверждено (?:ML-конвейером|статистической ML-моделью|моделью Isolation Forest)\s*\([^)]*\)\."
 )
 _ML_HEATING_BASE_C = 20.0
 
