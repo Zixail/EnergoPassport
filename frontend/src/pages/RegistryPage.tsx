@@ -117,7 +117,7 @@ export function RegistryPage() {
 
       {/* Слева — закреплённый список с собственной прокруткой, справа — свободная прокрутка паспорта и графиков */}
       <div className="grid grid-cols-1 items-start gap-6 border-t border-post-border pt-5 xl:grid-cols-12 xl:gap-0">
-        <div className="xl:sticky xl:top-[84px] xl:col-span-5 xl:flex xl:h-[calc(100vh-268px)] xl:min-h-[400px] xl:flex-col xl:border-r xl:border-post-border xl:pr-5">
+        <div className="overflow-hidden xl:sticky xl:top-[84px] xl:col-span-5 xl:flex xl:h-[calc(100vh-272px)] xl:min-h-[400px] xl:flex-col xl:border-r xl:border-post-border xl:pr-5">
           <div className="shrink-0">
             <div className="mb-2.5 flex gap-2">
               <div className="relative flex-1">
