@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Search } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { OfficeFormModal } from '../components/forms/OfficeFormModal';
@@ -15,8 +15,6 @@ import { useOffices, useRegions } from '../hooks/queries';
 import { errorMessage } from '../lib/errors';
 import { cleanDisplayText, formatDecimal, formatNumber, formatRub } from '../lib/format';
 import { COMPLETENESS_MIN } from '../lib/score';
-
-const INITIAL_VISIBLE = 8;
 
 function shortRegionLabel(name: string): string {
   if (name.includes('Санкт-Петербург')) return 'СПб и ЛО';
@@ -36,7 +34,10 @@ export function RegistryPage() {
   const [search, setSearch] = useState('');
   const [regionFilter, setRegionFilter] = useState<number>(0);
   const [sortMode, setSortMode] = useState<SortMode>('postal');
-  const [showAll, setShowAll] = useState(false);
+
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const activeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const passportAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const debouncedSearch = useDebounced(search.trim(), 300);
   const regions = useRegions();
@@ -60,12 +61,32 @@ export function RegistryPage() {
   const selectedId =
     routeId !== undefined && !Number.isNaN(routeId) ? routeId : filtered[0]?.id ?? offices.data?.[0]?.id;
 
-  // Если включён фильтр/поиск или выбрано отделение ниже первых 8 — показываем весь список целиком без обрезки
-  const selectedIndex = filtered.findIndex((o) => o.id === selectedId);
-  const isFiltered = Boolean(debouncedSearch || regionFilter);
-  const expanded = showAll || isFiltered || selectedIndex >= INITIAL_VISIBLE;
-  const visibleList = expanded ? filtered : filtered.slice(0, INITIAL_VISIBLE);
-  const hiddenCount = filtered.length - visibleList.length;
+  // Держим выбранное отделение в зоне видимости левого списка, не трогая прокрутку окна страницы
+  useEffect(() => {
+    const container = listRef.current;
+    const item = activeBtnRef.current;
+    if (!container || !item) return;
+    const itemTop = item.offsetTop - container.offsetTop;
+    const itemBottom = itemTop + item.offsetHeight;
+    if (itemTop < container.scrollTop) {
+      container.scrollTop = Math.max(0, itemTop - 8);
+    } else if (itemBottom > container.scrollTop + container.clientHeight) {
+      container.scrollTop = itemBottom - container.clientHeight + 8;
+    }
+  }, [selectedId, filtered.length]);
+
+  const handleSelectOffice = (id: number) => {
+    navigate(`/offices/${id}`);
+    if (typeof window !== 'undefined') {
+      if (window.innerWidth >= 1280) {
+        if (window.scrollY > 180) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      } else {
+        passportAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  };
 
   return (
     <div>
@@ -94,70 +115,72 @@ export function RegistryPage() {
         </div>
       )}
 
-      {/* Двухпанельный сплит без внутреннего скроллбара: слева — целые карточки строк, справа — липкий паспорт */}
+      {/* Слева — закреплённый список с собственной прокруткой, справа — свободная прокрутка паспорта и графиков */}
       <div className="grid grid-cols-1 items-start gap-6 border-t border-post-border pt-5 xl:grid-cols-12 xl:gap-0">
-        <div className="xl:col-span-5 xl:border-r xl:border-post-border xl:pr-6">
-          <div className="mb-2.5 flex gap-2">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-post-metal" />
-              <Input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Индекс ОПС или адрес..."
-                className="pl-9"
-              />
-            </div>
-            <select
-              aria-label="Сортировка отделений"
-              value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as SortMode)}
-              className="rounded-[10px] border-[1.5px] border-post-inputBorder bg-white px-2.5 py-2 text-xs font-medium text-post-black focus:border-post-navy focus:outline-none"
-            >
-              <option value="postal">По индексу</option>
-              <option value="score_asc">Сначала проблемные</option>
-              <option value="cost_desc">По затратам/мес</option>
-            </select>
-          </div>
-
-          {(regions.data?.length ?? 0) > 1 && (
-            <div className="mb-3 flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setRegionFilter(0);
-                  setShowAll(false);
-                }}
-                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                  regionFilter === 0
-                    ? 'bg-post-black text-white'
-                    : 'bg-post-surface text-post-metal hover:bg-[#E4E6F5] hover:text-post-black'
-                }`}
+        <div className="xl:sticky xl:top-[76px] xl:col-span-5 xl:flex xl:max-h-[calc(100vh-96px)] xl:flex-col xl:border-r xl:border-post-border xl:pr-5">
+          <div className="shrink-0">
+            <div className="mb-2.5 flex gap-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-post-metal" />
+                <Input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Индекс ОПС или адрес..."
+                  className="pl-9"
+                />
+              </div>
+              <select
+                aria-label="Сортировка отделений"
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value as SortMode)}
+                className="rounded-[10px] border-[1.5px] border-post-inputBorder bg-white px-2.5 py-2 text-xs font-medium text-post-black focus:border-post-navy focus:outline-none"
               >
-                Все ({offices.data?.length ?? 0})
-              </button>
-              {(regions.data ?? []).map((reg) => (
+                <option value="postal">По индексу</option>
+                <option value="score_asc">Сначала проблемные</option>
+                <option value="cost_desc">По затратам/мес</option>
+              </select>
+            </div>
+
+            {(regions.data?.length ?? 0) > 1 && (
+              <div className="mb-3 flex flex-wrap gap-1.5">
                 <button
-                  key={reg.id}
                   type="button"
-                  onClick={() => setRegionFilter(reg.id)}
+                  onClick={() => setRegionFilter(0)}
                   className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                    regionFilter === reg.id
+                    regionFilter === 0
                       ? 'bg-post-black text-white'
                       : 'bg-post-surface text-post-metal hover:bg-[#E4E6F5] hover:text-post-black'
                   }`}
                 >
-                  {shortRegionLabel(reg.name)}
+                  Все ({offices.data?.length ?? 0})
                 </button>
-              ))}
-            </div>
-          )}
+                {(regions.data ?? []).map((reg) => (
+                  <button
+                    key={reg.id}
+                    type="button"
+                    onClick={() => setRegionFilter(reg.id)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                      regionFilter === reg.id
+                        ? 'bg-post-black text-white'
+                        : 'bg-post-surface text-post-metal hover:bg-[#E4E6F5] hover:text-post-black'
+                    }`}
+                  >
+                    {shortRegionLabel(reg.name)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
-          <div className="divide-y divide-post-border">
+          <div
+            ref={listRef}
+            className="max-h-[360px] divide-y divide-post-border overflow-y-auto overscroll-contain pr-1 xl:min-h-0 xl:max-h-none xl:flex-1"
+          >
             {offices.isLoading &&
               Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="my-2 h-16" />)}
 
-            {visibleList.map((office) => {
+            {filtered.map((office) => {
               const active = selectedId === office.id;
               const lowCompleteness =
                 office.passport_completeness_pct !== undefined &&
@@ -166,8 +189,9 @@ export function RegistryPage() {
               return (
                 <button
                   key={office.id}
+                  ref={active ? activeBtnRef : undefined}
                   type="button"
-                  onClick={() => navigate(`/offices/${office.id}`)}
+                  onClick={() => handleSelectOffice(office.id)}
                   className={`w-full border-l-2 px-3 py-3 text-left transition ${
                     active
                       ? 'border-l-post-blue bg-post-light/70'
@@ -214,28 +238,9 @@ export function RegistryPage() {
               <EmptyState title="Отделения не найдены" description="Измените запрос поиска или регион." />
             )}
           </div>
-
-          {hiddenCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowAll(true)}
-              className="mt-3 w-full rounded-xl bg-post-surface py-2.5 text-xs font-medium text-post-black transition hover:bg-[#E4E6F5]"
-            >
-              Показать все отделения (ещё {hiddenCount})
-            </button>
-          )}
-          {showAll && !isFiltered && filtered.length > INITIAL_VISIBLE && selectedIndex < INITIAL_VISIBLE && (
-            <button
-              type="button"
-              onClick={() => setShowAll(false)}
-              className="mt-3 w-full rounded-xl bg-post-surface py-2 text-xs font-medium text-post-metal transition hover:text-post-black"
-            >
-              Свернуть список
-            </button>
-          )}
         </div>
 
-        <div className="xl:sticky xl:top-[76px] xl:col-span-7 xl:pl-8">
+        <div ref={passportAnchorRef} className="min-w-0 xl:col-span-7 xl:pl-8">
           {selectedId !== undefined ? (
             <OfficePassport officeId={selectedId} />
           ) : (

@@ -67,7 +67,7 @@ function DemoResetBody({ onDone }: { onDone?: () => void }) {
     <div className="space-y-3">
       <p className="text-xs text-slate-600">
         Очищает пользовательские правки на стенде и заново генерирует синтетический набор паспортов,
-        приборов учёта, тарифов, показаний и эталонных инцидентов (`data/generate_seed.py`).
+        приборов учёта, тарифов, показаний и эталонных инцидентов (data/generate_seed.py).
       </p>
 
       <div className="space-y-2">
