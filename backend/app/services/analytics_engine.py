@@ -239,6 +239,163 @@ def _clamp_score(value: float) -> float:
     return round(max(0.0, min(100.0, value)), 1)
 
 
+_DEFAULT_ELEC_HEAT_SLOPE_KWH_HDD = 0.0295
+
+
+def _electricity_for_scoring_per_sqm(
+    office: PostOffice,
+    elec_kwh: float,
+    area: float,
+    base_temp: float,
+    res_code_by_id: dict[int, str],
+    month_readings: list[MeterReading],
+    fallback_outdoor_temp_c: float | None,
+) -> float:
+    """Возвращает удельную ЭЭ (кВт·ч/м²) для скоринга, исключая штатное электроотопление по ГСОП."""
+    raw_per_sqm = elec_kwh / max(1.0, area)
+    if office.heating_source != "electric_heating" or elec_kwh <= 0.0:
+        return raw_per_sqm
+    elec_out_t = next(
+        (
+            float(r.outdoor_temp_c)
+            for r in month_readings
+            if res_code_by_id.get(r.resource_type_id) == "electricity" and r.outdoor_temp_c is not None
+        ),
+        fallback_outdoor_temp_c,
+    )
+    if elec_out_t is not None and elec_out_t >= 12.0:
+        return raw_per_sqm
+    eh_hdd = compute_hdd_month(elec_out_t, base_temp)
+    return max(0.0, raw_per_sqm - _DEFAULT_ELEC_HEAT_SLOPE_KWH_HDD * eh_hdd)
+
+
+def _estimate_electric_heating_profile(
+    target: PostOffice,
+    peers: list[PostOffice],
+    all_offices: list[PostOffice],
+    res_code_by_id: dict[int, str],
+) -> tuple[float, float]:
+    """Оценивает летнюю базу ЭЭ (кВт·ч/м²) и погодный наклон обогрева (кВт·ч/(м²·ГСОП))."""
+    warm_rates: list[float] = []
+    for p in peers:
+        for pr in p.readings:
+            if (
+                res_code_by_id.get(pr.resource_type_id) == "electricity"
+                and pr.consumption > 0
+                and pr.outdoor_temp_c is not None
+                and pr.outdoor_temp_c >= 12.0
+            ):
+                warm_rates.append(pr.consumption / max(1.0, p.area_sqm))
+    if not warm_rates:
+        for r in target.readings:
+            if (
+                res_code_by_id.get(r.resource_type_id) == "electricity"
+                and r.consumption > 0
+                and r.outdoor_temp_c is not None
+                and r.outdoor_temp_c >= 12.0
+            ):
+                warm_rates.append(r.consumption / max(1.0, target.area_sqm))
+
+    base_elec_sqm = float(median(warm_rates)) if warm_rates else 10.5
+    elec_heat_slopes: list[float] = []
+    if target.heating_source == "electric_heating":
+        ref_offices = [
+            o for o in all_offices if o.id != target.id and o.heating_source == "electric_heating"
+        ] or [target]
+        for eo in ref_offices:
+            eo_base_t = eo.region.base_indoor_temp_c if eo.region else 20.0
+            eo_warm = [
+                r.consumption / max(1.0, eo.area_sqm)
+                for r in eo.readings
+                if res_code_by_id.get(r.resource_type_id) == "electricity"
+                and r.outdoor_temp_c is not None
+                and r.outdoor_temp_c >= 12.0
+                and r.consumption > 0
+            ]
+            eo_base_sqm = float(median(eo_warm)) if eo_warm else base_elec_sqm
+            for r in eo.readings:
+                if (
+                    res_code_by_id.get(r.resource_type_id) == "electricity"
+                    and r.outdoor_temp_c is not None
+                    and r.outdoor_temp_c < 10.0
+                    and r.consumption > 0
+                ):
+                    hdd_eo = compute_hdd_month(r.outdoor_temp_c, eo_base_t)
+                    excess_sqm = max(0.0, (r.consumption / max(1.0, eo.area_sqm)) - eo_base_sqm)
+                    if excess_sqm > 0:
+                        elec_heat_slopes.append(excess_sqm / hdd_eo)
+    elec_heat_slope = float(median(elec_heat_slopes)) if elec_heat_slopes else 0.028
+    return base_elec_sqm, elec_heat_slope
+
+
+def _expected_electric_heating_sqm(
+    period: str,
+    out_t: float | None,
+    base_temp: float,
+    base_elec_sqm: float,
+    elec_heat_slope: float,
+) -> float:
+    """Расчётный удельный расход ЭЭ (кВт·ч/м²) для ОПС на электроотоплении при заданной погоде."""
+    month_num = int(period.split("-")[1]) if "-" in period and period.split("-")[1].isdigit() else 1
+    light_k = 1.05 if month_num in (11, 12, 1, 2) else 0.97
+    base_sqm = base_elec_sqm * light_k
+    t_val = float(out_t if out_t is not None else 2.0)
+    if t_val < 12.0:
+        hdd = compute_hdd_month(t_val, base_temp)
+        return round(base_sqm + elec_heat_slope * hdd, 4)
+    return round(base_sqm + max(0.0, t_val - 20.0) * 0.55, 4)
+
+
+def _weather_adjusted_electric_heating_peer_sqm(
+    peers: list[PostOffice],
+    period: str,
+    target_out_t: float | None,
+    target_base_temp: float,
+    base_elec_sqm: float,
+    elec_heat_slope: float,
+    res_code_by_id: dict[int, str],
+) -> float | None:
+    """Сравнивает электроотапливаемое ОПС только с аналогами на электроотоплении с поправкой на ГСОП."""
+    t_out = float(target_out_t if target_out_t is not None else 2.0)
+    target_hdd = compute_hdd_month(t_out, target_base_temp)
+    adj_vals: list[float] = []
+
+    for p in peers:
+        if p.heating_source != "electric_heating":
+            continue
+        p_same = [
+            r
+            for r in p.readings
+            if r.period == period and res_code_by_id.get(r.resource_type_id) == "electricity" and float(r.consumption or 0.0) > 0
+        ]
+        if p_same:
+            chosen = p_same
+        else:
+            p_per = _latest_period_for_office(p)
+            if not p_per:
+                continue
+            chosen = [
+                r
+                for r in p.readings
+                if r.period == p_per and res_code_by_id.get(r.resource_type_id) == "electricity" and float(r.consumption or 0.0) > 0
+            ]
+        if not chosen:
+            continue
+        p_rate = sum(float(r.consumption) for r in chosen) / max(1.0, p.area_sqm)
+        p_out = next((float(r.outdoor_temp_c) for r in chosen if r.outdoor_temp_c is not None), 2.0)
+        p_base_t = p.region.base_indoor_temp_c if p.region else 20.0
+        if t_out < 12.0 and p_out < 10.0:
+            p_hdd = compute_hdd_month(p_out, p_base_t)
+            adj_rate = base_elec_sqm + max(0.0, p_rate - base_elec_sqm) * (target_hdd / p_hdd)
+            adj_vals.append(round(adj_rate, 4))
+        elif t_out >= 12.0 and p_out >= 12.0:
+            adj_vals.append(round(p_rate, 4))
+
+    if adj_vals:
+        return round(float(median(adj_vals)), 4)
+    return None
+
+
 def compute_office_metrics(
     office: PostOffice,
     res_code_by_id: dict[int, str],
@@ -334,7 +491,10 @@ def compute_office_metrics(
 
     heat_efficiency_score = _clamp_score(heat_base_score - heat_penalty)
 
-    elec_score = 100.0 - max(0.0, (specific_kwh_per_sqm - 8.5) / 18.0) * 65.0 if elec_kwh > 0.0 else 86.0
+    scoring_elec_sqm = _electricity_for_scoring_per_sqm(
+        office, elec_kwh, area, base_temp, res_code_by_id, month_readings, outdoor_temp_c
+    )
+    elec_score = 100.0 - max(0.0, (scoring_elec_sqm - 8.5) / 18.0) * 65.0 if elec_kwh > 0.0 else 86.0
     elec_score = max(5.0, min(99.0, elec_score))
     people_equiv = max(1.0, float(office.staff_count or 1) + float(visitors) / 1200.0)
     if cold_water_m3 > 0.0:
@@ -350,14 +510,17 @@ def compute_office_metrics(
 
     # Расчёт класса энергоэффективности A..E с учётом удельных затрат и активных аномалий
     score = 0
-    if specific_kwh_per_sqm <= 9.5:
+    if scoring_elec_sqm <= 9.5:
         score += 2
-    elif specific_kwh_per_sqm <= 14.0:
+    elif scoring_elec_sqm <= 14.0:
         score += 1
-    elif specific_kwh_per_sqm > 22.0:
+    elif scoring_elec_sqm > 22.0:
         score -= 2
 
-    if specific_gcal_per_sqm_hdd <= 0.045:
+    if office.heating_source == "electric_heating" and heat_gcal == 0.0:
+        if heat_base_score >= 70.0:
+            score += 1
+    elif specific_gcal_per_sqm_hdd <= 0.045:
         score += 2
     elif specific_gcal_per_sqm_hdd <= 0.068:
         score += 1
@@ -729,7 +892,7 @@ def find_cohort_peers(target: PostOffice, all_offices: list[PostOffice], k: int 
         hours_diff = abs(other.work_hours_per_week - target.work_hours_per_week) / 60.0
         type_penalty = 0.0 if other.office_type == target.office_type else 0.35
         wall_penalty = 0.0 if other.wall_material == target.wall_material else 0.2
-        heat_penalty = 0.0 if other.heating_source == target.heating_source else 0.25
+        heat_penalty = 0.0 if other.heating_source == target.heating_source else 1.5
         return area_diff + 0.5 * hours_diff + type_penalty + wall_penalty + heat_penalty
 
     candidates.sort(key=_distance)
@@ -774,6 +937,10 @@ def build_twin_benchmark(db: Session, office_id: int) -> TwinBenchmarkResponse:
     )
 
     latest_period = _latest_period_for_office(target)
+    base_temp = target.region.base_indoor_temp_c if target.region else 20.0
+    base_elec_sqm, elec_heat_slope = _estimate_electric_heating_profile(
+        target, peers, all_offices, res_code_by_id
+    )
     metrics_comparison: list[MetricComparisonItem] = []
 
     for rcode in ("electricity", "heat", "cold_water"):
@@ -805,10 +972,49 @@ def build_twin_benchmark(db: Session, office_id: int) -> TwinBenchmarkResponse:
             return round(raw, 4)
 
         actual_val = _per_sqm_for(target)
-        peer_vals = [v for p in peers if (v := _per_sqm_for(p)) is not None]
         if actual_val is None:
             continue
-        med_val = round(float(median(peer_vals)) if peer_vals else actual_val, 4)
+
+        if rcode == "electricity" and target.heating_source == "electric_heating":
+            target_out_t = next(
+                (
+                    r.outdoor_temp_c
+                    for r in target.readings
+                    if r.period == latest_period and r.outdoor_temp_c is not None
+                ),
+                2.0,
+            )
+            eh_med = _weather_adjusted_electric_heating_peer_sqm(
+                peers,
+                latest_period or "",
+                target_out_t,
+                base_temp,
+                base_elec_sqm,
+                elec_heat_slope,
+                res_code_by_id,
+            )
+            med_val = (
+                eh_med
+                if eh_med is not None
+                else _expected_electric_heating_sqm(
+                    latest_period or "2026-11",
+                    target_out_t,
+                    base_temp,
+                    base_elec_sqm,
+                    elec_heat_slope,
+                )
+            )
+        else:
+            candidate_peers = (
+                [p for p in peers if p.heating_source != "electric_heating"]
+                if rcode == "electricity"
+                else peers
+            )
+            peer_vals = [v for p in candidate_peers if (v := _per_sqm_for(p)) is not None]
+            if not peer_vals and rcode == "electricity":
+                peer_vals = [v for p in peers if (v := _per_sqm_for(p)) is not None]
+            med_val = round(float(median(peer_vals)) if peer_vals else actual_val, 4)
+
         diff_pct = round(((actual_val - med_val) / med_val * 100.0) if med_val > 1e-6 else 0.0, 1)
         metrics_comparison.append(
             MetricComparisonItem(
@@ -837,7 +1043,6 @@ def build_twin_benchmark(db: Session, office_id: int) -> TwinBenchmarkResponse:
     # Медианная удельная норма близнецов (с учётом сезонности и межотопительного периода)
     peer_unit_norms: list[float] = []
     peer_elec_by_period: dict[str, list[float]] = {}
-    warm_elec_rates: list[float] = []
 
     for p in peers:
         p_base_t = p.region.base_indoor_temp_c if p.region else 20.0
@@ -847,11 +1052,9 @@ def build_twin_benchmark(db: Session, office_id: int) -> TwinBenchmarkResponse:
                 if trend_source_code == "heat":
                     hdd_p = compute_hdd_month(pr.outdoor_temp_c, p_base_t)
                     peer_unit_norms.append(pr.consumption / (max(1.0, p.area_sqm) * hdd_p))
-                else:
+                elif target.heating_source != "electric_heating" and p.heating_source != "electric_heating":
                     rate_sqm = pr.consumption / max(1.0, p.area_sqm)
                     peer_elec_by_period.setdefault(pr.period, []).append(rate_sqm)
-                    if pr.outdoor_temp_c is not None and pr.outdoor_temp_c >= 12.0:
-                        warm_elec_rates.append(rate_sqm)
 
     median_norm = (
         float(median(peer_unit_norms))
@@ -859,39 +1062,7 @@ def build_twin_benchmark(db: Session, office_id: int) -> TwinBenchmarkResponse:
         else (0.000045 if trend_source_code == "heat" else 10.5)
     )
 
-    # Для ОПС на электроотоплении оцениваем базовую летнюю нагрузку и погодный наклон обогрева по наблюдаемым данным
-    base_elec_sqm = float(median(warm_elec_rates)) if warm_elec_rates else median_norm * 0.65
-    elec_heat_slopes: list[float] = []
-    if trend_source_code == "electricity" and target.heating_source == "electric_heating":
-        ref_offices = [
-            o for o in all_offices if o.id != target.id and o.heating_source == "electric_heating"
-        ] or [target]
-        for eo in ref_offices:
-            eo_base_t = eo.region.base_indoor_temp_c if eo.region else 20.0
-            eo_warm = [
-                r.consumption / max(1.0, eo.area_sqm)
-                for r in eo.readings
-                if res_code_by_id.get(r.resource_type_id) == "electricity"
-                and r.outdoor_temp_c is not None
-                and r.outdoor_temp_c >= 12.0
-                and r.consumption > 0
-            ]
-            eo_base_sqm = float(median(eo_warm)) if eo_warm else base_elec_sqm
-            for r in eo.readings:
-                if (
-                    res_code_by_id.get(r.resource_type_id) == "electricity"
-                    and r.outdoor_temp_c is not None
-                    and r.outdoor_temp_c < 10.0
-                    and r.consumption > 0
-                ):
-                    hdd_eo = compute_hdd_month(r.outdoor_temp_c, eo_base_t)
-                    excess_sqm = max(0.0, (r.consumption / max(1.0, eo.area_sqm)) - eo_base_sqm)
-                    if excess_sqm > 0:
-                        elec_heat_slopes.append(excess_sqm / hdd_eo)
-    elec_heat_slope = float(median(elec_heat_slopes)) if elec_heat_slopes else 0.028
-
     weather_trend: list[WeatherNormalizedPoint] = []
-    base_temp = target.region.base_indoor_temp_c if target.region else 20.0
     std_hdd = 600.0
 
     for tr in trend_readings[-12:]:
@@ -911,14 +1082,16 @@ def build_twin_benchmark(db: Session, office_id: int) -> TwinBenchmarkResponse:
         elif target.heating_source == "electric_heating":
             light_k = 1.05 if month_num in (11, 12, 1, 2) else 0.97
             base_kwh = base_elec_sqm * target.area_sqm * light_k
+            expected_c = round(
+                _expected_electric_heating_sqm(tr.period, out_t, base_temp, base_elec_sqm, elec_heat_slope)
+                * target.area_sqm,
+                3,
+            )
             if out_t < 12.0:
                 hdd = compute_hdd_month(out_t, base_temp)
-                expected_c = round(base_kwh + elec_heat_slope * target.area_sqm * hdd, 3)
                 heat_part = max(0.0, raw_c - base_kwh)
                 norm_c = round(base_kwh + heat_part * (std_hdd / hdd), 3)
             else:
-                ac_kwh = max(0.0, out_t - 20.0) * target.area_sqm * 0.55
-                expected_c = round(base_kwh + ac_kwh, 3)
                 norm_c = raw_c
         else:
             period_rates = peer_elec_by_period.get(tr.period)
@@ -1392,46 +1565,80 @@ def _evaluate_reading_anomaly(
     hist_med = float(median(hist_vals)) if hist_vals else 0.0
 
     # Эталон когорты близнецов: сначала пробуем тот же период, иначе последний доступный период близнеца
-    peer_unit_vals: list[float] = []
-    for p in peers:
-        same_p_readings = [
-            pr
-            for pr in p.readings
-            if pr.period == reading.period and pr.resource_type_id == rt.id and float(pr.consumption or 0.0) > 0
-        ]
-        if same_p_readings:
-            chosen_readings = same_p_readings
-        else:
-            p_res_periods = [
-                pr.period
-                for pr in p.readings
-                if pr.resource_type_id == rt.id and float(pr.consumption or 0.0) > 0
-            ]
-            if not p_res_periods:
-                continue
-            p_latest = max(p_res_periods)
-            chosen_readings = [
+    if rcode == "electricity" and office.heating_source == "electric_heating":
+        res_code_map = {rt.id: rt.code for rt in [rt]}
+        # Дополняем справочник id->code по чтениям всех близнецов для оценки профиля электроотопления
+        for po in peers:
+            for pr in po.readings:
+                res_code_map.setdefault(pr.resource_type_id, "electricity" if pr.resource_type_id == rt.id else "")
+        eh_base_sqm, eh_slope = _estimate_electric_heating_profile(
+            office, peers, [office, *peers], res_code_map
+        )
+        eh_med = _weather_adjusted_electric_heating_peer_sqm(
+            peers,
+            reading.period,
+            reading.outdoor_temp_c,
+            base_t,
+            eh_base_sqm,
+            eh_slope,
+            res_code_map,
+        )
+        expected = (
+            eh_med * area
+            if eh_med is not None
+            else _expected_electric_heating_sqm(
+                reading.period, reading.outdoor_temp_c, base_t, eh_base_sqm, eh_slope
+            ) * area
+        )
+        peer_unit_vals = [expected / area]
+    else:
+        peer_unit_vals = []
+        target_peers = (
+            [p for p in peers if p.heating_source != "electric_heating"]
+            if rcode == "electricity"
+            else peers
+        )
+        if not target_peers and rcode == "electricity":
+            target_peers = peers
+        for p in target_peers:
+            same_p_readings = [
                 pr
                 for pr in p.readings
-                if pr.period == p_latest and pr.resource_type_id == rt.id and float(pr.consumption or 0.0) > 0
+                if pr.period == reading.period and pr.resource_type_id == rt.id and float(pr.consumption or 0.0) > 0
             ]
-
-        p_area = max(1.0, float(p.area_sqm))
-        p_base = p.region.base_indoor_temp_c if p.region else 20.0
-        for pr in chosen_readings:
-            if rcode == "heat":
-                p_hdd = compute_hdd_month(pr.outdoor_temp_c, p_base)
-                peer_unit_vals.append(float(pr.consumption) / (p_area * p_hdd))
+            if same_p_readings:
+                chosen_readings = same_p_readings
             else:
-                peer_unit_vals.append(float(pr.consumption) / p_area)
+                p_res_periods = [
+                    pr.period
+                    for pr in p.readings
+                    if pr.resource_type_id == rt.id and float(pr.consumption or 0.0) > 0
+                ]
+                if not p_res_periods:
+                    continue
+                p_latest = max(p_res_periods)
+                chosen_readings = [
+                    pr
+                    for pr in p.readings
+                    if pr.period == p_latest and pr.resource_type_id == rt.id and float(pr.consumption or 0.0) > 0
+                ]
 
-    if peer_unit_vals:
-        med_unit = float(median(peer_unit_vals))
-        expected = med_unit * area * target_hdd if rcode == "heat" else med_unit * area
-    elif hist_med > 0:
-        expected = hist_med
-    else:
-        expected = consumption
+            p_area = max(1.0, float(p.area_sqm))
+            p_base = p.region.base_indoor_temp_c if p.region else 20.0
+            for pr in chosen_readings:
+                if rcode == "heat":
+                    p_hdd = compute_hdd_month(pr.outdoor_temp_c, p_base)
+                    peer_unit_vals.append(float(pr.consumption) / (p_area * p_hdd))
+                else:
+                    peer_unit_vals.append(float(pr.consumption) / p_area)
+
+        if peer_unit_vals:
+            med_unit = float(median(peer_unit_vals))
+            expected = med_unit * area * target_hdd if rcode == "heat" else med_unit * area
+        elif hist_med > 0:
+            expected = hist_med
+        else:
+            expected = consumption
 
     over_pct = ((consumption - expected) / expected) * 100.0 if expected > 1e-6 else 0.0
     excess_units = max(0.0, consumption - expected)

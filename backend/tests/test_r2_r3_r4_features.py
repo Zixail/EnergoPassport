@@ -1234,3 +1234,65 @@ def test_iter3_run_anomaly_detection_handles_null_lat_lon_without_ml_fallback(
     )
     assert r_sim.status_code == 200
     assert r_sim.json()["selected_offices_count"] == 2
+
+
+def test_r4_electric_heating_benchmark_score_and_reactive_consistency(isolated_env):
+    client, _ = isolated_env
+
+    # Reset demo stand to full 60 offices so Murmansk electric_heating offices (184010, 183107) are loaded
+    r_reset = client.post(
+        "/api/v1/system/demo-reset",
+        headers={"X-Demo-Role": "admin"},
+        json={"preset": "extended"},
+    )
+    assert r_reset.status_code == 200
+
+    offices = client.get("/api/v1/offices").json()
+    off_184010 = next(o for o in offices if o["postal_code"] == "184010")
+    off_183107 = next(o for o in offices if o["postal_code"] == "183107")
+
+    # 1. Fair efficiency score: normal winter electric heating is NOT crushed to ~5 in elec_score
+    assert off_184010["other_resources_efficiency_score"] >= 70.0
+    assert off_184010["efficiency_score"] >= 60.0
+    assert off_183107["other_resources_efficiency_score"] >= 80.0
+    assert off_183107["efficiency_score"] >= 70.0
+
+    # 2. Benchmark metrics_comparison for electric_heating matches weather-adjusted electric peers (not gas offices)
+    bench = client.get(f"/api/v1/analytics/benchmark/{off_184010['id']}").json()
+    elec_metric = next(m for m in bench["metrics_comparison"] if m["resource_code"] == "electricity")
+    assert elec_metric["cohort_median_per_sqm"] > 25.0
+    assert abs(elec_metric["diff_pct"]) < 15.0
+    assert bench["peers"][0]["postal_code"] == "183107"
+
+    # 3. Gas-heated peer metrics do NOT get distorted by electric_heating offices
+    off_gas = next(o for o in offices if o["postal_code"] == "191108")
+    bench_gas = client.get(f"/api/v1/analytics/benchmark/{off_gas['id']}").json()
+    elec_gas = next(m for m in bench_gas["metrics_comparison"] if m["resource_code"] == "electricity")
+    assert elec_gas["cohort_median_per_sqm"] < 18.0
+
+    # 4. Submitting a normal winter reading (-12C) for electric_heating does NOT trigger false overconsumption_spike
+    det = client.get(f"/api/v1/offices/{off_183107['id']}").json()
+    elec_meter = next(m for m in det["meters"] if m["resource_code"] == "electricity")
+    base_val = float(elec_meter["last_reading_value"] or 30000.0)
+    r_post = client.post(
+        "/api/v1/readings",
+        headers={"X-Demo-Role": "office_manager"},
+        json={
+            "meter_id": elec_meter["id"],
+            "period": "2026-12",
+            "reading_value": round(base_val + 2550.0, 2),
+            "night_share_pct": 22.0,
+            "outdoor_temp_c": -12.0,
+            "indoor_temp_c": 20.5,
+        },
+    )
+    assert r_post.status_code == 201
+    assert r_post.json()["anomaly_detected"] is False
+    anoms = client.get(
+        "/api/v1/analytics/anomalies",
+        params={"office_id": off_183107["id"]},
+    ).json()
+    assert not any(
+        a["period"] == "2026-12" and a["anomaly_code"] == "overconsumption_spike"
+        for a in anoms
+    )
