@@ -2172,6 +2172,41 @@ def _format_act_date(iso_date: str) -> str:
     return iso_date
 
 
+_ACT_MONTHS_GENITIVE_RU = {
+    "01": "января",
+    "02": "февраля",
+    "03": "марта",
+    "04": "апреля",
+    "05": "мая",
+    "06": "июня",
+    "07": "июля",
+    "08": "августа",
+    "09": "сентября",
+    "10": "октября",
+    "11": "ноября",
+    "12": "декабря",
+}
+
+
+def _format_act_date_gost(iso_date: str) -> str:
+    if len(iso_date) == 10 and iso_date[4] == "-" and iso_date[7] == "-":
+        m_gen = _ACT_MONTHS_GENITIVE_RU.get(iso_date[5:7])
+        if m_gen:
+            return f"«{iso_date[8:10]}» {m_gen} {iso_date[:4]} г."
+    return iso_date
+
+
+def _extract_city_from_address(address: str) -> str:
+    cleaned = _clean_synthetic_tag(address)
+    if not cleaned:
+        return "г. Москва"
+    parts = [p.strip() for p in cleaned.split(",") if p.strip()]
+    for part in parts:
+        if part.startswith(("г.", "г ", "п.", "пгт", "с.")):
+            return part
+    return parts[0]
+
+
 def _build_anomaly_act_context(db: Session, anomaly: Anomaly) -> dict[str, Any]:
     office = anomaly.office
     region = office.region if office else None
@@ -2185,6 +2220,14 @@ def _build_anomaly_act_context(db: Session, anomaly: Anomaly) -> dict[str, Any]:
             MeterReading.period == anomaly.period,
         )
         .order_by(MeterReading.id.desc())
+    )
+    meter = db.scalar(
+        select(Meter)
+        .where(
+            Meter.office_id == anomaly.office_id,
+            Meter.resource_type_id == anomaly.resource_type_id,
+        )
+        .order_by(Meter.id.asc())
     )
 
     ownership_label = (
@@ -2262,11 +2305,15 @@ def _build_anomaly_act_context(db: Session, anomaly: Anomaly) -> dict[str, Any]:
         "act_number": f"ЭП-{anomaly.id}/{anomaly.period}",
         "act_date": today_iso,
         "act_date_ru": _format_act_date(today_iso),
+        "act_date_gost": _format_act_date_gost(today_iso),
         "act_title": act_title,
         "postal_code": office.postal_code if office else "",
         "office_name": office.name if office else "",
         "address": office.address if office else "",
+        "city_label": _extract_city_from_address(office.address if office else ""),
         "area_sqm": office.area_sqm if office else 0.0,
+        "meter_serial": meter.serial_number if meter else "по паспорту узла учёта",
+        "meter_verif_date": _format_act_date(str(meter.next_verification_date)[:10]) if (meter and meter.next_verification_date) else "в пределах МПИ",
         "macroregion": (region.macroregion if region and region.macroregion else "Макрорегион"),
         "ufps_name": (region.ufps_name if region and region.ufps_name else (region.name if region else "")),
         "ownership_label": ownership_label,
@@ -2303,26 +2350,20 @@ def _build_anomaly_act_context(db: Session, anomaly: Anomaly) -> dict[str, Any]:
 
 
 def build_anomaly_act_html(db: Session, anomaly: Anomaly) -> str:
-    """Формирует безопасный (html.escape) печатный бланк A4 Акта обследования / претензии в ТСО или УК."""
+    """Формирует строгий чёрно-белый деловой бланк A4 по ГОСТ Р 7.0.97-2016 (html.escape)."""
     ctx = _build_anomaly_act_context(db, anomaly)
     anomaly_labels_ru = {
-        "illegal_tap_mining": "Несанкционированное подключение сторонней нагрузки",
-        "overheat_open_windows": "Перетоп помещения сверх температурного графика",
-        "envelope_heat_loss": "Повышенные теплопотери ограждающих конструкций",
-        "water_leak": "Скрытая утечка в системе водоснабжения",
-        "it_no_sleep": "Круглосуточная работа ИТ-оборудования вне смены",
-        "staff_microclimate_risk": "Отклонение микроклимата рабочих мест от нормы СанПиН",
-        "warm_winter_trap": "Превышение удельного расхода тепла в оттепель",
-        "tso_underheating": "Недогрев теплоносителя на вводе со стороны ТСО",
-        "tso_return_temp_violation": "Превышение температуры обратной сетевой воды",
-        "overconsumption_spike": "Сверхнормативный скачок потребления ресурса",
-        "overconsumption": "Превышение когортной нормы потребления",
-    }
-    severity_labels_ru = {
-        "low": "низкая",
-        "medium": "средняя",
-        "high": "высокая",
-        "critical": "критическая",
+        "illegal_tap_mining": "несанкционированное подключение сторонней нагрузки",
+        "overheat_open_windows": "перетоп помещения сверх температурного графика",
+        "envelope_heat_loss": "повышенные теплопотери через ограждающие конструкции",
+        "water_leak": "скрытая утечка в системе водоснабжения",
+        "it_no_sleep": "круглосуточная работа ИТ-оборудования вне рабочей смены",
+        "staff_microclimate_risk": "отклонение температурного режима рабочих мест от СанПиН",
+        "warm_winter_trap": "превышение удельного расхода тепла в период оттепели",
+        "tso_underheating": "недогрев теплоносителя на вводе со стороны ТСО",
+        "tso_return_temp_violation": "завышение температуры обратной сетевой воды",
+        "overconsumption_spike": "сверхнормативный скачок потребления ресурса",
+        "overconsumption": "превышение когортного норматива потребления",
     }
 
     clean_addr = _clean_synthetic_tag(ctx["address"]) or str(ctx["address"] or "—")
@@ -2340,200 +2381,266 @@ def build_anomaly_act_html(db: Session, anomaly: Anomaly) -> str:
     area_fmt = f"{float(ctx['area_sqm'] or 0.0):.1f}".replace(".", ",")
     rub_m_fmt = _format_act_rub(ctx["potential_saving_rub_month"])
     rub_y_fmt = _format_act_rub(ctx["potential_saving_rub_year"])
+    anom_label = anomaly_labels_ru.get(str(ctx["anomaly_code"]), str(ctx["anomaly_code"]))
 
-    # Дополнительные строки раздела 1 по типу ресурса
     if ctx["is_heat"]:
-        sec1_extra_rows = (
-            f"<tr><th>Теплоснабжающая организация (ТСО) / УК</th><td>{e(clean_tso)}</td></tr>\n"
-            f"      <tr><th>Договор теплоснабжения и график</th><td>№ {e(ctx['tso_contract'])} · температурный график {e(ctx['tso_schedule'])} °C</td></tr>"
+        act_subtitle = (
+            "комиссионного обследования системы теплоснабжения и фиксации параметров качества для перерасчёта платы"
+            if ctx["act_kind"] == "heat_claim"
+            else "комиссионного обследования теплопотребляющей установки и ограждающих конструкций объекта"
+        )
+        basis_text = (
+            f"данные коммерческого учёта тепловой энергии за {e(ctx['period_ru'])}, "
+            f"договор теплоснабжения № {e(ctx['tso_contract'])} с {e(clean_tso)} "
+            f"(температурный график {e(ctx['tso_schedule'])} °C), требования Федерального закона № 261-ФЗ "
+            f"и Правил коммерческого учёта тепловой энергии, теплоносителя (утв. ПП РФ № 1034)."
+        )
+        third_member_line = f"Представитель теплоснабжающей организации / УК ({e(clean_tso)}): ____________________________________"
+        third_sign_role = f"Представитель ТСО / УК ({e(clean_tso)})"
+        refusal_note = (
+            "Примечание: в случае неявки надлежаще уведомлённого представителя ТСО / УК либо отказа от подписания "
+            "настоящего акта в строке подписи делается соответствующая отметка в порядке п. 108–110 ПП РФ № 354."
         )
     elif ctx["is_water"] and ctx["is_mkd"]:
-        sec1_extra_rows = (
-            f"<tr><th>Обслуживающая организация (УК / РСО)</th><td>{e(clean_uk)}</td></tr>\n"
-            f"      <tr><th>Профильное подразделение Почты России</th><td>{e(ctx['dept_label'])}</td></tr>"
+        act_subtitle = "комиссионного обследования узла холодного водоснабжения и фиксации сверхнормативного расхода"
+        basis_text = (
+            f"данные приборного учёта водоснабжения за {e(ctx['period_ru'])}, обращение службы эксплуатации УФПС "
+            f"в {e(clean_uk)}, требования Федерального закона № 261-ФЗ и ПП РФ № 354."
+        )
+        third_member_line = f"Представитель управляющей организации / РСО ({e(clean_uk)}): ____________________________________"
+        third_sign_role = f"Представитель УК / РСО ({e(clean_uk)})"
+        refusal_note = (
+            "Примечание: при отказе представителя управляющей организации / РСО от подписания акта "
+            "делается отметка об отказе с удостоверением подписями членов комиссии."
         )
     else:
-        sec1_extra_rows = (
-            f"<tr><th>Профильное подразделение контроля</th><td>{e(ctx['dept_label'])}</td></tr>"
+        act_subtitle = "комиссионной проверки потребления энергетических ресурсов и соблюдения эксплуатационного режима ОПС"
+        basis_text = (
+            f"данные контрольного мониторинга энергопотребления за {e(ctx['period_ru'])}, "
+            f"предписание подразделения «{e(ctx['dept_label'])}» и требования Федерального закона № 261-ФЗ "
+            f"«Об энергосбережении и о повышении энергетической эффективности»."
         )
+        third_member_line = f"Представитель подразделения ({e(ctx['dept_label'])}): ____________________________________"
+        third_sign_role = f"Представитель подразделения ({e(ctx['dept_label'])})"
+        refusal_note = ""
 
-    # Строки параметров режима в разделе 2 по типу ресурса
-    regime_rows: list[str] = []
+    table_rows: list[str] = [
+        f"<tr><td>1</td><td>Вид энергетического ресурса и прибор учёта</td>"
+        f"<td>{e(ctx['resource_name'])}, ПУ № {e(ctx['meter_serial'])} (поверка до {e(ctx['meter_verif_date'])})</td></tr>",
+        f"<tr><td>2</td><td>Характер зафиксированного отклонения</td><td>{e(anom_label)}</td></tr>",
+        f"<tr><td>3</td><td>Фактический расход за {e(ctx['period_ru'])}</td><td>{e(actual_fmt)} {e(ctx['unit'])}</td></tr>",
+        f"<tr><td>4</td><td>Расчётный норматив по сопоставимой группе ОПС</td>"
+        f"<td>{e(expected_fmt)} {e(ctx['unit'])} (превышение факта над нормой: +{e(over_fmt)}%)</td></tr>",
+    ]
+    next_idx = 5
+
     if ctx["is_heat"]:
         out_str = f"{float(ctx['outdoor_temp_c']):.1f} °C" if ctx["outdoor_temp_c"] is not None else "—"
         in_str = f"{float(ctx['indoor_temp_c']):.1f} °C" if ctx["indoor_temp_c"] is not None else "—"
         hdd_str = f"{float(ctx['hdd_month']):.1f} °C·сут" if ctx["hdd_month"] is not None else "—"
-        regime_rows.append(
-            f"<tr><th>Погодные условия и микроклимат</th>"
-            f"<td>Наружный воздух: {e(out_str)} · Помещение ОПС: {e(in_str)} · ГСОП периода: {e(hdd_str)}</td></tr>"
+        table_rows.append(
+            f"<tr><td>{next_idx}</td><td>Температура наружного воздуха / воздуха в помещении ОПС</td>"
+            f"<td>{e(out_str)} / {e(in_str)} (норма СанПиН 20,0 °C; ГСОП периода {e(hdd_str)})</td></tr>"
         )
+        next_idx += 1
         if ctx["supply_temp_c"] is not None or ctx["return_temp_c"] is not None:
             sup_str = f"{float(ctx['supply_temp_c']):.1f} °C" if ctx["supply_temp_c"] is not None else "—"
             ret_str = f"{float(ctx['return_temp_c']):.1f} °C" if ctx["return_temp_c"] is not None else "—"
             esup_str = f"{float(ctx['exp_supply_temp_c']):.1f} °C" if ctx["exp_supply_temp_c"] is not None else "—"
             eret_str = f"{float(ctx['exp_return_temp_c']):.1f} °C" if ctx["exp_return_temp_c"] is not None else "—"
-            regime_rows.append(
-                f"<tr><th>Параметры теплоносителя (подача / обратка)</th>"
-                f"<td>Подача факт: <b>{e(sup_str)}</b> (по графику {e(esup_str)}) · "
-                f"Обратка факт: <b>{e(ret_str)}</b> (по графику {e(eret_str)})</td></tr>"
+            table_rows.append(
+                f"<tr><td>{next_idx}</td><td>Температура сетевой воды на вводе (T1 подача / T2 обратка)</td>"
+                f"<td>Факт: T1 = {e(sup_str)}, T2 = {e(ret_str)}; по графику {e(ctx['tso_schedule'])} °C: "
+                f"T1 = {e(esup_str)}, T2 = {e(eret_str)}</td></tr>"
             )
+            next_idx += 1
         elif ctx["exp_supply_temp_c"] is not None and ctx["exp_return_temp_c"] is not None:
-            regime_rows.append(
-                f"<tr><th>Расчётный режим по графику ТСО ({e(ctx['tso_schedule'])} °C)</th>"
-                f"<td>Нормативная подача / обратка при данной погоде: "
-                f"{float(ctx['exp_supply_temp_c']):.1f} °C / {float(ctx['exp_return_temp_c']):.1f} °C "
-                f"(подлежит инструментальной фиксации при осмотре ИТП)</td></tr>"
+            table_rows.append(
+                f"<tr><td>{next_idx}</td><td>Норматив сетевой воды по графику договора ({e(ctx['tso_schedule'])} °C)</td>"
+                f"<td>T1 = {float(ctx['exp_supply_temp_c']):.1f} °C, T2 = {float(ctx['exp_return_temp_c']):.1f} °C "
+                f"(фактические значения T1/T2 вносятся при инструментальном замере ИТП)</td></tr>"
             )
+            next_idx += 1
     else:
         if ctx["night_share_pct"] is not None:
-            regime_rows.append(
-                f"<tr><th>Доля ночного потребления (вне рабочей смены)</th>"
-                f"<td><b>{float(ctx['night_share_pct']):.1f}%</b> от месячного объёма</td></tr>"
+            table_rows.append(
+                f"<tr><td>{next_idx}</td><td>Доля потребления в нерабочее (ночное) время</td>"
+                f"<td>{float(ctx['night_share_pct']):.1f}% от месячного расхода</td></tr>"
             )
+            next_idx += 1
         if ctx["indoor_temp_c"] is not None or ctx["outdoor_temp_c"] is not None:
             out_str = f"{float(ctx['outdoor_temp_c']):.1f} °C" if ctx["outdoor_temp_c"] is not None else "—"
             in_str = f"{float(ctx['indoor_temp_c']):.1f} °C" if ctx["indoor_temp_c"] is not None else "—"
-            regime_rows.append(
-                f"<tr><th>Температурные условия периода</th>"
-                f"<td>Наружный воздух: {e(out_str)} · Клиентский зал ОПС: {e(in_str)}</td></tr>"
+            table_rows.append(
+                f"<tr><td>{next_idx}</td><td>Температура наружного воздуха / помещения ОПС</td>"
+                f"<td>{e(out_str)} / {e(in_str)}</td></tr>"
             )
+            next_idx += 1
 
-    if ctx["ml_verification_note"]:
-        regime_rows.append(
-            f"<tr><th>Верификация АИС «Почта.ЭнергоПаспорт»</th>"
-            f"<td>{e(ctx['ml_verification_note'])}</td></tr>"
-        )
-
-    money_row_label = (
-        "Расчётная сумма перерасхода / база перерасчёта"
+    money_label = (
+        "Расчётная стоимость сверхнормативного объёма (база перерасчёта)"
         if ctx["act_kind"] in ("heat_claim", "water_claim")
-        else "Оценка финансовых потерь от перерасхода"
+        else "Расчётная величина финансовых потерь от перерасхода"
     )
-
-    if ctx["is_heat"]:
-        right_sign_caption = f"Представитель ТСО / УК ({e(clean_tso)})"
-        right_sign_sub = "должность, ФИО, подпись, М.П."
-    elif ctx["is_water"] and ctx["is_mkd"]:
-        right_sign_caption = f"Представитель УК / РСО ({e(clean_uk)})"
-        right_sign_sub = "должность, ФИО, подпись, М.П."
-    else:
-        right_sign_caption = f"Представитель профильной службы ({e(ctx['dept_label'])})"
-        right_sign_sub = "должность, ФИО, подпись"
-
-    anom_label = anomaly_labels_ru.get(str(ctx["anomaly_code"]), str(ctx["anomaly_code"]))
-    sev_label = severity_labels_ru.get(str(ctx["severity"]), str(ctx["severity"]))
-    sec2_extra_html = "\n      ".join(regime_rows)
+    table_rows.append(
+        f"<tr><td>{next_idx}</td><td>{e(money_label)}</td>"
+        f"<td><b>{e(rub_m_fmt)} руб./мес.</b> ({e(rub_y_fmt)} руб. в годовом исчислении)</td></tr>"
+    )
+    rows_html = "\n        ".join(table_rows)
+    note_html = f'<p class="footnote">{e(refusal_note)}</p>' if refusal_note else ""
 
     return f"""<!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
-  <title>Акт {e(ctx['act_number'])} — ОПС {e(ctx['postal_code'])}</title>
+  <title>Акт № {e(ctx['act_number'])} — ОПС {e(ctx['postal_code'])}</title>
   <style>
     * {{ box-sizing: border-box; }}
-    html, body {{ margin: 0; padding: 0; background: #F2F2FA; color: #252630; font-family: 'Golos Text', 'Segoe UI', Arial, sans-serif; line-height: 1.45; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
-    .toolbar {{ max-width: 210mm; margin: 18px auto 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #FFFFFF; border: 1px solid #D6D8EB; border-radius: 10px; padding: 10px 16px; font-size: 13px; box-shadow: 0 2px 8px rgba(10, 20, 110, 0.05); }}
-    .print-btn {{ background: #1937FF; color: #FFFFFF; border: none; border-radius: 8px; padding: 8px 16px; font-size: 13px; font-weight: 600; cursor: pointer; }}
-    .print-btn:hover {{ background: #1A34E8; }}
-    .sheet {{ max-width: 210mm; min-height: 282mm; margin: 0 auto 28px; background: #FFFFFF; padding: 18mm 20mm; border: 1px solid #E2E4F0; border-radius: 4px; box-shadow: 0 8px 28px rgba(15, 23, 42, 0.07); }}
-    .doc-header {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; border-bottom: 2px solid #1937FF; padding-bottom: 12px; margin-bottom: 16px; }}
-    .brand-org {{ font-size: 15px; font-weight: 800; letter-spacing: 0.03em; color: #1937FF; text-transform: uppercase; }}
-    .brand-sub {{ font-size: 11.5px; color: #595967; margin-top: 3px; }}
-    .stamp-box {{ text-align: right; font-size: 11.5px; color: #252630; background: #F6F7FB; border: 1px solid #D6D8EB; border-radius: 6px; padding: 6px 10px; white-space: nowrap; }}
-    .stamp-box b {{ color: #1937FF; }}
-    h1 {{ font-size: 15.5px; font-weight: 800; color: #252630; text-transform: uppercase; letter-spacing: -0.01em; margin: 8px 0 4px; line-height: 1.35; }}
-    .doc-subtitle {{ font-size: 12px; color: #595967; margin-bottom: 14px; }}
-    h2 {{ font-size: 13px; font-weight: 700; color: #1A34E8; text-transform: uppercase; letter-spacing: 0.02em; margin: 18px 0 6px; }}
-    table {{ width: 100%; border-collapse: collapse; font-size: 12.5px; }}
-    th, td {{ border: 1px solid #D6D8EB; padding: 6.5px 10px; text-align: left; vertical-align: top; }}
-    th {{ background: #F6F7FB; color: #3F4150; font-weight: 600; width: 39%; }}
-    .highlight {{ font-weight: 700; color: #B91C1C; background: #FFF5F5; }}
-    .conclusion-box {{ margin-top: 8px; border: 1px solid #D6D8EB; border-left: 3px solid #1937FF; border-radius: 4px; padding: 10px 12px; background: #FAFBFD; font-size: 12.5px; }}
-    .conclusion-box p {{ margin: 0 0 8px; }}
-    .conclusion-box p:last-child {{ margin-bottom: 0; }}
-    .signs {{ margin-top: 26px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; font-size: 12px; page-break-inside: avoid; }}
-    .sign-box {{ border: 1px solid #E2E4F0; border-radius: 6px; padding: 10px 12px; background: #FFFFFF; }}
-    .sign-role {{ font-weight: 700; color: #252630; min-height: 32px; }}
-    .sign-line {{ margin-top: 22px; border-bottom: 1px solid #475569; height: 1px; }}
-    .sign-caption {{ margin-top: 4px; font-size: 10.5px; color: #595967; display: flex; justify-content: space-between; }}
-    .doc-footer {{ margin-top: 18px; padding-top: 8px; border-top: 1px dashed #D6D8EB; font-size: 10.5px; color: #71717A; display: flex; justify-content: space-between; }}
-    @page {{ size: A4 portrait; margin: 12mm 14mm; }}
+    html, body {{ margin: 0; padding: 0; background: #E5E7EB; color: #000000; font-family: 'Times New Roman', Times, Georgia, serif; font-size: 12pt; line-height: 1.3; }}
+    .toolbar {{ max-width: 210mm; margin: 14px auto 10px; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #FFFFFF; border: 1px solid #9CA3AF; padding: 8px 14px; font-family: Arial, sans-serif; font-size: 13px; color: #111827; }}
+    .print-btn {{ background: #111827; color: #FFFFFF; border: 1px solid #111827; padding: 6px 14px; font-size: 13px; cursor: pointer; }}
+    .print-btn:hover {{ background: #374151; }}
+    .sheet {{ width: 210mm; min-height: 297mm; margin: 0 auto 24px; background: #FFFFFF; color: #000000; padding: 20mm 15mm 20mm 25mm; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18); }}
+    .gost-top {{ width: 100%; border-collapse: collapse; margin-bottom: 16pt; }}
+    .gost-top td {{ border: none; padding: 0; vertical-align: top; font-size: 11pt; line-height: 1.25; }}
+    .org-stamp {{ width: 52%; padding-right: 12pt; }}
+    .org-title {{ font-weight: bold; text-transform: uppercase; }}
+    .approve-block {{ width: 48%; padding-left: 18pt; }}
+    .approve-word {{ font-weight: bold; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 3pt; }}
+    .doc-title {{ text-align: center; font-size: 13pt; font-weight: bold; text-transform: uppercase; margin: 12pt 0 2pt; }}
+    .doc-subtitle {{ text-align: center; font-size: 11.5pt; font-weight: bold; margin: 0 0 12pt; }}
+    .place-date {{ display: flex; justify-content: space-between; font-size: 11.5pt; margin-bottom: 12pt; }}
+    p {{ margin: 0 0 6pt; text-align: justify; }}
+    p.indent {{ text-indent: 12.5mm; }}
+    .section-heading {{ font-weight: bold; margin: 10pt 0 5pt; text-align: left; }}
+    .commission-list {{ margin: 4pt 0 8pt; }}
+    .commission-list div {{ margin-bottom: 4pt; text-align: left; }}
+    table.data-table {{ width: 100%; border-collapse: collapse; margin: 6pt 0 10pt; font-size: 11pt; line-height: 1.25; }}
+    table.data-table th, table.data-table td {{ border: 1px solid #000000; padding: 4pt 6pt; text-align: left; vertical-align: top; background: #FFFFFF; color: #000000; }}
+    table.data-table th {{ font-weight: bold; text-align: center; }}
+    table.data-table td:first-child {{ width: 7%; text-align: center; }}
+    table.data-table td:nth-child(2) {{ width: 43%; }}
+    .opinion-line {{ border-bottom: 1px solid #000000; height: 16pt; margin: 2pt 0 10pt; }}
+    .signatures {{ margin-top: 14pt; page-break-inside: avoid; font-size: 11pt; }}
+    .sign-row {{ display: flex; justify-content: space-between; align-items: flex-end; gap: 12pt; margin-top: 14pt; }}
+    .sign-post {{ width: 44%; }}
+    .sign-field {{ width: 26%; text-align: center; border-bottom: 1px solid #000000; padding-bottom: 1pt; }}
+    .sign-name {{ width: 26%; text-align: center; border-bottom: 1px solid #000000; padding-bottom: 1pt; }}
+    .sign-hints {{ display: flex; justify-content: space-between; gap: 12pt; font-size: 9pt; margin-top: 1pt; }}
+    .sign-hints span:nth-child(1) {{ width: 44%; }}
+    .sign-hints span:nth-child(2) {{ width: 26%; text-align: center; }}
+    .sign-hints span:nth-child(3) {{ width: 26%; text-align: center; }}
+    .footnote {{ margin-top: 12pt; font-size: 9.5pt; line-height: 1.2; text-align: justify; }}
+    @page {{ size: A4 portrait; margin: 20mm 15mm 20mm 25mm; }}
     @media print {{
       html, body {{ background: #FFFFFF; }}
       .no-print {{ display: none !important; }}
-      .sheet {{ margin: 0; padding: 0; border: none; box-shadow: none; min-height: 0; max-width: none; }}
+      .sheet {{ width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }}
     }}
   </style>
 </head>
 <body>
   <div class="toolbar no-print">
-    <span>Печатная форма А4 · АО «Почта России» (АИС «ЭнергоПаспорт»)</span>
+    <span>Печатная форма документа (ГОСТ Р 7.0.97-2016)</span>
     <button type="button" class="print-btn" onclick="window.print()">Печать / Сохранить в PDF</button>
   </div>
 
   <main class="sheet">
-    <div class="doc-header">
-      <div>
-        <div class="brand-org">АО «Почта России»</div>
-        <div class="brand-sub">{e(ctx['macroregion'])} · {e(ctx['ufps_name'])}</div>
-        <div class="brand-sub">Автоматизированная система энергоменеджмента «Почта.ЭнергоПаспорт» (261-ФЗ)</div>
-      </div>
-      <div class="stamp-box">
-        <div>Экз. № 1 · <b>Акт № {e(ctx['act_number'])}</b></div>
-        <div>Дата: {e(ctx['act_date_ru'])}</div>
-        <div>Период учёта: {e(ctx['period_ru'])}</div>
-      </div>
-    </div>
-
-    <h1>{e(ctx['act_title'])}</h1>
-    <div class="doc-subtitle">Основание: автоматизированный контроль удельного энергопотребления и паспортных нормативов ОПС {e(ctx['postal_code'])}</div>
-
-    <h2>1. Сведения об объекте недвижимости</h2>
-    <table>
-      <tr><th>Отделение почтовой связи (ОПС)</th><td><b>{e(ctx['postal_code'])}</b> — {e(ctx['office_name'])}</td></tr>
-      <tr><th>Адрес объекта и отапливаемая площадь</th><td>{e(clean_addr)} · <b>{e(area_fmt)} м²</b></td></tr>
-      <tr><th>Правовой режим размещения</th><td>{e(ctx['ownership_label'])}</td></tr>
-      <tr><th>Ответственное лицо со стороны АХО / ОПС</th><td>{e(clean_resp)}</td></tr>
-      {sec1_extra_rows}
+    <table class="gost-top">
+      <tr>
+        <td class="org-stamp">
+          <div class="org-title">Акционерное общество «Почта России»</div>
+          <div>(АО «Почта России»)</div>
+          <div>{e(ctx['macroregion'])}</div>
+          <div>{e(ctx['ufps_name'])}</div>
+          <div>Отделение почтовой связи № {e(ctx['postal_code'])}</div>
+        </td>
+        <td class="approve-block">
+          <div class="approve-word">УТВЕРЖДАЮ</div>
+          <div>Руководитель службы эксплуатации (АХД)</div>
+          <div>{e(ctx['ufps_name'])}</div>
+          <div style="margin-top: 14pt;">_______________ / ___________________ /</div>
+          <div style="margin-top: 4pt;">{e(ctx['act_date_gost'])} &nbsp;&nbsp;М.П.</div>
+        </td>
+      </tr>
     </table>
 
-    <h2>2. Зафиксированные показатели за {e(ctx['period_ru'])}</h2>
-    <table>
-      <tr><th>Ресурс и классификация инцидента</th><td><b>{e(ctx['resource_name'])}</b> — {e(anom_label)} (уровень критичности: {e(sev_label)})</td></tr>
-      <tr><th>Фактический расход против эталона когорты</th><td><b>{e(actual_fmt)} {e(ctx['unit'])}</b> при норме сопоставимых ОПС <b>{e(expected_fmt)} {e(ctx['unit'])}</b> (превышение <b>+{e(over_fmt)}%</b>)</td></tr>
-      {sec2_extra_html}
-      <tr><th>{e(money_row_label)}</th><td class="highlight">{e(rub_m_fmt)} ₽/мес &nbsp;({e(rub_y_fmt)} ₽ в годовом выражении)</td></tr>
+    <div class="doc-title">АКТ № {e(ctx['act_number'])}</div>
+    <div class="doc-subtitle">{e(act_subtitle)}</div>
+
+    <div class="place-date">
+      <span>{e(ctx['city_label'])}</span>
+      <span>{e(ctx['act_date_gost'])}</span>
+    </div>
+
+    <p class="indent"><b>Основание:</b> {basis_text}</p>
+
+    <div class="commission-list">
+      <div><b>Комиссия в составе:</b></div>
+      <div>Председатель комиссии — представитель АХО / АХД: {e(clean_resp)}</div>
+      <div>Член комиссии — представитель ОПС № {e(ctx['postal_code'])}: ____________________________________</div>
+      <div>Член комиссии — {third_member_line}</div>
+    </div>
+
+    <p class="indent">
+      составила настоящий акт по результатам обследования и сверки приборного учёта объекта недвижимости:
+      <b>{e(ctx['office_name'])}</b>, расположенного по адресу: {e(clean_addr)}
+      (общая отапливаемая площадь — {e(area_fmt)} кв. м; правовой режим помещения — {e(ctx['ownership_label'])}).
+    </p>
+
+    <div class="section-heading">1. Показатели потребления и параметры режима за {e(ctx['period_ru'])}</div>
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>№ п/п</th>
+          <th>Наименование контролируемого показателя</th>
+          <th>Фактическое и нормативное значение</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows_html}
+      </tbody>
     </table>
 
-    <h2>3. Комиссионное заключение и требуемые мероприятия</h2>
-    <div class="conclusion-box">
-      <p><b>Установленные обстоятельства:</b> {e(clean_expl)}</p>
-      <p><b>Требования / предписанные действия:</b> {e(clean_rec)}</p>
+    <div class="section-heading">2. Установленные комиссией обстоятельства</div>
+    <p class="indent">{e(clean_expl)}</p>
+
+    <div class="section-heading">3. Заключение комиссии и подлежащие выполнению мероприятия</div>
+    <p class="indent">{e(clean_rec)}</p>
+
+    <div class="section-heading">4. Особые мнения членов комиссии (при наличии)</div>
+    <div class="opinion-line"></div>
+
+    <p class="indent">
+      Настоящий акт составлен в 2 (двух) экземплярах, имеющих равную юридическую силу, по одному экземпляру для каждой из заинтересованных сторон.
+    </p>
+
+    <div class="signatures">
+      <div style="font-weight: bold;">Подписи членов комиссии:</div>
+
+      <div class="sign-row">
+        <div class="sign-post">Председатель комиссии (АХО / АХД УФПС)</div>
+        <div class="sign-field">&nbsp;</div>
+        <div class="sign-name">{e(clean_resp)}</div>
+      </div>
+      <div class="sign-hints"><span></span><span>(подпись)</span><span>(И.О. Фамилия)</span></div>
+
+      <div class="sign-row">
+        <div class="sign-post">Начальник / представитель ОПС № {e(ctx['postal_code'])}</div>
+        <div class="sign-field">&nbsp;</div>
+        <div class="sign-name">&nbsp;</div>
+      </div>
+      <div class="sign-hints"><span></span><span>(подпись)</span><span>(И.О. Фамилия)</span></div>
+
+      <div class="sign-row">
+        <div class="sign-post">{third_sign_role}</div>
+        <div class="sign-field">&nbsp;</div>
+        <div class="sign-name">&nbsp;</div>
+      </div>
+      <div class="sign-hints"><span></span><span>(подпись, М.П.)</span><span>(И.О. Фамилия)</span></div>
     </div>
 
-    <div class="signs">
-      <div class="sign-box">
-        <div class="sign-role">От АО «Почта России» (АХО / АХД УФПС):</div>
-        <div class="sign-line"></div>
-        <div class="sign-caption">
-          <span>{e(clean_resp)}</span>
-          <span>«___» ____________ 2026 г.</span>
-        </div>
-      </div>
-      <div class="sign-box">
-        <div class="sign-role">{right_sign_caption}:</div>
-        <div class="sign-line"></div>
-        <div class="sign-caption">
-          <span>{right_sign_sub}</span>
-          <span>«___» ____________ 2026 г.</span>
-        </div>
-      </div>
-    </div>
-
-    <div class="doc-footer">
-      <span>Документ сформирован в АИС «Почта.ЭнергоПаспорт» · Код объекта {e(ctx['postal_code'])}</span>
-      <span>Стр. 1 из 1</span>
-    </div>
+    {note_html}
   </main>
 </body>
 </html>"""

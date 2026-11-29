@@ -115,7 +115,7 @@ export function ActPreviewModal({ item, onClose }: ActPreviewModalProps) {
           ref={iframeRef}
           title={`Печатный Акт по ОПС ${item.postal_code}`}
           srcDoc={embeddedHtml}
-          className="h-[70vh] w-full rounded-xl border border-post-border bg-[#F2F2FA]"
+          className="h-[72vh] w-full rounded-lg border border-slate-300 bg-[#E5E7EB]"
         />
       )}
     </Modal>
