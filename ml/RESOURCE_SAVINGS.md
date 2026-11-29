@@ -1,6 +1,6 @@
 # Физические модели экономии ресурсов
 
-`ml.resource_savings` содержит упрощённые инженерные сценарии, не подтверждённую измерениями экономию. Они не проверяют применимость, не используют тарифы, не рассчитывают окупаемость и не подключены к Recommendation Engine.
+`ml.resource_savings` содержит явные физические функции расчёта сценарной экономии ресурсов (не заменяющие инструментальные замеры на объекте). Сами физические функции изолированы от тарифов и проверки применимости; для расчёта денежного эффекта, `CAPEX/OPEX` и срока окупаемости внутри `generate_recommendations` они подключаются через `ml.multi_resource_economics.estimate_resource_scenario` (см. [`ECONOMIC_MODEL.md`](ECONOMIC_MODEL.md)).
 
 Каждая функция возвращает словарь: `status` (`ok`, `partial`, `insufficient_data`, `invalid_input`), `physical_savings`, `resource`, `unit`, `parameters`, `formula`, `assumptions`, `limitations`, `reasons` и `effects`. Недоступное значение равно `None`. Для многоресурсных результатов компоненты указаны отдельно в `effects`; отрицательная экономия означает увеличение потребления. Некорректные числовые входы (включая bool, NaN и бесконечность), отрицательная нагрузка, нарушенные диапазоны, несовместимые единицы или экономия выше указанной применимой нагрузки дают `invalid_input`, без скрытого ограничения значения.
 
@@ -34,29 +34,6 @@ assert effects["effects"][1]["value"] == 400
 assert purchase["effects"][1]["value"] == 1000
 ```
 
-## Многоресурсные инженерные сценарии
+## Связь с тарифной экономикой и каталогом `R01–R12`
 
-`estimate_resource_scenario(measure_id, scenario, *, economic_context, office_id, as_of_period=None)` в `ml.multi_resource_economics` связывает физические функции с существующими `tariff_for_period`, `estimate` и `payback`. В `generate_recommendations` сценарии передаются через прежний `config["scenarios"][код][conservative|base|optimistic]`; для pipeline — внутри `config["recommendations"]`. Сценарии представляют пользовательские допущения, а не измеренную экономию или доверительные интервалы.
-
-```python
-scenario = {
-    "physical": {"eligible_annual_heat": 100, "reduction_fraction": 0.1},
-    "heating_source": "district_heat",
-    "tariffs": {"heat": {"day_price": 2500, "night_price": None, "unit": "Гкал"}},
-    "capex": 50000,
-    "opex": 0,
-}
-config = {"scenarios": {"R04": {"base": scenario}}}
-```
-
-`physical` — аргументы соответствующей функции из `resource_savings`; для R11 требуется `model="fraction"` или `"power"`, для R09 — явное `action="leak_repair"`, поскольку диагностика утечки сама по себе экономии не создаёт. R03 и R05 остаются диагностическими без сценарной экономии. R01 и R02 используют прежнюю логику.
-
-Для R04/R06/R07/R08 явно передайте `heating_source`: `district_heat` / `central_tso`, `electricity` / `electric_heating`, `gas` / `own_gas_boiler` или неизвестное значение. `heating_conversion` содержит явные `cop` или `efficiency`, а для газа также `gas_heating_value_kwh_m3`. Неизвестный источник или коэффициент сохраняет полезное тепло и оставляет денежную оценку неизвестной. Полезное тепло не оценивается повторно вместе с приобретённым ресурсом.
-
-Каждый элемент `effects` содержит `resource_code`, `physical_value`, `unit`, `direction`, `parameter_source`, `tariff`, `tariff_status`, `monetary_effect_rub` и `limitations`. Дополнительное потребление имеет отрицательный физический и денежный знак. Отдельно возвращаются известные частичные значения `known_gross_savings_rub` и `known_additional_energy_costs_rub`, полные `annual_gross_savings_rub`, `additional_energy_costs_rub`, `annual_net_savings_rub`, OPEX, CAPEX, окупаемость, причины и параметры. Если существенный компонент не оценён, полные итоги и окупаемость равны null. Не суммируйте эффекты разных мер, которые могут перекрываться.
-
-Для каждого ресурса разрешён явный сценарный тариф `tariffs[resource]` с `day_price`, необязательным `night_price` и единицей: `Гкал`, `кВт·ч`, `м³`. Иначе выбирается тариф региона и периода через `tariff_for_period`; его сохранение на будущий год является предположением, не прогнозом. Различающиеся дневной и ночной тарифы требуют явную `night_shares[resource]` долю эффекта; доля потребления из показаний не подставляется. Цена ГВС может включать нагрев и повторно не добавляется. OPEX — дополнительные неэнергетические расходы, не должен повторять энергозатраты ресурсных эффектов; отрицательный OPEX может отражать их снижение. Неизвестные OPEX или CAPEX не заменяются нулём.
-
-По умолчанию `load_source="scenario"`: применимая нагрузка явно задана пользователем и не подтверждена историей. `load_source="history"` требует полной базы 12 календарных месяцев и явно заданной применимой нагрузки не выше базы; сейчас поддерживаются R04 с явным источником отопления, обе модели R11 и R12. Другие исторические сценарии явно недоступны. Карантин и несколько счётчиков обрабатываются существующим economic_context, экстраполяции нет.
-
-Сценарий не меняет статус применимости; основной список по-прежнему исключает `not_applicable` и отдельные `insufficient_data`. Для гипотетического недостаточно подтверждённого мероприятия используйте `include_applicability_matrix=true`. Изменение внутренних теплопоступлений при LED и IT sleep может повлиять на отопление; вторичный эффект не рассчитан.
+Перевод физических эффектов `ml.resource_savings` в денежную оценку (`annual_gross_savings_rub`, `additional_energy_costs_rub`, `annual_net_savings_rub`, `payback_months`) с учётом региональных/двухзонных тарифов `tariff_for_period`, коэффициентов преобразования источника тепла (`district_heat`, `electricity`, `gas`) и режима `load_source="scenario" | "history"` реализован в `ml.multi_resource_economics.estimate_resource_scenario`. Полная спецификация входного словаря `scenario` и правил обработки неполных компонент приведена в [`ECONOMIC_MODEL.md`](ECONOMIC_MODEL.md#многоресурсные-инженерные-сценарии).
