@@ -2,6 +2,22 @@
 
 > Единая система цифровой паспортизации объектов недвижимости, энергоменеджмента (261-ФЗ / ГОСТ Р ИСО 50001) и эксплуатационного контроля сети отделений почтовой связи (масштаб 30 000+ объектов).
 
+```mermaid
+flowchart LR
+    UI["React 18 + TypeScript SPA\n(Vite, Tailwind CSS, Recharts)"]
+    API["FastAPI REST API\nRBAC / JWT / Audit / Rate-Limit"]
+    DB[("PostgreSQL 16\n(SQLAlchemy 2.0)")]
+    ML["ML-конвейер (ml/)\nData Quality → Features →\n4-ch Stat + Isolation Forest → R01–R12"]
+    OCR["Локальный OCR (CPU)\nRapidOCR + eslav_PP-OCRv5"]
+    EXT["Интеграции\n1С EnterpriseData 1.16 XML / XLSX / CSV\nАкты ГОСТ Р 7.0.97-2016 · GigaChat / Ollama"]
+
+    UI <-->|"REST / OpenAPI 3.1"| API
+    API <--> DB
+    API --> ML
+    API --> OCR
+    API <--> EXT
+```
+
 ---
 
 ## 1. Ключевые архитектурные и бизнес-принципы

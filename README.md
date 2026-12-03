@@ -16,26 +16,6 @@ Full-stack веб-платформа цифровой паспортизации
 
 ---
 
-## Архитектура системы
-
-```mermaid
-flowchart LR
-    UI["React 18 + TypeScript SPA\n(Vite, Tailwind CSS, Recharts)"]
-    API["FastAPI REST API\nRBAC / JWT / Audit / Rate-Limit"]
-    DB[("PostgreSQL 16\n(SQLAlchemy 2.0)")]
-    ML["ML-конвейер (ml/)\nData Quality → Features →\n4-ch Stat + Isolation Forest → R01–R12"]
-    OCR["Локальный OCR (CPU)\nRapidOCR + eslav_PP-OCRv5"]
-    EXT["Интеграции\n1С EnterpriseData 1.16 XML / XLSX / CSV\nАкты ГОСТ Р 7.0.97-2016 · GigaChat / Ollama"]
-
-    UI <-->|"REST / OpenAPI 3.1"| API
-    API <--> DB
-    API --> ML
-    API --> OCR
-    API <--> EXT
-```
-
----
-
 ## Ключевые возможности
 
 1. **Цифровая паспортизация и контроль полноты данных (`Data Completeness`):**
@@ -122,6 +102,27 @@ DEMO_DEFAULT_PASSWORD=test-demo-pwd pytest backend/tests -q
   - [Полная техническая документация](docs/technical_documentation.md)
   - [Спецификация REST API (OpenAPI 3.1)](docs/openapi.yaml)
   - [Спецификация ML и синтетических данных](docs/ml-spec.md)
+
+<details>
+<summary>Схема архитектуры системы</summary>
+
+```mermaid
+flowchart LR
+    UI["React 18 + TypeScript SPA\n(Vite, Tailwind CSS, Recharts)"]
+    API["FastAPI REST API\nRBAC / JWT / Audit / Rate-Limit"]
+    DB[("PostgreSQL 16\n(SQLAlchemy 2.0)")]
+    ML["ML-конвейер (ml/)\nData Quality → Features →\n4-ch Stat + Isolation Forest → R01–R12"]
+    OCR["Локальный OCR (CPU)\nRapidOCR + eslav_PP-OCRv5"]
+    EXT["Интеграции\n1С EnterpriseData 1.16 XML / XLSX / CSV\nАкты ГОСТ Р 7.0.97-2016 · GigaChat / Ollama"]
+
+    UI <-->|"REST / OpenAPI 3.1"| API
+    API <--> DB
+    API --> ML
+    API --> OCR
+    API <--> EXT
+```
+
+</details>
 
 ## Лицензия
 
